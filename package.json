@@ -1,0 +1,18 @@
+{
+  "name": "test-gap-closer",
+  "version": "1.0.0",
+  "description": "Test Gap Closer: Find functions without tests, write tests overnight, verify, and open clean PRs",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Tests not yet implemented\""
+  },
+  "keywords": ["omega", "agents", "test", "gap-closer", "crash-safe", "scheduled"],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@future-agi/omega-core": "^1.0.0",
+    "@future-agi/omega-sdk": "^1.0.0",
+    "@future-agi/omega-memory": "^1.0.0"
+  }
+}
