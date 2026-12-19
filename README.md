@@ -1,4 +1,25 @@
-# Test Gap Closer
+# NightShift Dependency Guardian
+
+A TypeScript foundation for autonomous dependency migration and behavioral regression repair. The design uses Future AGI Omega for deterministic checkpointed orchestration, Tirion for headless engineering and fresh-context review, and SonarQube for risk inputs and PR quality gates. Tirion was used to build this foundation against Omega's published packages. See [SPEC.md](SPEC.md) for the three agents, locked-probe experiment, retry/WIP limits, and Draft PR policy.
+
+## Setup
+
+Use Node.js 22.18 or later. From PowerShell:
+
+```powershell
+npm.cmd ci
+npm.cmd run build
+npm.cmd test
+npm.cmd start -- status --dry-run
+npm.cmd start -- discover --dry-run
+npm.cmd start -- run --dry-run
+```
+
+Use `npm` instead of `npm.cmd` on Unix-like systems. Dry-run mode falls back to `repos.example.json` only when `repos.json` is absent. Copy `repos.example.json` to `repos.json` and replace the two sample repositories for regular config validation. To set future integration options, copy `.env.example` to `.env`; inherited environment variables override file values. The stubs do not require credentials.
+
+Each successful command records a JSON event in `runs/<runId>/events.jsonl`. Copy the printed run ID into `npm.cmd start -- resume <runId>` or `npm.cmd start -- report <runId>`. The latter writes `morning-report.md` beside the journal. `resume` inspects and records a stub event; it does not replay a workflow. No command in this foundation calls an LLM, installs target packages, invokes target tests, or creates a PR.
+
+## Legacy demo: Test Gap Closer
 
 An Omega agent team that finds functions in a codebase without tests (or with weak tests), writes real tests for them overnight, verifies the tests actually catch bugs, and opens clean pull requests.
 

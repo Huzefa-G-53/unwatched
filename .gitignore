@@ -4,8 +4,17 @@ node_modules/
 # Omega runtime
 .omega/
 
-# Run logs
+# Run logs and local workflow artifacts
 runs/
+/.artifacts/
+/.worktrees/
+/.nightshift/
+/repos.json
+
+# Local upstream rstack snapshot (not for distribution)
+/.agents/skills/
+/.claude/skills/
+/skills-lock.json
 
 # Environment
 .env

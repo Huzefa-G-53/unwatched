@@ -1,18 +1,27 @@
 {
-  "name": "test-gap-closer",
+  "name": "nightshift-dep-guardian",
   "version": "1.0.0",
-  "description": "Test Gap Closer: Find functions without tests, write tests overnight, verify, and open clean PRs",
+  "description": "Dependency migration and behavioral regression repair foundation",
+  "private": true,
   "type": "module",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Tests not yet implemented\""
+  "engines": {
+    "node": ">=22.18.0"
   },
-  "keywords": ["omega", "agents", "test", "gap-closer", "crash-safe", "scheduled"],
-  "author": "",
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "vitest run",
+    "start": "tsx src/cli.ts"
+  },
   "license": "MIT",
   "dependencies": {
     "@future-agi/omega-core": "^1.0.0",
-    "@future-agi/omega-sdk": "^1.0.0",
-    "@future-agi/omega-memory": "^1.0.0"
+    "@future-agi/omega-memory": "^1.0.0",
+    "@future-agi/omega-sdk": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   }
 }

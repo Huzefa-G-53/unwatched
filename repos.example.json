@@ -1,0 +1,22 @@
+[
+  {
+    "id": "web-app",
+    "name": "Example web app",
+    "repoUrl": "https://github.com/example-org/web-app",
+    "localPath": "../web-app",
+    "baseBranch": "main",
+    "testCommand": "npm test",
+    "sonarProjectKey": "example-org_web-app",
+    "maxOpenPrs": 2
+  },
+  {
+    "id": "worker-service",
+    "name": "Example worker service",
+    "repoUrl": "https://github.com/example-org/worker-service",
+    "localPath": "../worker-service",
+    "baseBranch": "main",
+    "testCommand": "npm test",
+    "sonarProjectKey": "example-org_worker-service",
+    "maxOpenPrs": 1
+  }
+]
