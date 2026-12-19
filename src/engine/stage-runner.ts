@@ -1,0 +1,132 @@
+import { performance } from 'node:perf_hooks';
+import { stripVTControlCharacters } from 'node:util';
+import { parseStageExperimentResult } from '../contracts/schemas.js';
+import type { StageExperimentResult, TargetRepoConfig, UpgradeCandidate } from '../contracts/schemas.js';
+import { computeNormalizedDiff, normalizeOutput } from './normalizer.js';
+import type { ProcessResult } from './process-runner.js';
+import { applyRawUpgrade, hasBuildScript } from './raw-upgrade.js';
+import type { Installer } from './raw-upgrade.js';
+import { parseTestCommand, passed, runStageCommand } from './stage-command.js';
+import type { CommandArgs } from './stage-command.js';
+
+export { applyRawUpgrade, parseTestCommand };
+
+export interface BaselineExperiment {
+  result: StageExperimentResult;
+  normalizedOutput: string;
+  testCommand: string;
+  probeCommandArgs?: CommandArgs;
+}
+
+type UpgradeStage = Exclude<StageExperimentResult['stage'], 'ORIGINAL'>;
+type Classification = StageExperimentResult['classification'];
+interface TestEvidence {
+  checks: ProcessResult[];
+  existingTestsPassed: boolean;
+  probeTestsPassed: boolean;
+  normalizedOutput: string;
+}
+
+const compileError = /(?:\berror TS\d+\b|(?:^|\n)\s*(?:SyntaxError|TransformError|TSError):|\b(?:failed to compile|compilation failed|transform failed|build failed with \d+ errors?)\b)/i;
+const runtimeError = /(?:\b(?:ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ERR_REQUIRE_ESM|ERR_PACKAGE_PATH_NOT_EXPORTED|uncaught exception|unhandled rejection|fatal error)\b|(?:^|\n)\s*(?:TypeError|ReferenceError|RangeError):|\bcannot (?:find|resolve) (?:module|package)\b)/i;
+
+async function capture(cwd: string, argv: CommandArgs): Promise<ProcessResult> {
+  const start = performance.now();
+  try {
+    return await runStageCommand(cwd, argv);
+  } catch {
+    return { stdout: '', stderr: 'Unable to launch command', exitCode: null, timedOut: false, durationMs: performance.now() - start };
+  }
+}
+
+function normalizedCapture(label: string, result: ProcessResult, cwd: string): string {
+  return normalizeOutput(`[${label}: stdout]\n${result.stdout}\n[${label}: stderr]\n${result.stderr}`, cwd);
+}
+
+async function testEvidence(cwd: string, tests: CommandArgs, probe?: CommandArgs): Promise<TestEvidence> {
+  const existing = await capture(cwd, tests);
+  const normalized = normalizedCapture('existing tests', existing, cwd);
+  if (!probe) {
+    return { checks: [existing], existingTestsPassed: passed(existing), probeTestsPassed: true, normalizedOutput: normalized };
+  }
+  const observed = await capture(cwd, probe);
+  return {
+    checks: [existing, observed], existingTestsPassed: passed(existing), probeTestsPassed: passed(observed),
+    normalizedOutput: `${normalized}\n${normalizedCapture('probe', observed, cwd)}`,
+  };
+}
+
+function result(stage: StageExperimentResult['stage'], classification: Classification, start: number, summary: string,
+  existingTestsPassed = false, probeTestsPassed = false): StageExperimentResult {
+  return parseStageExperimentResult({ stage, classification, existingTestsPassed, probeTestsPassed,
+    normalizedDiffSummary: summary, durationMs: performance.now() - start });
+}
+
+export async function runStageA(worktreePath: string, repo: TargetRepoConfig, probeCommandArgs?: CommandArgs): Promise<BaselineExperiment> {
+  const start = performance.now();
+  const probe: CommandArgs | undefined = probeCommandArgs && [...probeCommandArgs];
+  const evidence = await testEvidence(worktreePath, parseTestCommand(repo.testCommand), probe);
+  const success = evidence.existingTestsPassed && evidence.probeTestsPassed;
+  return {
+    result: result('ORIGINAL', success ? 'BASELINE_PASS' : 'BASELINE_FAIL', start, 'Baseline captured',
+      evidence.existingTestsPassed, evidence.probeTestsPassed),
+    normalizedOutput: evidence.normalizedOutput, testCommand: repo.testCommand,
+    ...(probe ? { probeCommandArgs: probe } : {}),
+  };
+}
+
+function requireBaseline(repo: TargetRepoConfig, baseline: BaselineExperiment, probe?: CommandArgs): CommandArgs | undefined {
+  if (baseline.result.stage !== 'ORIGINAL' || baseline.result.classification !== 'BASELINE_PASS'
+    || !baseline.result.existingTestsPassed || !baseline.result.probeTestsPassed) throw new Error('A passing Stage A baseline is required');
+  if (baseline.testCommand !== repo.testCommand || (probe && JSON.stringify(probe) !== JSON.stringify(baseline.probeCommandArgs))) {
+    throw new Error('Experiment must use the same test and probe commands as Stage A');
+  }
+  return baseline.probeCommandArgs;
+}
+
+function classify(evidence: TestEvidence, identical: boolean): Classification {
+  const failed = evidence.checks.filter((check) => !passed(check));
+  const output = failed.map((check) => stripVTControlCharacters(`${check.stderr}\n${check.stdout}`));
+  if (output.some((text) => compileError.test(text))) return 'COMPILE_FAIL';
+  if (failed.some((check) => check.timedOut || check.exitCode === null) || output.some((text) => runtimeError.test(text))) {
+    return 'RUNTIME_CRASH';
+  }
+  return failed.length || !identical ? 'BEHAVIORAL_REGRESSION' : 'CLEAN_UPGRADE';
+}
+
+async function checkUpgrade(stage: UpgradeStage, cwd: string, repo: TargetRepoConfig, baseline: BaselineExperiment,
+  start: number, probe?: CommandArgs): Promise<StageExperimentResult> {
+  let build: ProcessResult | undefined;
+  try {
+    if (await hasBuildScript(cwd)) build = await capture(cwd, ['npm', 'run', 'build']);
+  } catch {
+    return result(stage, 'COMPILE_FAIL', start, 'Unable to read build configuration');
+  }
+  if (build && !passed(build)) {
+    const diff = computeNormalizedDiff('', normalizedCapture('build', build, cwd));
+    return result(stage, 'COMPILE_FAIL', start, `Build did not pass\n${diff.summary}`);
+  }
+  const evidence = await testEvidence(cwd, parseTestCommand(repo.testCommand), probe);
+  const diff = computeNormalizedDiff(baseline.normalizedOutput, evidence.normalizedOutput);
+  return result(stage, classify(evidence, diff.identical), start, diff.summary,
+    evidence.existingTestsPassed, evidence.probeTestsPassed);
+}
+
+export async function runStageB(worktreePath: string, repo: TargetRepoConfig, candidate: UpgradeCandidate,
+  stageA: BaselineExperiment, probeCommandArgs?: CommandArgs, installer?: Installer): Promise<StageExperimentResult> {
+  const start = performance.now();
+  const probe = requireBaseline(repo, stageA, probeCommandArgs);
+  try {
+    const installed = await applyRawUpgrade(worktreePath, candidate, installer);
+    if (!passed(installed)) return result('RAW_UPGRADE', 'INSTALL_FAIL', start, 'Dependency installation did not pass');
+  } catch {
+    return result('RAW_UPGRADE', 'INSTALL_FAIL', start, 'Unable to apply or install the raw upgrade');
+  }
+  return checkUpgrade('RAW_UPGRADE', worktreePath, repo, stageA, start, probe);
+}
+
+export async function runStageC(worktreePath: string, repo: TargetRepoConfig,
+  stageA: BaselineExperiment, probeCommandArgs?: CommandArgs): Promise<StageExperimentResult> {
+  const probe = requireBaseline(repo, stageA, probeCommandArgs);
+  return checkUpgrade('REPAIRED_UPGRADE', worktreePath, repo, stageA, performance.now(), probe);
+}

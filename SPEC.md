@@ -2,7 +2,7 @@
 
 ## Scope
 
-NightShift is an autonomous dependency migration and behavioral regression repair design using Future AGI Omega and Sonar's Tirion and SonarQube. The implementation provides strict artifacts, config validation, local journals, deterministic npm discovery, and an isolated worktree manager. Only live `discover` queries target repositories from the CLI. The migration and repair stages do not run yet and the CLI does not publish PRs.
+NightShift is an autonomous dependency migration and behavioral regression repair design using Future AGI Omega and Sonar's Tirion and SonarQube. The implementation provides strict artifacts, config validation, local journals, deterministic npm discovery, and an isolated worktree manager. The experiment runner can execute the three stages on an authorized isolated worktree, but the CLI does not schedule experiments, run agents, or publish PRs. Only live `discover` queries target repositories from the CLI.
 
 ## Deterministic orchestrator
 
@@ -25,6 +25,10 @@ The orchestrator runs deterministic shell, install, test, Git, and PR helpers di
 1. **A: `ORIGINAL`.** Check out the pinned baseline with the original lockfile. Run the existing suite and new probe. Require both to pass before proceeding; otherwise record `BASELINE_FAIL` and stop. Persist the exact successful probe bytes' SHA-256 digest and case names. Retain a read-only copy outside the engineer's write scope. A checkpoint may reference only the locked digest for later stages.
 2. **B: `RAW_UPGRADE`.** Install only the requested version and necessary lockfile changes. Verify app and test source are identical to Stage A. Re-run the same suite and exact locked probe. Classify as `INSTALL_FAIL`, `COMPILE_FAIL`, `RUNTIME_CRASH`, `BEHAVIORAL_REGRESSION`, or `CLEAN_UPGRADE`, using the earliest failing phase. Record exit statuses, normalized evidence, and duration. Normalize nondeterministic paths and timing without dropping assertion differences.
 3. **C: `REPAIRED_UPGRADE`.** Run the engineer repair loop as needed, bounded by three retries and informed by fresh reviewer verdicts. Re-run the original suite and locked probe; confirm probe digest and test case discovery before execution. Reject changes that disable, skip, weaken, or bypass checks; reject unrelated changes and any `SHORTCUT_DETECTED` verdict. An intentional change is not a pass: quarantine it if it cannot satisfy the locked contract. A clean raw upgrade still needs final checks. Once all checks pass, open a Draft PR on the fork targeting `main`. Verify a passing SonarQube PR Quality Gate for the current head SHA before marking Ready for Review. Missing or stale analysis leaves it in Draft.
+
+### Stage runner boundary
+
+Stage A returns a validated result plus normalized baseline evidence. Pass that baseline to B and C; both reuse its probe argv and reject substitutions. The caller owns checkout and commit verification, SHA-256 probe locking and verification, and anti-cheat checks. Use only authorized target checkouts: although Guardian never constructs shell commands, npm runs the target's configured test and build scripts. Installer lifecycle scripts are disabled. A missing optional probe is treated as a satisfied check, not evidence that a probe ran. Build output can diagnose a failure but is not compared as behavioral evidence.
 
 ## Deterministic morning report
 
