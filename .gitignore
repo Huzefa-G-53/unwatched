@@ -5,7 +5,7 @@ node_modules/
 .omega/
 
 # Run logs and local workflow artifacts
-runs/
+/runs/
 /.artifacts/
 /.worktrees/
 /.nightshift/
