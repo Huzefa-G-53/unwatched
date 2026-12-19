@@ -1,0 +1,77 @@
+import { randomUUID } from 'node:crypto';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { count, matches, oneOf, record, timestamp } from '../contracts/validation.js';
+
+export const COMMANDS = ['status', 'discover', 'run', 'resume', 'report'] as const;
+const EVENT_TYPES = ['stub_completed', 'report_written'] as const;
+const EVENTS_FILE = 'events.jsonl';
+
+export interface RunEvent {
+  timestamp: string;
+  runId: string;
+  command: (typeof COMMANDS)[number];
+  type: (typeof EVENT_TYPES)[number];
+  repoCount: number;
+}
+
+const parseRunId = matches(/^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[a-f0-9]{8}$/, 'a generated run ID');
+const parseEvent = record<RunEvent>({
+  timestamp,
+  runId: parseRunId,
+  command: oneOf(COMMANDS),
+  type: oneOf(EVENT_TYPES),
+  repoCount: count,
+});
+
+function readEvent(line: string, index: number, runId: string): RunEvent {
+  const path = `${EVENTS_FILE} line ${index + 1}`;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line);
+  } catch (error) {
+    throw new Error(`${path}: invalid JSON`, { cause: error });
+  }
+  const event = parseEvent(raw, path);
+  if (event.runId !== runId) throw new Error(`${path}: mismatched runId`);
+  return event;
+}
+
+export class Journal {
+  private constructor(public readonly runId: string, private readonly directory: string) {}
+
+  static async create(cwd: string): Promise<Journal> {
+    const stamp = new Date().toISOString().replaceAll(':', '-');
+    const runId = `${stamp}-${randomUUID().slice(0, 8)}`;
+    const root = join(cwd, 'runs');
+    await mkdir(root, { recursive: true });
+    const directory = join(root, runId);
+    await mkdir(directory);
+    return new Journal(runId, directory);
+  }
+
+  static open(cwd: string, id: string): Journal {
+    const runId = parseRunId(id, 'runId');
+    return new Journal(runId, join(cwd, 'runs', runId));
+  }
+
+  async append(command: RunEvent['command'], type: RunEvent['type'], repoCount: number): Promise<void> {
+    const event: RunEvent = { timestamp: new Date().toISOString(), runId: this.runId, command, type, repoCount };
+    await appendFile(join(this.directory, EVENTS_FILE), `${JSON.stringify(event)}\n`, 'utf8');
+  }
+
+  async read(): Promise<RunEvent[]> {
+    let contents: string;
+    try {
+      contents = await readFile(join(this.directory, EVENTS_FILE), 'utf8');
+    } catch (error) {
+      throw new Error(`Could not read events for run ${this.runId}`, { cause: error });
+    }
+    if (!contents.trim()) throw new Error(`Run ${this.runId} has no events`);
+    return contents.trimEnd().split(/\r?\n/).map((line, index) => readEvent(line, index, this.runId));
+  }
+
+  async writeReport(contents: string): Promise<void> {
+    await writeFile(join(this.directory, 'morning-report.md'), contents, 'utf8');
+  }
+}
