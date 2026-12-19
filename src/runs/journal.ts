@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { count, matches, oneOf, record, timestamp } from '../contracts/validation.js';
+import type { UpgradeCandidate } from '../contracts/schemas.js';
 
 export const COMMANDS = ['status', 'discover', 'run', 'resume', 'report'] as const;
-const EVENT_TYPES = ['stub_completed', 'report_written'] as const;
+const EVENT_TYPES = ['stub_completed', 'report_written', 'discovery_started', 'discovery_completed', 'discovery_partial'] as const;
 const EVENTS_FILE = 'events.jsonl';
 
 export interface RunEvent {
@@ -69,6 +70,10 @@ export class Journal {
     }
     if (!contents.trim()) throw new Error(`Run ${this.runId} has no events`);
     return contents.trimEnd().split(/\r?\n/).map((line, index) => readEvent(line, index, this.runId));
+  }
+
+  async writeDiscovery(candidates: readonly UpgradeCandidate[]): Promise<void> {
+    await writeFile(join(this.directory, 'discovered.json'), `${JSON.stringify(candidates, null, 2)}\n`, { flag: 'wx' });
   }
 
   async writeReport(contents: string): Promise<void> {

@@ -1,0 +1,109 @@
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { runCli } from '../src/cli.js';
+import { discoverDependencies, parseDiscoveryOutputs } from '../src/engine/discovery.js';
+import { runCommand, sanitizeChildEnv } from '../src/engine/process-runner.js';
+import { upgradeKey } from '../src/engine/upgrade-identity.js';
+
+const repo = { id: 'demo', name: 'Demo', repoUrl: 'https://github.com/example/demo', localPath: '.', baseBranch: 'main', testCommand: 'npm test', sonarProjectKey: 'demo', maxOpenPrs: 3 };
+const report = (value: unknown, exitCode = 0) => ({ stdout: JSON.stringify(value), stderr: '', exitCode, timedOut: false, durationMs: 0 });
+const emptyAudit = report({ vulnerabilities: {} });
+const outdated = report({
+  zebra: { current: '1.0.0', latest: '2.0.0' },
+  alpha: { current: '1.0.0', latest: '2.0.0' },
+  minor: { current: '1.0.0', latest: '1.1.0' },
+  '@types/node': { current: '22.0.0', latest: '22.0.1' },
+}, 1);
+
+describe('discovery', () => {
+  it('reads nonzero npm reports, ranks advisories first, and breaks ties by name', () => {
+    const audit = report({ vulnerabilities: { '@types/node': { via: [{ source: 1 }, { source: 1 }, 'nested'] } } }, 1);
+    const candidates = parseDiscoveryOutputs(repo, outdated, audit);
+    expect(candidates.map(({ packageName }) => packageName)).toEqual(['@types/node', 'alpha', 'zebra', 'minor']);
+    expect(candidates.map(({ semverDiff }) => semverDiff)).toEqual(['patch', 'major', 'major', 'minor']);
+    expect(candidates[0]).toMatchObject({ advisoryCount: 2, idempotencyKey: expect.stringMatching(/^dep-demo-types-node-[a-f0-9]+-22\.0\.1$/) });
+    expect(upgradeKey('demo', '@types/node', '22.0.1')).not.toBe(upgradeKey('demo', 'types-node', '22.0.1'));
+  });
+
+  it('skips missing, invalid, linked, equal, and decreasing versions', () => {
+    const packages = report({
+      missing: { latest: '1.0.0' }, invalid: { current: '01.0.0', latest: '2.0.0' },
+      local: { current: '1.0.0', latest: '2.0.0', wanted: 'file:../local' },
+      linked: { current: '1.0.0', latest: '2.0.0', link: true },
+      equal: { current: '1.0.0+aaa', latest: '1.0.0+bbb' },
+      older: { current: '1.0.0-beta.10', latest: '1.0.0-beta.2' },
+      stable: { current: '1.0.0-rc.2', latest: '1.0.0' },
+    });
+    expect(parseDiscoveryOutputs(repo, packages, emptyAudit).map(({ packageName }) => packageName)).toEqual(['stable']);
+    expect(parseDiscoveryOutputs(repo, report({}), emptyAudit)).toEqual([]);
+  });
+
+  it('rejects malformed or failed npm reports without echoing their contents', () => {
+    expect(() => parseDiscoveryOutputs(repo, { ...outdated, stdout: 'not json' }, emptyAudit)).toThrow('npm outdated returned invalid JSON');
+    expect(() => parseDiscoveryOutputs(repo, outdated, report({ error: { code: 'EAUDIT' } }, 1))).toThrow('npm audit returned an invalid report');
+    expect(() => parseDiscoveryOutputs(repo, outdated, { ...emptyAudit, stderr: 'npm ERR! connection failed' })).toThrow('reported a tool error');
+    expect(() => parseDiscoveryOutputs(repo, outdated, { ...emptyAudit, timedOut: true })).toThrow('did not finish');
+    expect(() => parseDiscoveryOutputs(repo, outdated, report({ vulnerabilities: [] }))).toThrow('missing its vulnerabilities object');
+  });
+
+  it('uses separate npm argument arrays and passes only sanitized environment values', async () => {
+    const run = vi.fn().mockResolvedValueOnce(outdated).mockResolvedValueOnce(emptyAudit);
+    vi.stubEnv('OMNIROUTE_API_KEY', 'synthetic');
+    try {
+      await expect(discoverDependencies(repo, run)).resolves.toHaveLength(4);
+      expect(run.mock.calls.map(([file, args]) => [file, args])).toEqual([['npm', ['outdated', '--json']], ['npm', ['audit', '--json']]]);
+      expect(run.mock.calls[0]?.[2]).toMatchObject({ cwd: '.' });
+      expect(run.mock.calls[0]?.[2]?.env).not.toHaveProperty('OMNIROUTE_API_KEY');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('persists live discoveries and records the run while dry-run still avoids the scanner', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'discovery-cli-'));
+    try {
+      await writeFile(join(cwd, 'repos.json'), JSON.stringify([repo]));
+      const candidates = parseDiscoveryOutputs(repo, outdated, emptyAudit);
+      const discover = vi.fn().mockResolvedValue(candidates);
+      expect(await runCli(['discover', '--dry-run'], cwd, discover)).toContain('Discovery stub');
+      expect(discover).not.toHaveBeenCalled();
+      const result = await runCli(['discover'], cwd, discover);
+      expect(discover).toHaveBeenCalledWith(expect.objectContaining({ localPath: cwd }));
+      expect(result).toContain('Repository\tPackage');
+      const runId = result.split('Run: ')[1];
+      if (!runId) throw new Error('Missing discovery run ID');
+      const path = join(cwd, 'runs', runId);
+      expect(JSON.parse(await readFile(join(path, 'discovered.json'), 'utf8'))).toEqual(candidates);
+      expect(await readFile(join(path, 'events.jsonl'), 'utf8')).toContain('"type":"discovery_completed"');
+      await expect(runCli(['discover'], cwd, vi.fn().mockRejectedValue(new Error('npm audit did not finish')))).rejects.toThrow('demo: npm audit did not finish');
+      expect(await readdir(join(cwd, 'runs'))).toHaveLength(3);
+    } finally {
+      await rm(cwd, { recursive: true });
+    }
+  });
+});
+
+describe('process runner', () => {
+  it('strips configured secrets case-insensitively without mutating the caller', () => {
+    const source = { GITHUB_TOKEN: 'x', SONAR_TOKEN: 'x', OPENAI_API_KEY: 'x', ANTHROPIC_API_KEY: 'x', GEMINI_API_KEY: 'x',
+      OMNIROUTE_API_KEY: 'x', custom_secret: 'x', custom_token: 'x', custom_api_key: 'x', PATH: 'unchanged' };
+    expect(sanitizeChildEnv(source)).toEqual({ PATH: 'unchanged' });
+    expect(source.GITHUB_TOKEN).toBe('x');
+  });
+
+  it('passes Windows and POSIX shell metacharacters literally and captures nonzero output', async () => {
+    const literal = '" & | %PATH% $(example)';
+    const script = 'console.log(process.argv[1]); console.error(process.env.TEST_SECRET ?? "missing"); process.exitCode = 7;';
+    const output = await runCommand(process.execPath, ['-e', script, literal], { cwd: process.cwd(), env: { ...process.env, TEST_SECRET: 'synthetic' } });
+    expect(output).toMatchObject({ stdout: `${literal}\n`, stderr: 'missing\n', exitCode: 7, timedOut: false });
+    expect(output.durationMs).toBeGreaterThan(0);
+  });
+
+  it('times out a child and resolves npm without a shell', async () => {
+    const cwd = process.cwd();
+    await expect(runCommand(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], { cwd, timeoutMs: 100 })).resolves.toMatchObject({ timedOut: true, exitCode: null });
+    await expect(runCommand('npm', ['--version'], { cwd })).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringMatching(/^\d+\./) });
+  });
+});

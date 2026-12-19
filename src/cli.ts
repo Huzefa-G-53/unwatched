@@ -1,6 +1,9 @@
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadConfig } from './config/loader.js';
+import type { TargetRepoConfig, UpgradeCandidate } from './contracts/schemas.js';
 import { oneOf } from './contracts/validation.js';
+import { compareCandidates, discoverDependencies } from './engine/discovery.js';
 import { COMMANDS, Journal } from './runs/journal.js';
 import type { RunEvent } from './runs/journal.js';
 
@@ -18,7 +21,7 @@ function firstEvent(events: RunEvent[]): RunEvent {
   return first;
 }
 
-export async function runCli(args: string[], cwd = process.cwd()): Promise<string> {
+export async function runCli(args: string[], cwd = process.cwd(), discover = discoverDependencies): Promise<string> {
   const { positionals, values } = parseArgs({ args, allowPositionals: true, options: {
     'dry-run': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
@@ -32,8 +35,37 @@ export async function runCli(args: string[], cwd = process.cwd()): Promise<strin
   if (positionals.length !== 1) throw new Error(usage);
   const config = await loadConfig({ cwd, dryRun: values['dry-run'] ?? false });
   const journal = await Journal.create(cwd);
+  if (command === 'discover' && !config.dryRun) return runDiscovery(config.repos, cwd, journal, discover);
   await journal.append(command, 'stub_completed', config.repos.length);
   return `${messages[command]} (${config.repos.length} repositories from ${config.repoSource}). Run: ${journal.runId}`;
+}
+
+function discoveryTable(candidates: UpgradeCandidate[]): string {
+  return [
+    'Repository\tPackage\tCurrent\tLatest\tAdvisories\tPriority',
+    ...candidates.map((item) => [item.repoId, item.packageName, item.currentVersion, item.targetVersion, item.advisoryCount, item.priorityScore].join('\t')),
+  ].join('\n');
+}
+
+async function runDiscovery(repos: TargetRepoConfig[], cwd: string, journal: Journal, discover: typeof discoverDependencies): Promise<string> {
+  await journal.append('discover', 'discovery_started', repos.length);
+  const candidates: UpgradeCandidate[] = [];
+  const failures: string[] = [];
+  for (const repo of repos) {
+    try {
+      candidates.push(...await discover({ ...repo, localPath: resolve(cwd, repo.localPath) }));
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'Unknown discovery error';
+      failures.push(`${repo.id}: ${reason}`);
+    }
+  }
+  candidates.sort(compareCandidates);
+  await journal.writeDiscovery(candidates);
+  await journal.append('discover', failures.length ? 'discovery_partial' : 'discovery_completed', repos.length);
+  const summary = `${candidates.length} candidate(s) across ${repos.length - failures.length}/${repos.length} repositories. Run: ${journal.runId}`;
+  const output = candidates.length ? `${discoveryTable(candidates)}\n${summary}` : summary;
+  if (failures.length) throw new Error(`${output}\nDiscovery failures:\n${failures.join('\n')}`);
+  return output;
 }
 
 async function inspectRun(command: 'resume' | 'report', journal: Journal): Promise<string> {

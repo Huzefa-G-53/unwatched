@@ -2,7 +2,7 @@
 
 ## Scope
 
-NightShift is an autonomous dependency migration and behavioral regression repair design using Future AGI Omega and Sonar's Tirion and SonarQube. This foundation implements strict artifacts, config validation, and local CLI stubs. It does not start models, run target commands, alter repositories, or publish PRs.
+NightShift is an autonomous dependency migration and behavioral regression repair design using Future AGI Omega and Sonar's Tirion and SonarQube. The implementation provides strict artifacts, config validation, local journals, deterministic npm discovery, and an isolated worktree manager. Only live `discover` queries target repositories from the CLI. The migration and repair stages do not run yet and the CLI does not publish PRs.
 
 ## Deterministic orchestrator
 

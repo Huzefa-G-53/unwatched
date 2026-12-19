@@ -17,6 +17,12 @@ npm.cmd start -- run --dry-run
 
 Use `npm` instead of `npm.cmd` on Unix-like systems. Dry-run mode falls back to `repos.example.json` only when `repos.json` is absent. Copy `repos.example.json` to `repos.json` and replace the two sample repositories for regular config validation. To set future integration options, copy `.env.example` to `.env`; inherited environment variables override file values. The stubs do not require credentials.
 
+Run `npm.cmd start -- discover` with real repository entries to query npm for outdated dependencies and audit advisories. Relative `localPath` entries are resolved from the Guardian project directory. Discovery does not install target dependencies or run their tests. It removes token, API-key, and secret environment variables from child processes. Use approved checkouts and registries: npm can still read npm configuration files, and audit sends dependency metadata to the configured registry.
+
+Discovery writes prioritized candidates to `runs/<runId>/discovered.json`. On a repository failure it still saves successful results, identifies the failing repository, and exits nonzero. `discover --dry-run` only checks configuration.
+
+The worktree manager uses `.worktrees/targets/` by default, outside target checkouts. Run its orphan cleanup at startup before scheduling work; serialize mutations for each target. Cleanup keeps live-owned, locked, or dirty worktrees and does not delete orphan branches. Explicit reset/removal can discard uncommitted files in a managed worktree, but will not reset or delete a branch with commits outside the base. Reconcile persisted workflow records before calling cleanup once resumable upgrade stages are implemented.
+
 Each successful command records a JSON event in `runs/<runId>/events.jsonl`. Copy the printed run ID into `npm.cmd start -- resume <runId>` or `npm.cmd start -- report <runId>`. The latter writes `morning-report.md` beside the journal. `resume` inspects and records a stub event; it does not replay a workflow. No command in this foundation calls an LLM, installs target packages, invokes target tests, or creates a PR.
 
 ## Legacy demo: Test Gap Closer
