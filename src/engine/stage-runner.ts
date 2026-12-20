@@ -16,6 +16,23 @@ export interface BaselineExperiment {
   normalizedOutput: string;
   testCommand: string;
   probeCommandArgs?: CommandArgs;
+  /** Use the same raw-output policy for this baseline and subsequent comparisons. */
+  normalizeEvidence?: (output: string, worktreePath: string) => string;
+}
+
+// Retain raw observations only during the in-process verification, not in the experiment artifact.
+const baselineChecks = new WeakMap<BaselineExperiment, readonly ProcessResult[]>();
+
+export function baselineExecutionIncomplete(experiment: BaselineExperiment): boolean {
+  return baselineChecks.get(experiment)?.some((check) => check.timedOut || check.exitCode === null) ?? false;
+}
+
+export function readStageAOutput(experiment: BaselineExperiment, cwd: string, normalize: NonNullable<BaselineExperiment['normalizeEvidence']>) {
+  const [existing, probe] = baselineChecks.get(experiment) ?? [];
+  if (!existing) return undefined;
+  const normalizedProbe = probe ? normalizedCapture('probe', probe, cwd, normalize) : '';
+  const normalizedSuite = normalizedCapture('existing tests', existing, cwd, normalize);
+  return { probeStdout: probe?.stdout ?? '', normalizedProbe, normalizedOutput: probe ? `${normalizedSuite}\n${normalizedProbe}` : normalizedSuite };
 }
 
 type UpgradeStage = Exclude<StageExperimentResult['stage'], 'ORIGINAL'>;
@@ -45,20 +62,21 @@ async function capture(cwd: string, argv: CommandArgs): Promise<ProcessResult> {
   }
 }
 
-function normalizedCapture(label: string, result: ProcessResult, cwd: string): string {
-  return normalizeOutput(`[${label}: stdout]\n${result.stdout}\n[${label}: stderr]\n${result.stderr}`, cwd);
+function normalizedCapture(label: string, result: ProcessResult, cwd: string,
+  normalize: NonNullable<BaselineExperiment['normalizeEvidence']> = normalizeOutput): string {
+  return normalize(`[${label}: stdout]\n${result.stdout}\n[${label}: stderr]\n${result.stderr}`, cwd);
 }
 
-async function testEvidence(cwd: string, tests: CommandArgs, probe?: CommandArgs): Promise<TestEvidence> {
+async function testEvidence(cwd: string, tests: CommandArgs, probe?: CommandArgs, normalize?: BaselineExperiment['normalizeEvidence']): Promise<TestEvidence> {
   const existing = await capture(cwd, tests);
-  const normalized = normalizedCapture('existing tests', existing, cwd);
+  const normalized = normalizedCapture('existing tests', existing, cwd, normalize);
   if (!probe) {
     return { checks: [existing], existingTestsPassed: passed(existing), probeTestsPassed: true, normalizedOutput: normalized };
   }
   const observed = await capture(cwd, probe);
   return {
     checks: [existing, observed], existingTestsPassed: passed(existing), probeTestsPassed: passed(observed),
-    normalizedOutput: `${normalized}\n${normalizedCapture('probe', observed, cwd)}`,
+    normalizedOutput: `${normalized}\n${normalizedCapture('probe', observed, cwd, normalize)}`,
   };
 }
 
@@ -73,12 +91,14 @@ export async function runStageA(worktreePath: string, repo: TargetRepoConfig, pr
   const probe: CommandArgs | undefined = probeCommandArgs && [...probeCommandArgs];
   const evidence = await testEvidence(worktreePath, parseTestCommand(repo.testCommand), probe);
   const success = evidence.existingTestsPassed && evidence.probeTestsPassed;
-  return {
+  const experiment: BaselineExperiment = {
     result: result('ORIGINAL', success ? 'BASELINE_PASS' : 'BASELINE_FAIL', start, 'Baseline captured',
       evidence.existingTestsPassed, evidence.probeTestsPassed),
     normalizedOutput: evidence.normalizedOutput, testCommand: repo.testCommand,
     ...(probe ? { probeCommandArgs: probe } : {}),
   };
+  baselineChecks.set(experiment, evidence.checks);
+  return experiment;
 }
 
 function requireBaseline(repo: TargetRepoConfig, baseline: BaselineExperiment, probe?: CommandArgs): CommandArgs | undefined {
@@ -110,10 +130,10 @@ async function checkUpgrade(stage: UpgradeStage, cwd: string, repo: TargetRepoCo
     return result(stage, 'COMPILE_FAIL', start, 'Unable to read build configuration');
   }
   if (build && !passed(build)) {
-    const diff = computeNormalizedDiff('', normalizedCapture('build', build, cwd));
+    const diff = computeNormalizedDiff('', normalizedCapture('build', build, cwd, baseline.normalizeEvidence));
     return result(stage, 'COMPILE_FAIL', start, `Build did not pass\n${diff.summary}`);
   }
-  const evidence = await testEvidence(cwd, parseTestCommand(repo.testCommand), probe);
+  const evidence = await testEvidence(cwd, parseTestCommand(repo.testCommand), probe, baseline.normalizeEvidence);
   const diff = computeNormalizedDiff(baseline.normalizedOutput, evidence.normalizedOutput);
   return result(stage, classify(evidence, diff.identical), start, diff.summary,
     evidence.existingTestsPassed, evidence.probeTestsPassed);

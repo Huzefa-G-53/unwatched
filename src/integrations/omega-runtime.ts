@@ -1,6 +1,6 @@
 import { addAbortListener } from 'node:events';
 import { mkdir, mkdtemp, rmdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { ChatCompletionsCompatibleProvider, FileWorkflowRunStore, createWorkflowCheckpointer } from '@future-agi/omega-core';
 import { FileMemoryStore } from '@future-agi/omega-memory';
 import { createOmega, runAgent } from '@future-agi/omega-sdk';
@@ -28,6 +28,8 @@ function configureProvider({ omnirouteBaseUrl, omnirouteModel, omnirouteApiKey }
   });
 }
 
+const runtimeDetails = new WeakMap<object, { checkpointFile: string; apiKey: string | undefined }>();
+
 export async function createOmegaRuntime(config: OmegaConfig) {
   try {
     const checkpoints = join(config.omegaStateDir, 'checkpoints');
@@ -36,10 +38,12 @@ export async function createOmegaRuntime(config: OmegaConfig) {
     await ensureWritable(checkpoints);
     await ensureWritable(memoryPath);
     const memory = new FileMemoryStore(join(memoryPath, 'store.json'));
-    const store = new FileWorkflowRunStore(join(checkpoints, 'runs.json'));
+    const checkpointFile = resolve(checkpoints, 'runs.json');
+    const store = new FileWorkflowRunStore(checkpointFile);
     const checkpointer = createWorkflowCheckpointer({ store, durability: 'sync' });
     const provider = configureProvider(config);
     const app = createOmega({ memory, providers: provider ? [provider] : [], askAgents: false });
+    runtimeDetails.set(checkpointer, { checkpointFile, apiKey: config.omnirouteApiKey });
     return { app, provider, memory, checkpointer };
   } catch {
     throw new Error('Could not initialize Omega runtime or write its state directories');
@@ -47,6 +51,15 @@ export async function createOmegaRuntime(config: OmegaConfig) {
 }
 
 export type OmegaRuntime = Awaited<ReturnType<typeof createOmegaRuntime>>;
+
+export function getOmegaCheckpointFile(runtime: OmegaRuntime): string | undefined {
+  return runtimeDetails.get(runtime.checkpointer)?.checkpointFile;
+}
+
+export function redactOmegaCredential(runtime: OmegaRuntime, text: string): string {
+  const apiKey = runtimeDetails.get(runtime.checkpointer)?.apiKey;
+  return apiKey ? text.replaceAll(apiKey, '[REDACTED]') : text;
+}
 export type OmegaPromptRunner = (
   agent: Parameters<typeof runAgent>[0], prompt: string, options: NonNullable<Parameters<typeof runAgent>[2]>,
 ) => Promise<Pick<Awaited<ReturnType<typeof runAgent>>, 'content'>>;

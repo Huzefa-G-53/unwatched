@@ -134,9 +134,16 @@ function requestJson(base: URL, token: string | undefined, fetchImpl: typeof fet
   };
 }
 
+const clientTokens = new WeakMap<object, string>();
+
+export function redactSonarQubeCredential(client: object | undefined, text: string): string {
+  const token = client && clientTokens.get(client);
+  return token ? text.replaceAll(token, '[REDACTED]') : text;
+}
+
 export function createSonarQubeClient({ token, organization, baseUrl = 'https://sonarcloud.io', fetchImpl = fetch }: SonarQubeClientOptions) {
   const get = requestJson(validateBaseUrl(baseUrl, token), token, fetchImpl);
-  return {
+  const client = {
     async validateAuth(): Promise<{ valid: boolean }> {
       const { valid } = fields(await get('/api/authentication/validate'));
       if (typeof valid !== 'boolean') return malformed();
@@ -177,4 +184,6 @@ export function createSonarQubeClient({ token, organization, baseUrl = 'https://
       return issues;
     },
   };
+  if (token) clientTokens.set(client, token);
+  return client;
 }
