@@ -2,7 +2,9 @@ import { tmpdir } from 'node:os';
 import { stripVTControlCharacters } from 'node:util';
 
 function replacePath(output: string, path: string): string {
-  const prefix = path.replace(/[\\/]+$/, '');
+  let end = path.length;
+  while (path[end - 1] === '/' || path[end - 1] === '\\') end -= 1;
+  const prefix = path.slice(0, end);
   if (!prefix) return output;
   const pattern = prefix.split(/[\\/]/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[/\\\\]');
   const flags = /^(?:[a-z]:|\\\\)/i.test(prefix) ? 'gi' : 'g';

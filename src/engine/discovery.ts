@@ -12,9 +12,24 @@ function object(value: unknown): JsonObject | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as JsonObject : undefined;
 }
 
+function hasNpmError(stderr: string): boolean {
+  const errorLevel = /^(?:error|err!)\s/i;
+  let followsNpm = false;
+  // Retain line terminators so they still count as whitespace after a marker.
+  for (const segment of stderr.split(/(?<=[\r\n\u2028\u2029])/)) {
+    const line = segment.trimStart();
+    if (!line) continue;
+    if (/^error:\s/i.test(line) || (followsNpm && errorLevel.test(line))) return true;
+    const prefix = /^npm\s+/i.exec(line)?.[0];
+    if (prefix && errorLevel.test(line.slice(prefix.length))) return true;
+    followsNpm = prefix?.length === line.length;
+  }
+  return false;
+}
+
 function readOutput(action: string, result: NpmResult): JsonObject {
   if (result.timedOut || result.exitCode === null) throw new Error(`npm ${action} did not finish`);
-  if (/^\s*(?:npm\s+(?:error|err!)|error:)\s/im.test(result.stderr)) {
+  if (hasNpmError(result.stderr)) {
     throw new Error(`npm ${action} reported a tool error (exit ${result.exitCode})`);
   }
   let value: unknown;

@@ -49,7 +49,10 @@ export function upgradeDifference(current: unknown, latest: unknown): 'major' | 
 }
 
 function slug(value: string, limit: number): string {
-  return value.toLowerCase().replace(/[^a-z0-9.-]+|\.{2,}/g, '-').slice(0, limit).replace(/^[.-]+|[.-]+$/g, '');
+  const truncated = value.toLowerCase().replace(/[^a-z0-9.-]+|\.{2,}/g, '-').slice(0, limit);
+  let end = truncated.length;
+  while (truncated[end - 1] === '.' || truncated[end - 1] === '-') end -= 1;
+  return truncated.slice(0, end).replace(/^[.-]+/, '');
 }
 
 export function upgradeKey(repoId: string, packageName: string, version: string): string {
