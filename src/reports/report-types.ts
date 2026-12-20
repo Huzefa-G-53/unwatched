@@ -1,0 +1,111 @@
+import type { MigrationPlan, ReviewVerdict, SONAR_GATE_STATUSES, StageExperimentResult, UpgradeCandidate } from '../contracts/schemas.js';
+import type { AntiCheatReport } from '../engine/anti-cheat.js';
+
+export type UpgradeReportStatus = 'PROMOTED_READY' | 'KEPT_DRAFT_SONAR_FAILED' | 'KEPT_DRAFT_SONAR_TIMEOUT'
+  | 'KEPT_DRAFT_REVIEW_REJECTED' | 'CLEAN_UPGRADE' | 'REPAIRED' | 'DEFERRED' | 'REPAIR_FAILED'
+  | 'INSTALL_FAIL' | 'CHEAT_ABORT';
+
+export interface StageSummary {
+  original?: StageExperimentResult['classification'];
+  rawUpgrade?: StageExperimentResult['classification'];
+  repairedUpgrade?: StageExperimentResult['classification'];
+  normalizedDiffSummary?: StageExperimentResult['normalizedDiffSummary'];
+}
+
+export interface UpgradeReportEntry extends Pick<UpgradeCandidate, 'idempotencyKey' | 'packageName' | 'currentVersion' | 'targetVersion'> {
+  repoName: string;
+  status: UpgradeReportStatus;
+  headSha: string | null;
+  prUrl?: string;
+  prNumber?: number;
+  attemptsUsed: number;
+  durationMs: number | null;
+  probeDigest?: string;
+  stageSummary: StageSummary;
+  antiCheatPassed: AntiCheatReport['passed'] | null;
+  antiCheatViolations: Readonly<AntiCheatReport['violations']>;
+  sonarGate: {
+    status: (typeof SONAR_GATE_STATUSES)[number];
+    analyzedHeadSha: string | null;
+    matchesExpectedHead: boolean;
+    failingConditions?: readonly string[];
+  };
+  reviewerSummary: {
+    decision: ReviewVerdict['classification'] | null;
+    canPromoteToReady: boolean | null;
+    confidence?: ReviewVerdict['confidence'];
+    blockerCount: number | null;
+    summary: string;
+  };
+  diagnosis?: NonNullable<MigrationPlan['deferReason']>;
+  seenCount: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+}
+
+export interface ShiftTimelineEvent {
+  timestamp: string;
+  category: string;
+  message: string;
+  runId?: string;
+}
+
+export interface CrashRecovery {
+  stoppedAt: string;
+  resumedAt: string;
+  resumedFromStep: string;
+  runId: string;
+}
+
+export interface MorningReportInput {
+  shiftId: string;
+  startedAt: string;
+  endedAt: string;
+  durationMs: number | null;
+  reposScanned: number;
+  totalPasses: number;
+  crashRecoveries: readonly CrashRecovery[];
+  zeroChangePassesCount: number;
+  candidatesDiscovered?: number;
+  upgradesAttempted?: number;
+  upgradesCompleted?: number;
+  totalCostUsd?: number;
+  upgrades: readonly UpgradeReportEntry[];
+  timeline: readonly ShiftTimelineEvent[];
+}
+
+function evidenceKey(entry: UpgradeReportEntry): string {
+  const { stageSummary: stage, sonarGate: gate, reviewerSummary: reviewer } = entry;
+  return JSON.stringify([
+    entry.idempotencyKey, entry.repoName, entry.packageName, entry.currentVersion, entry.targetVersion,
+    entry.status, entry.headSha, entry.prUrl, entry.prNumber, entry.probeDigest,
+    stage.original, stage.rawUpgrade, stage.repairedUpgrade, stage.normalizedDiffSummary,
+    entry.antiCheatPassed, entry.antiCheatViolations.map(v => [v.code, v.filePath, v.lineNumber, v.snippet, v.message]),
+    gate.status, gate.analyzedHeadSha, gate.matchesExpectedHead, gate.failingConditions ?? [],
+    reviewer.decision, reviewer.canPromoteToReady, reviewer.confidence, reviewer.blockerCount, reviewer.summary,
+    entry.diagnosis,
+  ]);
+}
+
+export function deduplicateShiftFindings(entries: readonly UpgradeReportEntry[]): UpgradeReportEntry[] {
+  const findings = new Map<string, UpgradeReportEntry>();
+  for (const entry of entries) {
+    const key = evidenceKey(entry);
+    const prior = findings.get(key);
+    if (!prior) {
+      findings.set(key, { ...entry });
+      continue;
+    }
+    const earlier = Date.parse(entry.firstSeenAt) < Date.parse(prior.firstSeenAt);
+    const later = Date.parse(entry.lastSeenAt) > Date.parse(prior.lastSeenAt);
+    findings.set(key, {
+      ...(later ? entry : prior),
+      firstSeenAt: earlier ? entry.firstSeenAt : prior.firstSeenAt,
+      lastSeenAt: later ? entry.lastSeenAt : prior.lastSeenAt,
+      seenCount: prior.seenCount + entry.seenCount,
+    });
+  }
+  return [...findings.values()];
+}
+
+export { readShiftJournalTimeline } from './report-timeline.js';
