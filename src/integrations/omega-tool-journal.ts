@@ -16,7 +16,7 @@ export class AtomicOmegaToolJournal implements OmegaDurableTaskJournalStore {
     if (!await stateFile(this.file)) return [];
     const raw: unknown = JSON.parse(await readFile(this.file, 'utf8'));
     if (!Array.isArray(raw) || !raw.every(isOmegaDurableTaskJournalRecord)) throw new Error('Invalid Omega tool journal');
-    const records = raw.map(normalizeOmegaDurableTaskJournalRecord);
+    const records = raw.map(record => normalizeOmegaDurableTaskJournalRecord(record));
     if (new Set(records.map(record => record.idempotencyKey)).size !== records.length) throw new Error('Duplicate Omega tool receipt');
     return records;
   }
