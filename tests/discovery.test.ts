@@ -48,6 +48,22 @@ describe('discovery', () => {
     expect(() => parseDiscoveryOutputs(repo, outdated, report({ vulnerabilities: [] }))).toThrow('missing its vulnerabilities object');
   });
 
+  it.each(['notice\r\n\tNPM ERROR failed', '\n npm\n\tERR!\n', '\u2028  ERROR: failure'])('rejects npm diagnostics in %j', (stderr) => {
+    expect(() => parseDiscoveryOutputs(repo, { ...outdated, stderr }, emptyAudit)).toThrow('reported a tool error');
+  });
+
+  it('keeps warnings and errors without a diagnostic prefix from invalidating JSON', () => {
+    const stderr = 'npm WARN old metadata\r\nnotice: npm error text\r\n   \t\r\nerror:no separator';
+    expect(parseDiscoveryOutputs(repo, { ...outdated, stderr }, emptyAudit)).toHaveLength(4);
+  });
+
+  it('keeps upgrade keys stable when slug limits cut at separators', () => {
+    const id = `${'a'.repeat(31)}-tail`;
+    const name = `@scope/${'n'.repeat(41)}.tail`;
+    const key = upgradeKey(id, name, '2.0.0');
+    expect(key).toMatch(new RegExp(`^dep-${'a'.repeat(31)}-scope-${'n'.repeat(41)}-[a-f0-9]{20}-2\\.0\\.0$`));
+  });
+
   it('uses separate npm argument arrays and passes only sanitized environment values', async () => {
     const run = vi.fn().mockResolvedValueOnce(outdated).mockResolvedValueOnce(emptyAudit);
     vi.stubEnv('OMNIROUTE_API_KEY', 'synthetic');

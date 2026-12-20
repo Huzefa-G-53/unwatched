@@ -78,6 +78,16 @@ describe('offline stage experiments', () => {
     expect(changed).toMatchObject({ classification, existingTestsPassed: true, probeTestsPassed });
   }, 20_000);
 
+  it.each([
+    ['note\r\n\r\n\tSyntaxError: fixture', 'COMPILE_FAIL'],
+    ['note\n  \tReferenceError: fixture', 'RUNTIME_CRASH'],
+    ['assertion mentioned SyntaxError: fixture', 'BEHAVIORAL_REGRESSION'],
+  ])('preserves line-start diagnostic classification for %j', async (message, classification) => {
+    const baseline = await runStageA(cwd, repo);
+    await writeFile(join(cwd, 'suite.mjs'), `console.error(${JSON.stringify(message)}); process.exit(1);`);
+    expect(await runStageC(cwd, repo, baseline)).toMatchObject({ classification });
+  }, 20_000);
+
   it('classifies nonzero and thrown installers before any build or tests run', async () => {
     const baseline = await runStageA(cwd, repo);
     const failed = async () => ({ ...success, exitCode: 1 });

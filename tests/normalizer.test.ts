@@ -30,6 +30,13 @@ describe('normalizeOutput', () => {
   });
 });
 
+it('trims mixed trailing separators without masking sibling paths', () => {
+  expect(normalizeOutput('C:/repo/file.ts C:/repository/file.ts', 'C:\\repo/\\')).toBe(
+    '<WORKDIR>/file.ts C:/repository/file.ts',
+  );
+  expect(normalizeOutput('/external/file.ts', '/\\/')).toBe('/external/file.ts');
+});
+
 describe('computeNormalizedDiff', () => {
   it('reports identical, added and removed lines and omits matching boundaries', () => {
     expect(computeNormalizedDiff('same\n', 'same\n').identical).toBe(true);

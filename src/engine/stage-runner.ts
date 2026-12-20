@@ -27,8 +27,14 @@ interface TestEvidence {
   normalizedOutput: string;
 }
 
-const compileError = /(?:\berror TS\d+\b|(?:^|\n)\s*(?:SyntaxError|TransformError|TSError):|\b(?:failed to compile|compilation failed|transform failed|build failed with \d+ errors?)\b)/i;
-const runtimeError = /(?:\b(?:ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ERR_REQUIRE_ESM|ERR_PACKAGE_PATH_NOT_EXPORTED|uncaught exception|unhandled rejection|fatal error)\b|(?:^|\n)\s*(?:TypeError|ReferenceError|RangeError):|\bcannot (?:find|resolve) (?:module|package)\b)/i;
+const compileError = /\b(?:error TS\d+|failed to compile|compilation failed|transform failed|build failed with \d+ errors?)\b/i;
+const runtimeError = /\b(?:ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ERR_REQUIRE_ESM|ERR_PACKAGE_PATH_NOT_EXPORTED|uncaught exception|unhandled rejection|fatal error|cannot (?:find|resolve) (?:module|package))\b/i;
+const compileErrorPrefix = /^(?:SyntaxError|TransformError|TSError):/i;
+const runtimeErrorPrefix = /^(?:TypeError|ReferenceError|RangeError):/i;
+
+function matchesDiagnostic(text: string, inline: RegExp, prefix: RegExp): boolean {
+  return inline.test(text) || text.split('\n').some((line) => prefix.test(line.trimStart()));
+}
 
 async function capture(cwd: string, argv: CommandArgs): Promise<ProcessResult> {
   const start = performance.now();
@@ -87,8 +93,9 @@ function requireBaseline(repo: TargetRepoConfig, baseline: BaselineExperiment, p
 function classify(evidence: TestEvidence, identical: boolean): Classification {
   const failed = evidence.checks.filter((check) => !passed(check));
   const output = failed.map((check) => stripVTControlCharacters(`${check.stderr}\n${check.stdout}`));
-  if (output.some((text) => compileError.test(text))) return 'COMPILE_FAIL';
-  if (failed.some((check) => check.timedOut || check.exitCode === null) || output.some((text) => runtimeError.test(text))) {
+  if (output.some((text) => matchesDiagnostic(text, compileError, compileErrorPrefix))) return 'COMPILE_FAIL';
+  if (failed.some((check) => check.timedOut || check.exitCode === null)
+    || output.some((text) => matchesDiagnostic(text, runtimeError, runtimeErrorPrefix))) {
     return 'RUNTIME_CRASH';
   }
   return failed.length || !identical ? 'BEHAVIORAL_REGRESSION' : 'CLEAN_UPGRADE';
