@@ -141,7 +141,7 @@ export async function collectSonarRiskNotes(repo: TargetRepoConfig, affectedFile
   if (!sonarClient || !repo.sonarProjectKey?.trim()) return ['SonarQube baseline skipped: no client or project key configured.'];
   const redactEnvironment = credentialRedactor();
   const redact = (text: string) => redactEnvironment(redactSonarQubeCredential(sonarClient, redactInput?.(text) ?? text));
-  const files = [...new Set(affectedFiles.filter(isSafeRelativePath))].sort().slice(0, 50);
+  const files = [...new Set(affectedFiles.filter(isSafeRelativePath))].sort((a, b) => a.localeCompare(b, 'en')).slice(0, 50);
   const notes: string[] = [];
   try {
     notes.push(...metricNotes(await sonarClient.getProjectMeasures(repo.sonarProjectKey, { branch: repo.baseBranch, metrics: [...metrics] })));
@@ -152,7 +152,7 @@ export async function collectSonarRiskNotes(repo: TargetRepoConfig, affectedFile
     const paths = new Set(files.map((file) => `${repo.sonarProjectKey}:${file}`));
     const findings = issues.filter(({ component }) => paths.has(component)).map(({ component, line, rule, severity, message }) =>
       redact(`SonarQube file finding ${component.slice(repo.sonarProjectKey.length + 1)}:${line ?? '?'} ${severity ?? 'unrated'} ${rule}: ${message}`).slice(0, 450));
-    notes.push(...findings.sort().slice(0, 25));
+    notes.push(...findings.sort((a, b) => a.localeCompare(b, 'en')).slice(0, 25));
     if (!findings.length) notes.push('SonarQube returned no open findings for the selected files.');
   } catch { notes.push('SonarQube file findings are unavailable.'); }
   return notes;

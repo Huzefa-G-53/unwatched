@@ -145,6 +145,19 @@ describe('deterministic analyst evidence', () => {
     for (const fetcher of [timeout, offline]) expect(JSON.stringify(await fetchReleaseContext('widget', '1.0.0', '2.0.0', { fetchImpl: fetcher }))).not.toContain(secret);
   });
 
+  it('orders selected SonarQube paths and findings alphabetically across case and accents', async () => {
+    const { repo } = analysisOptions(await runtime(), vi.fn<OmegaPromptRunner>());
+    const input = ['Zoo.ts', 'éclair.ts', 'apple.ts'];
+    const getProjectIssues = vi.fn<AnalystSonarClient['getProjectIssues']>().mockResolvedValue(input.map((path) => ({
+      key: path, component: `fixture:${path}`, severity: 'MAJOR', line: 1, rule: 'js:S1', message: 'fixture',
+    })));
+    const getProjectMeasures = vi.fn<AnalystSonarClient['getProjectMeasures']>().mockResolvedValue([]);
+    const expected = ['apple.ts', 'éclair.ts', 'Zoo.ts'];
+    const notes = await collectSonarRiskNotes(repo, input, { getProjectIssues, getProjectMeasures });
+    expect(getProjectIssues).toHaveBeenCalledExactlyOnceWith('fixture', { branch: 'main', filePaths: expected, maxItems: 25 });
+    expect(notes.slice(1)).toEqual(expected.map((path) => `SonarQube file finding ${path}:1 MAJOR js:S1: fixture`));
+  });
+
   it('separates SonarQube file findings from branch metrics and distinguishes missing measures from zero', async () => {
     const { repo } = analysisOptions(await runtime(), vi.fn<OmegaPromptRunner>());
     const getProjectIssues = vi.fn<AnalystSonarClient['getProjectIssues']>().mockResolvedValue([

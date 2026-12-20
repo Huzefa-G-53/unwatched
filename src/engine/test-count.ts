@@ -25,7 +25,10 @@ function nodeSummary(lines: string[]): number | null {
     if (key === 'tests') totals = new Map();
     totals.set(key, Number(row[2]));
   }
-  const executed = (totals.get('pass') ?? NaN) + (totals.get('fail') ?? NaN);
+  const passed = totals.get('pass');
+  const failed = totals.get('fail');
+  if (passed === undefined || failed === undefined) return null;
+  const executed = passed + failed;
   const total = [...totals].filter(([key]) => key !== 'tests').reduce((count, [, value]) => count + value, 0);
   return Number.isSafeInteger(executed) && total === totals.get('tests') ? executed : null;
 }
