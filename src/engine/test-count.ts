@@ -16,10 +16,25 @@ function runnerTotal(line: string): number | null {
   return recognized && Number.isSafeInteger(count) ? count : null;
 }
 
+function nodeSummary(lines: string[]): number | null {
+  let totals = new Map<string, number>();
+  for (const raw of lines) {
+    const row = /^(?:#|ℹ) (tests|pass|fail|cancelled|skipped|todo) (\d+)$/.exec(raw.trimEnd());
+    const key = row?.[1];
+    if (!key) continue;
+    if (key === 'tests') totals = new Map();
+    totals.set(key, Number(row[2]));
+  }
+  const executed = (totals.get('pass') ?? NaN) + (totals.get('fail') ?? NaN);
+  const total = [...totals].filter(([key]) => key !== 'tests').reduce((count, [, value]) => count + value, 0);
+  return Number.isSafeInteger(executed) && total === totals.get('tests') ? executed : null;
+}
+
 export function extractExecutedTestCount(testOutput: string): number | null {
   let result: number | null = null;
   let mochaPassing: number | null = null;
-  for (const raw of stripVTControlCharacters(testOutput).split('\n')) {
+  const lines = stripVTControlCharacters(testOutput).split('\n');
+  for (const raw of lines) {
     const line = raw.trim();
     if (!line) continue;
     const mocha = /^(\d+) (passing|failing|pending)(?: \(|$)/.exec(line);
@@ -33,5 +48,5 @@ export function extractExecutedTestCount(testOutput: string): number | null {
       result = runnerTotal(line) ?? result;
     }
   }
-  return result;
+  return result ?? nodeSummary(lines);
 }

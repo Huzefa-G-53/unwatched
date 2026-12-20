@@ -7,6 +7,9 @@ export interface ProcessOptions {
   cwd: string;
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
+  stdin?: string;
+  /** Omit a stream entirely if its UTF-8 capture exceeds this limit. */
+  maxOutputBytes?: number;
 }
 
 export interface ProcessResult {
@@ -57,7 +60,20 @@ async function resolveCommand(command: string, args: readonly string[], env: Nod
   return [command, args];
 }
 
-export const runCommand: CommandRunner = async (command, args, { cwd, timeoutMs = 60_000, env = process.env }) => {
+function captureStream(stream: NodeJS.ReadableStream | null, limit = Infinity): () => string {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  stream?.on('data', (chunk: Buffer) => {
+    size += chunk.length;
+    if (size <= limit) chunks.push(chunk);
+    else chunks.length = 0;
+  });
+  return () => Buffer.concat(chunks).toString('utf8');
+}
+
+export const runCommand: CommandRunner = async (command, args, {
+  cwd, timeoutMs = 60_000, env = process.env, stdin, maxOutputBytes,
+}) => {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
     throw new Error('timeoutMs must be a positive integer within the timer limit');
   }
@@ -65,19 +81,21 @@ export const runCommand: CommandRunner = async (command, args, { cwd, timeoutMs 
   const [file, argv] = await resolveCommand(command, args, safeEnv);
   const start = performance.now();
   return new Promise<ProcessResult>((resolve, reject) => {
-    const child = spawn(file, argv, { cwd, env: safeEnv, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
+    const stdio: ['ignore' | 'pipe', 'pipe', 'pipe'] = [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'];
+    const child = spawn(file, argv, { cwd, env: safeEnv, shell: false, windowsHide: true, stdio });
+    child.stdin?.on('error', () => { /* A child may exit without reading its input. */ });
+    child.stdin?.end(stdin, 'utf8');
+    const stdout = captureStream(child.stdout, maxOutputBytes);
+    const stderr = captureStream(child.stderr, maxOutputBytes);
     const complete = (exitCode: number | null, timedOut: boolean): void => {
       clearTimeout(timer);
-      resolve({ exitCode, stdout, stderr, durationMs: performance.now() - start, timedOut });
+      resolve({ exitCode, stdout: timedOut && maxOutputBytes !== undefined ? '' : stdout(),
+        stderr: timedOut && maxOutputBytes !== undefined ? '' : stderr(), durationMs: performance.now() - start, timedOut });
     };
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
-    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      child.stdout.destroy();
-      child.stderr.destroy();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
       complete(null, true);
     }, timeoutMs);
     child.once('error', (error) => { clearTimeout(timer); reject(error); });

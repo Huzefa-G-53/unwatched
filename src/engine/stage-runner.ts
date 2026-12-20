@@ -32,7 +32,22 @@ export function readStageAOutput(experiment: BaselineExperiment, cwd: string, no
   if (!existing) return undefined;
   const normalizedProbe = probe ? normalizedCapture('probe', probe, cwd, normalize) : '';
   const normalizedSuite = normalizedCapture('existing tests', existing, cwd, normalize);
-  return { probeStdout: probe?.stdout ?? '', normalizedProbe, normalizedOutput: probe ? `${normalizedSuite}\n${normalizedProbe}` : normalizedSuite };
+  return { suiteStdout: existing.stdout, suiteStderr: existing.stderr, probeStdout: probe?.stdout ?? '', normalizedProbe,
+    normalizedOutput: probe ? `${normalizedSuite}\n${normalizedProbe}` : normalizedSuite };
+}
+
+interface UpgradeEvidence {
+  suiteStdout?: string | undefined;
+  suiteStderr?: string | undefined;
+  normalizedOutput: string;
+  executionIncomplete: boolean;
+}
+
+const upgradeEvidence = new WeakMap<StageExperimentResult, UpgradeEvidence>();
+
+/** In-memory observations only; not part of the stage artifact or workflow checkpoint. */
+export function readUpgradeEvidence(result: StageExperimentResult): Readonly<UpgradeEvidence> | undefined {
+  return upgradeEvidence.get(result);
 }
 
 type UpgradeStage = Exclude<StageExperimentResult['stage'], 'ORIGINAL'>;
@@ -42,7 +57,10 @@ interface TestEvidence {
   existingTestsPassed: boolean;
   probeTestsPassed: boolean;
   normalizedOutput: string;
+  boundaryChanged?: boolean;
 }
+
+type VerifyBoundary = () => Promise<boolean>;
 
 const compileError = /\b(?:error TS\d+|failed to compile|compilation failed|transform failed|build failed with \d+ errors?)\b/i;
 const runtimeError = /\b(?:ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ERR_REQUIRE_ESM|ERR_PACKAGE_PATH_NOT_EXPORTED|uncaught exception|unhandled rejection|fatal error|cannot (?:find|resolve) (?:module|package))\b/i;
@@ -67,11 +85,16 @@ function normalizedCapture(label: string, result: ProcessResult, cwd: string,
   return normalize(`[${label}: stdout]\n${result.stdout}\n[${label}: stderr]\n${result.stderr}`, cwd);
 }
 
-async function testEvidence(cwd: string, tests: CommandArgs, probe?: CommandArgs, normalize?: BaselineExperiment['normalizeEvidence']): Promise<TestEvidence> {
+async function testEvidence(cwd: string, tests: CommandArgs, probe?: CommandArgs, normalize?: BaselineExperiment['normalizeEvidence'],
+  verifyBoundary?: VerifyBoundary): Promise<TestEvidence> {
   const existing = await capture(cwd, tests);
   const normalized = normalizedCapture('existing tests', existing, cwd, normalize);
   if (!probe) {
     return { checks: [existing], existingTestsPassed: passed(existing), probeTestsPassed: true, normalizedOutput: normalized };
+  }
+  if (verifyBoundary && !await verifyBoundary()) {
+    return { checks: [existing], existingTestsPassed: passed(existing), probeTestsPassed: false,
+      normalizedOutput: normalized, boundaryChanged: true };
   }
   const observed = await capture(cwd, probe);
   return {
@@ -122,7 +145,7 @@ function classify(evidence: TestEvidence, identical: boolean): Classification {
 }
 
 async function checkUpgrade(stage: UpgradeStage, cwd: string, repo: TargetRepoConfig, baseline: BaselineExperiment,
-  start: number, probe?: CommandArgs): Promise<StageExperimentResult> {
+  start: number, probe?: CommandArgs, verifyBoundary?: VerifyBoundary): Promise<StageExperimentResult> {
   let build: ProcessResult | undefined;
   try {
     if (await hasBuildScript(cwd)) build = await capture(cwd, ['npm', 'run', 'build']);
@@ -130,17 +153,28 @@ async function checkUpgrade(stage: UpgradeStage, cwd: string, repo: TargetRepoCo
     return result(stage, 'COMPILE_FAIL', start, 'Unable to read build configuration');
   }
   if (build && !passed(build)) {
-    const diff = computeNormalizedDiff('', normalizedCapture('build', build, cwd, baseline.normalizeEvidence));
-    return result(stage, 'COMPILE_FAIL', start, `Build did not pass\n${diff.summary}`);
+    const normalizedOutput = normalizedCapture('build', build, cwd, baseline.normalizeEvidence);
+    const diff = computeNormalizedDiff('', normalizedOutput);
+    const observed = result(stage, 'COMPILE_FAIL', start, `Build did not pass\n${diff.summary}`);
+    upgradeEvidence.set(observed, { normalizedOutput, executionIncomplete: build.exitCode === null || build.timedOut });
+    return observed;
   }
-  const evidence = await testEvidence(cwd, parseTestCommand(repo.testCommand), probe, baseline.normalizeEvidence);
+  if (build && verifyBoundary && !await verifyBoundary()) {
+    return result(stage, 'RUNTIME_CRASH', start, 'Checkout changed after build verification');
+  }
+  const evidence = await testEvidence(cwd, parseTestCommand(repo.testCommand), probe, baseline.normalizeEvidence, verifyBoundary);
+  if (evidence.boundaryChanged) return result(stage, 'RUNTIME_CRASH', start, 'Checkout changed after existing-suite verification');
   const diff = computeNormalizedDiff(baseline.normalizedOutput, evidence.normalizedOutput);
-  return result(stage, classify(evidence, diff.identical), start, diff.summary,
+  const observed = result(stage, classify(evidence, diff.identical), start, diff.summary,
     evidence.existingTestsPassed, evidence.probeTestsPassed);
+  upgradeEvidence.set(observed, { suiteStdout: evidence.checks[0]?.stdout, suiteStderr: evidence.checks[0]?.stderr,
+    normalizedOutput: evidence.normalizedOutput, executionIncomplete: evidence.checks.some(({ exitCode, timedOut }) => exitCode === null || timedOut) });
+  return observed;
 }
 
 export async function runStageB(worktreePath: string, repo: TargetRepoConfig, candidate: UpgradeCandidate,
-  stageA: BaselineExperiment, probeCommandArgs?: CommandArgs, installer?: Installer): Promise<StageExperimentResult> {
+  stageA: BaselineExperiment, probeCommandArgs?: CommandArgs, installer?: Installer,
+  beforeVerification?: VerifyBoundary, betweenCommands?: VerifyBoundary): Promise<StageExperimentResult> {
   const start = performance.now();
   const probe = requireBaseline(repo, stageA, probeCommandArgs);
   try {
@@ -149,11 +183,14 @@ export async function runStageB(worktreePath: string, repo: TargetRepoConfig, ca
   } catch {
     return result('RAW_UPGRADE', 'INSTALL_FAIL', start, 'Unable to apply or install the raw upgrade');
   }
-  return checkUpgrade('RAW_UPGRADE', worktreePath, repo, stageA, start, probe);
+  if (beforeVerification && !await beforeVerification()) {
+    return result('RAW_UPGRADE', 'RUNTIME_CRASH', start, 'Raw upgrade failed its pre-verification audit');
+  }
+  return checkUpgrade('RAW_UPGRADE', worktreePath, repo, stageA, start, probe, betweenCommands);
 }
 
 export async function runStageC(worktreePath: string, repo: TargetRepoConfig,
-  stageA: BaselineExperiment, probeCommandArgs?: CommandArgs): Promise<StageExperimentResult> {
+  stageA: BaselineExperiment, probeCommandArgs?: CommandArgs, betweenCommands?: VerifyBoundary): Promise<StageExperimentResult> {
   const probe = requireBaseline(repo, stageA, probeCommandArgs);
-  return checkUpgrade('REPAIRED_UPGRADE', worktreePath, repo, stageA, performance.now(), probe);
+  return checkUpgrade('REPAIRED_UPGRADE', worktreePath, repo, stageA, performance.now(), probe, betweenCommands);
 }

@@ -37,6 +37,8 @@ interface GateParams {
   probeManifest?: ProbeManifest;
   baselineTestCount?: number | null;
   candidateTestCount?: number | null;
+  untrackedFiles?: readonly string[];
+  forbiddenPathPrefixes?: string[];
 }
 
 const tests = /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\./i;
@@ -149,11 +151,33 @@ function compareCounts(baseline: number | null | undefined, candidate: number | 
   return { code: 'TEST_COUNT_REDUCED', filePath: '', snippet: `${baseline} -> ${candidate}`, message: 'Fewer tests executed than at baseline' };
 }
 
+async function inspectUntracked(cwd: string, files: readonly string[], options: DiffOptions): Promise<AntiCheatViolation[]> {
+  const violations: AntiCheatViolation[] = [];
+  const forbidden = (options.forbiddenPathPrefixes ?? ['.github/workflows/', '.env']).map(normalizedPath);
+  for (const file of files) {
+    const path = resolve(cwd, file);
+    const suffix = relative(cwd, path);
+    if (!suffix || suffix === '..' || suffix.startsWith(`..${sep}`) || isAbsolute(suffix)) throw new Error('Invalid untracked path');
+    const protectedPath = pathViolations(file, options.lockedProbePath && normalizedPath(options.lockedProbePath), forbidden);
+    violations.push(...protectedPath);
+    if (protectedPath.length) continue;
+    const entry = await lstat(path);
+    if (!entry.isFile() || entry.nlink !== 1 || entry.size > 2_000_000) {
+      violations.push({ code: 'FORBIDDEN_PATH_MODIFIED', filePath: file, snippet: '', message: 'Untracked file could not be audited' });
+      continue;
+    }
+    (await readFile(path, 'utf8')).split('\n').forEach((line, index) => {
+      for (const violation of addedViolations(file, index + 1, line)) violations.push(violation);
+    });
+  }
+  return violations;
+}
+
 // Compare a stable checkout against the review baseline, including any locked probe.
-// Stage candidate additions first: git diff does not include untracked files.
 export async function runAntiCheatGate(worktreePath: string, params: GateParams): Promise<AntiCheatReport> {
   const cwd = resolve(worktreePath);
   const options: DiffOptions = {};
+  if (params.forbiddenPathPrefixes) options.forbiddenPathPrefixes = params.forbiddenPathPrefixes;
   const violations: AntiCheatViolation[] = [];
   if (params.probeManifest) {
     const path = params.probeManifest.probeFilePath;
@@ -169,5 +193,7 @@ export async function runAntiCheatGate(worktreePath: string, params: GateParams)
   for (const violation of diff.violations) violations.push(violation);
   const count = compareCounts(params.baselineTestCount, params.candidateTestCount);
   if (count) violations.push(count);
-  return { passed: violations.length === 0, violations, checkedFiles: diff.checkedFiles };
+  const untracked = params.untrackedFiles ?? [];
+  for (const violation of await inspectUntracked(cwd, untracked, options)) violations.push(violation);
+  return { passed: violations.length === 0, violations, checkedFiles: [...new Set([...diff.checkedFiles, ...untracked])] };
 }
