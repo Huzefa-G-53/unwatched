@@ -19,6 +19,14 @@ export interface GuardianConfig {
   maxRetries: number;
 }
 
+export interface AppConfig extends GuardianConfig {
+  omnirouteBaseUrl: string | undefined;
+  omnirouteModel: string | undefined;
+  omnirouteApiKey: string | undefined;
+  sonarProjectKey: string | undefined;
+  omegaStateDir: string;
+}
+
 export interface LoadConfigOptions {
   cwd?: string;
   dryRun?: boolean;
@@ -67,7 +75,7 @@ function readEnv(contents: string, overrides: NodeJS.ProcessEnv): NodeJS.Process
   return { ...file, ...Object.fromEntries(Object.entries(overrides).filter(([, value]) => value !== undefined)) };
 }
 
-export async function loadConfig({ cwd = process.cwd(), dryRun = false, env = process.env }: LoadConfigOptions = {}): Promise<GuardianConfig> {
+export async function loadConfig({ cwd = process.cwd(), dryRun = false, env = process.env }: LoadConfigOptions = {}): Promise<AppConfig> {
   const settings = readEnv(await readConfigFile(cwd, '.env') ?? '', env);
   let repoSource: GuardianConfig['repoSource'] = 'repos.json';
   let contents = await readConfigFile(cwd, repoSource);
@@ -78,14 +86,18 @@ export async function loadConfig({ cwd = process.cwd(), dryRun = false, env = pr
   if (contents === undefined) throw new Error(`${repoSource} not found; see repos.example.json or use --dry-run`);
 
   const endpoint = settings.OMNIROUTE_BASE_URL?.trim();
+  const omnirouteBaseUrl = endpoint ? httpUrl(endpoint, 'OMNIROUTE_BASE_URL') : undefined;
+  const omnirouteModel = settings.OMNIROUTE_MODEL?.trim() || undefined;
+  const omnirouteApiKey = settings.OMNIROUTE_API_KEY || undefined;
   return {
     repos: parseRepos(contents, repoSource), repoSource, dryRun,
-    llmEndpoint: endpoint ? httpUrl(endpoint, 'OMNIROUTE_BASE_URL') : undefined,
-    llmModel: settings.OMNIROUTE_MODEL?.trim() || undefined,
-    llmApiKey: settings.OMNIROUTE_API_KEY || undefined,
+    omnirouteBaseUrl, omnirouteModel, omnirouteApiKey,
+    llmEndpoint: omnirouteBaseUrl, llmModel: omnirouteModel, llmApiKey: omnirouteApiKey,
     githubToken: settings.GITHUB_TOKEN || undefined,
     sonarToken: settings.SONAR_TOKEN || undefined,
     sonarOrg: settings.SONAR_ORG?.trim() || undefined,
+    sonarProjectKey: settings.SONAR_PROJECT_KEY?.trim() || undefined,
+    omegaStateDir: resolve(cwd, settings.OMEGA_STATE_DIR?.trim() || '.omega'),
     wipCap: limit(settings.WIP_CAP, 'WIP_CAP', 1, WIP_CAP),
     maxRetries: limit(settings.MAX_RETRIES, 'MAX_RETRIES', 0, MAX_RETRIES),
   };

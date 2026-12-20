@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { count, matches, oneOf, record, timestamp } from '../contracts/validation.js';
 import type { UpgradeCandidate } from '../contracts/schemas.js';
 
-export const COMMANDS = ['status', 'discover', 'run', 'resume', 'report'] as const;
-const EVENT_TYPES = ['stub_completed', 'report_written', 'discovery_started', 'discovery_completed', 'discovery_partial'] as const;
+export const COMMANDS = ['status', 'discover', 'run', 'resume', 'report', 'doctor'] as const;
+const EVENT_TYPES = ['stub_completed', 'report_written', 'discovery_started', 'discovery_completed', 'discovery_partial', 'doctor_completed'] as const;
 const EVENTS_FILE = 'events.jsonl';
 
 export interface RunEvent {

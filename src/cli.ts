@@ -4,10 +4,11 @@ import { loadConfig } from './config/loader.js';
 import type { TargetRepoConfig, UpgradeCandidate } from './contracts/schemas.js';
 import { oneOf } from './contracts/validation.js';
 import { compareCandidates, discoverDependencies } from './engine/discovery.js';
+import type { PreflightOptions } from './integrations/preflight.js';
 import { COMMANDS, Journal } from './runs/journal.js';
 import type { RunEvent } from './runs/journal.js';
 
-const usage = 'Usage: npm start -- <status|discover|run> [--dry-run] | <resume|report> <runId>';
+const usage = 'Usage: npm start -- <status|discover|run> [--dry-run] | <resume|report> <runId> | doctor [--dry-run | --live]';
 const parseCommand = oneOf(COMMANDS);
 const messages = {
   status: 'Configuration valid',
@@ -21,13 +22,21 @@ function firstEvent(events: RunEvent[]): RunEvent {
   return first;
 }
 
-export async function runCli(args: string[], cwd = process.cwd(), discover = discoverDependencies): Promise<string> {
+export async function runCli(
+  args: string[], cwd = process.cwd(), discover = discoverDependencies, preflight?: PreflightOptions,
+): Promise<string> {
   const { positionals, values } = parseArgs({ args, allowPositionals: true, options: {
-    'dry-run': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    'dry-run': { type: 'boolean' }, live: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help && positionals.length === 0) return usage;
   const [name, runId] = positionals;
   const command = parseCommand(name, 'command');
+  if (values.live && command !== 'doctor') throw new Error(usage);
+  if (command === 'doctor') {
+    if (values.help) return usage;
+    if (positionals.length !== 1 || (values.live && values['dry-run'])) throw new Error(usage);
+    return runDoctor(cwd, values.live ?? false, values['dry-run'] ?? false, preflight);
+  }
   if (command === 'resume' || command === 'report') {
     if (runId === undefined || positionals.length !== 2 || values['dry-run']) throw new Error(usage);
     return inspectRun(command, Journal.open(cwd, runId));
@@ -38,6 +47,22 @@ export async function runCli(args: string[], cwd = process.cwd(), discover = dis
   if (command === 'discover' && !config.dryRun) return runDiscovery(config.repos, cwd, journal, discover);
   await journal.append(command, 'stub_completed', config.repos.length);
   return `${messages[command]} (${config.repos.length} repositories from ${config.repoSource}). Run: ${journal.runId}`;
+}
+
+async function runDoctor(cwd: string, live: boolean, dryRun: boolean, dependencies: PreflightOptions | undefined): Promise<string> {
+  const { formatPreflight, runPreflight } = await import('./integrations/preflight.js');
+  const { checks, repoCount } = await runPreflight(cwd, { live, dryRun }, dependencies);
+  let runId: string;
+  try {
+    const journal = await Journal.create(cwd);
+    await journal.append('doctor', 'doctor_completed', repoCount);
+    runId = journal.runId;
+  } catch {
+    throw new Error(`${formatPreflight(checks)}\nFAIL: Could not write the doctor journal`);
+  }
+  const output = `${formatPreflight(checks)}\nRun: ${runId}`;
+  if (checks.some(({ status }) => status === 'fail')) throw new Error(output);
+  return output;
 }
 
 function discoveryTable(candidates: UpgradeCandidate[]): string {
@@ -81,7 +106,9 @@ async function inspectRun(command: 'resume' | 'report', journal: Journal): Promi
     `- Started: ${first.timestamp}`,
     `- Repositories configured: ${first.repoCount}`,
     `- Stub commands recorded: ${stubCount}`,
-    '- No migrations, PRs, or SonarQube checks were executed.', '',
+    first.type === 'doctor_completed'
+      ? '- Doctor preflight recorded. No migrations or PRs were executed.'
+      : '- No migrations, PRs, or SonarQube checks were executed.', '',
   ].join('\n'));
   await journal.append(command, 'report_written', first.repoCount);
   return `Report written to runs/${journal.runId}/morning-report.md`;
