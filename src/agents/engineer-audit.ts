@@ -10,8 +10,12 @@ import { assertPinnedBaseline } from './probe-worktree.js';
 import { inside, isCommit, isMissing, object, sha256 } from './analyst-safety.js';
 
 export async function engineerGit(cwd: string, ...args: string[]): Promise<string> {
+  return inspectGit(cwd, args);
+}
+
+export async function inspectGit(cwd: string, args: string[], maxOutputBytes?: number): Promise<string> {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')));
-  const result = await runCommand('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', ...args], { cwd, env });
+  const result = await runCommand('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', ...args], { cwd, env, ...(maxOutputBytes === undefined ? {} : { maxOutputBytes }) });
   if (result.exitCode !== 0 || result.timedOut) throw new Error('Git inspection failed');
   return result.stdout;
 }

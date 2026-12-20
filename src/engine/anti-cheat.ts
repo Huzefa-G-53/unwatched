@@ -135,11 +135,12 @@ export async function verifyTargetDependencyInstalled(
 async function checkoutDiff(cwd: string, baseRef: string): Promise<string> {
   // Inherited Git overrides must not redirect the repository or index being inspected.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')));
-  const base = await runCommand('git', ['-C', cwd, 'rev-parse', '--verify', '--end-of-options', `${baseRef}^{commit}`], { cwd, env });
+  const gitOptions = ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', cwd];
+  const base = await runCommand('git', [...gitOptions, 'rev-parse', '--verify', '--end-of-options', `${baseRef}^{commit}`], { cwd, env });
   const sha = base.stdout.trim();
   if (base.exitCode !== 0 || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) throw new Error('Could not resolve the anti-cheat baseline commit');
   const result = await runCommand('git', [
-    '-C', cwd, 'diff', '--no-ext-diff', '--no-textconv', '--text', '--no-color', '--no-relative', '--src-prefix=a/', '--dst-prefix=b/',
+    ...gitOptions, 'diff', '--no-ext-diff', '--no-textconv', '--text', '--no-color', '--no-relative', '--src-prefix=a/', '--dst-prefix=b/',
     '--ignore-submodules=none', '--submodule=short', '--find-renames', '-U0', sha, '--',
   ], { cwd, env });
   if (result.exitCode !== 0) throw new Error('Could not inspect the anti-cheat Git diff');
