@@ -68,6 +68,8 @@ export interface EngineeringResult {
 }
 
 export interface EngineerObservation {
+  /** Existing-suite count observed in the same verification run, when available. */
+  candidateTestCount?: number | null;
   status: EngineerStatus | 'CONTINUE';
   durationMs: number;
   stage?: StageExperimentResult | undefined;
@@ -266,13 +268,14 @@ async function verifyAttempt(context: Context, prompt: string, success: Engineer
   const boundary = verificationBoundary(context);
   await boundary.pin();
   const stage = await runStageC(cwd, repo, baseline, baseline.probeCommandArgs, boundary.check);
-  const report = await auditUpgrade(context, false, countFrom(stage));
+  const candidateTestCount = countFrom(stage);
+  const report = await auditUpgrade(context, false, candidateTestCount);
   await boundary.finish(report);
   const safe = safeStage(stage, context);
   if (fatalReport(report)) return finish('CHEAT_ABORT', report, safe);
   if (readUpgradeEvidence(stage)?.executionIncomplete) return finish('SETUP_FAILED', report, safe, 'EXECUTION_SETUP');
   const locallyVerified = process.exitCode === 0 && clean(stage) && report.passed;
-  if (locallyVerified && (success !== 'SONAR_REPAIRED' || await hasRepairChanges(context))) return finish(success, report, safe);
+  if (locallyVerified && (success !== 'SONAR_REPAIRED' || await hasRepairChanges(context))) return { ...finish(success, report, safe), candidateTestCount };
   return finish(retry, report, safe, failure);
 }
 

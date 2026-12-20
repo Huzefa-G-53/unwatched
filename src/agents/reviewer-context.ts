@@ -17,6 +17,8 @@ export interface ReviewEvidence {
   stageCResult?: StageExperimentResult;
   sonarIssues?: readonly SonarIssue[];
   credentialValues?: readonly string[];
+  /** Optional redaction for credentials held by upstream clients. */
+  redactEvidence?: (text: string) => string;
 }
 
 /** The trusted caller must associate these observations with the tested checkout. */
@@ -51,7 +53,10 @@ export function reviewRedactor(input: ReviewEvidence, runtime?: OmegaRuntime) {
   const extra = Object.entries(process.env)
     .filter(([key]) => /_(?:SECRET|TOKEN|API_KEY)$/i.test(key)).map(([, value]) => value);
   const redact = credentialRedactor([...extra, ...input.credentialValues ?? []]);
-  return (text: string) => redact(runtime ? redactOmegaCredential(runtime, text) : text);
+  return (text: string) => {
+    const upstream = input.redactEvidence?.(text) ?? text;
+    return redact(runtime ? redactOmegaCredential(runtime, upstream) : upstream);
+  };
 }
 
 export function validateReviewEvidence(input: ReviewEvidence, redact = reviewRedactor(input)) {

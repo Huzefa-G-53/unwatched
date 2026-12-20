@@ -1,0 +1,292 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sha256 } from '../src/agents/analyst-safety.js';
+import { runCommand } from '../src/engine/process-runner.js';
+import { engineerGit } from '../src/agents/engineer-audit.js';
+import { runStageA } from '../src/engine/stage-runner.js';
+import { BRANCH_PREFIX, upgradeKey } from '../src/engine/upgrade-identity.js';
+import { createGitHubPrClient } from '../src/integrations/github-pr.js';
+import { createOmegaRuntime } from '../src/integrations/omega-runtime.js';
+import type { OmegaPromptRunner } from '../src/integrations/omega-runtime.js';
+import { createSonarQubeClient } from '../src/integrations/sonarqube-client.js';
+import { pollSonarPullRequestGate } from '../src/integrations/sonarqube-pr-poller.js';
+import { defaultLifecycleGit, readRemoteHead } from '../src/workflows/pr-lifecycle-git.js';
+import { lifecycleJournal } from '../src/workflows/pr-lifecycle-journal.js';
+import { runPrLifecycleWorkflow } from '../src/workflows/pr-lifecycle.js';
+import type { PrLifecycleInput } from '../src/workflows/pr-lifecycle.js';
+
+const githubToken = 'fixture-github-token-not-for-output';
+const sonarToken = 'fixture-sonar-token-not-for-output';
+const oldHead = '1'.repeat(40);
+const newHead = '2'.repeat(40);
+const target = { owner: 'Fixture', repo: 'widget-app' };
+const projectKey = 'fixture-app';
+const date = '2026-01-01T01:02:03Z';
+const condition = { status: 'ERROR', metricKey: 'new_coverage', comparator: 'LT', actualValue: '49', errorThreshold: '80' };
+const response = (data: unknown) => Response.json(data);
+const approved = JSON.stringify({ decision: 'APPROVE', verdict: { classification: 'NOISE_FALSE_POSITIVE', confidence: 0.95, evidence: [], repairGuidance: null, deferReason: null }, findings: [] });
+
+function clock(timeoutMs = 50, pollIntervalMs = 5) {
+  let tick = 0;
+  return { now: () => tick, sleep: async (ms: number) => { tick += ms; }, pollIntervalMs, timeoutMs };
+}
+
+function sonarMock(head: () => Promise<string>, fail: (sha: string) => boolean = () => false) {
+  const fetchImpl = vi.fn<typeof fetch>(async (url, options) => {
+    const address = new URL(String(url));
+    expect(address.origin).toBe('https://sonarcloud.io');
+    expect(options?.redirect).toBe('error');
+    expect(new Headers(options?.headers).get('Authorization')).toBe(`Bearer ${sonarToken}`);
+    const sha = await head();
+    const status = fail(sha) ? 'ERROR' : 'OK';
+    switch (address.pathname) {
+      case '/api/project_pull_requests/list':
+        expect(address.searchParams.get('project')).toBe(projectKey);
+        return response({ pullRequests: [{ key: '7', branch: 'upgrade', commitSha: sha, analysisDate: date, status: { qualityGateStatus: status } }] });
+      case '/api/qualitygates/project_status':
+        expect(address.searchParams.get('pullRequest')).toBe('7');
+        return response({ projectStatus: { status, conditions: status === 'ERROR' ? [condition] : [] } });
+      case '/api/issues/search':
+        expect(address.searchParams.get('pullRequest')).toBe('7');
+        return response({ paging: { total: 1 }, issues: [{ key: 'issue', component: 'fixture:app.mjs', rule: 'fixture:coverage', message: sonarToken }] });
+      default: throw new Error('Unexpected Sonar route');
+    }
+  });
+  return { client: createSonarQubeClient({ token: sonarToken, fetchImpl }), fetchImpl };
+}
+
+function githubMock(head: () => Promise<string>, branch: string, options: { drift?: boolean; incomplete?: boolean; occupied?: boolean } = {}) {
+  const bodies: string[] = [];
+  const calls = { create: 0, promote: 0, rollback: 0 };
+  let draft = true;
+  const fullName = `${target.owner}/${target.repo}`;
+  const shape = (sha: string, body: string, number = 7, ref = branch) => ({
+    number, node_id: `PR_${number}`, html_url: githubToken, state: 'open', draft, body,
+    head: { ref, sha, repo: { full_name: fullName } }, base: { ref: 'main', repo: { full_name: fullName } },
+  });
+  const fetchImpl = vi.fn<typeof fetch>(async (url, request) => {
+    const address = new URL(String(url));
+    expect(address.origin).toBe('https://api.github.com');
+    expect(request?.redirect).toBe('error');
+    expect(new Headers(request?.headers).get('Authorization')).toBe(`Bearer ${githubToken}`);
+    const payload = JSON.parse(typeof request?.body === 'string' ? request.body : '{}') as { body?: string; draft?: boolean; query?: string };
+    const sha = await head();
+    if (address.pathname === '/graphql') {
+      const ready = 'markPullRequestReadyForReview';
+      if (payload.query?.includes(ready)) {
+        calls.promote++;
+        draft = options.incomplete === true;
+        return response({ data: { [ready]: { pullRequest: { isDraft: draft, headRefOid: options.drift ? oldHead : sha } } } });
+      }
+      calls.rollback++;
+      draft = true;
+      return response({ data: { convertPullRequestToDraft: { pullRequest: { isDraft: true, headRefOid: oldHead } } } });
+    }
+    if (request?.method === 'POST') {
+      expect(payload.draft).toBe(true);
+      calls.create++;
+      bodies.push(payload.body ?? '');
+      return response(shape(sha, bodies.at(-1) ?? ''));
+    }
+    if (address.pathname.endsWith('/7')) {
+      if (request?.method === 'PATCH') bodies.push(payload.body ?? '');
+      return response(shape(sha, bodies.at(-1) ?? ''));
+    }
+    if (options.occupied && !address.searchParams.has('head')) {
+      return response([8, 9, 10].map((number) => shape(sha, '', number, `${BRANCH_PREFIX}existing-${number}`)));
+    }
+    return response(bodies.length ? [shape(sha, bodies.at(-1) ?? '')] : []);
+  });
+  return { client: createGitHubPrClient({ token: githubToken, fetchImpl }), bodies, calls, fetchImpl };
+}
+
+async function commit(path: string) {
+  await engineerGit(path, 'add', '--all');
+  await engineerGit(path, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '-m', 'fixture');
+  return (await engineerGit(path, 'rev-parse', 'HEAD')).trim();
+}
+
+async function fixture(root: string) {
+  const source = join(root, 'source');
+  const bare = join(root, 'remote.git');
+  const worktreePath = join(root, 'upgrade');
+  await mkdir(source);
+  await engineerGit(source, 'init', '-b', 'main');
+  await engineerGit(source, 'init', '--bare', bare);
+  await engineerGit(source, 'remote', 'add', 'origin', bare);
+  const install = (version: string) => JSON.stringify({ dependencies: { widget: version } });
+  await writeFile(join(source, 'package.json'), install('1.0.0'));
+  await writeFile(join(source, 'app.mjs'), 'export const answer = 42;\n');
+  await writeFile(join(source, 'suite.mjs'), 'import { answer } from "./app.mjs"; if (answer !== 42) process.exit(1); console.log("Tests: 3 passed");\n');
+  const baseRef = await commit(source);
+  const idempotencyKey = upgradeKey('fixture', 'widget', '2.0.0');
+  const branch = `${BRANCH_PREFIX}${idempotencyKey.slice(4)}`;
+  await engineerGit(source, 'worktree', 'add', '-b', branch, worktreePath, baseRef);
+  const repo = { id: 'fixture', name: 'Fixture', localPath: source, repoUrl: 'https://github.com/Fixture/widget-app', baseBranch: 'main',
+    testCommand: `"${process.execPath}" suite.mjs`, sonarProjectKey: projectKey, maxOpenPrs: 3 };
+  const baseline = await runStageA(worktreePath, repo);
+  await writeFile(join(worktreePath, 'package.json'), install('2.0.0'));
+  const initial = await commit(worktreePath);
+  const runtime = await createOmegaRuntime({ omegaStateDir: join(root, 'state'), omnirouteApiKey: 'fixture-omega-token',
+    omnirouteBaseUrl: 'https://example.invalid/v1', omnirouteModel: 'offline' });
+  const head = async () => await readRemoteHead(worktreePath, branch) ?? initial;
+  const github = githubMock(head, branch);
+  const sonar = sonarMock(head);
+  const omegaRunner = vi.fn<OmegaPromptRunner>().mockResolvedValue({ content: approved });
+  const push = vi.fn(async (cwd: string, ref: string, sha: string) => { await engineerGit(cwd, 'push', 'origin', `${sha}:refs/heads/${ref}`); });
+  const input: PrLifecycleInput = {
+    runtime, repo, worktreePath, baseRef, baseline, maxRetries: 1, baselineTestCount: 3, candidateTestCount: 3,
+    candidate: { repoId: repo.id, idempotencyKey, packageName: 'widget', currentVersion: '1.0.0', targetVersion: '2.0.0',
+      semverDiff: 'major', advisoryCount: 0, priorityScore: 1 },
+    migrationPlan: { idempotencyKey, shouldDefer: false, deferReason: null, sonarRiskNotes: [], affectedFiles: ['app.mjs'], breakingChanges: [githubToken, sonarToken] },
+    engineering: { status: 'CLEAN_UPGRADE', attempts: 0,
+      stageBResult: { stage: 'RAW_UPGRADE', classification: 'CLEAN_UPGRADE', existingTestsPassed: true, probeTestsPassed: true, normalizedDiffSummary: githubToken, durationMs: 1 },
+      antiCheatReport: { passed: true, violations: [], checkedFiles: [] } },
+    stageBinding: { kind: 'commit', sha: initial }, managedRepositories: [target],
+    githubClient: github.client, sonarClient: sonar.client, polling: clock(15_000, 2500), omegaRunner,
+    gitOps: { remoteHead: readRemoteHead, push, commit: async (path) => {
+      await engineerGit(path, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'verified repair');
+    } },
+  };
+  return { input, branch, github, sonar, initial, head, push, omegaRunner };
+}
+
+describe('offline PR lifecycle', { timeout: 120_000 }, () => {
+  let root: string;
+  beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'nightshift-pr ')); });
+  afterEach(async () => { await rm(root, { recursive: true, maxRetries: 3, retryDelay: 100 }); });
+
+  it('promotes only the exact analyzed and reviewed draft, with bounded redacted metadata', async () => {
+    const { input, github, initial, push, omegaRunner } = await fixture(root);
+    const result = await runPrLifecycleWorkflow(input);
+    expect(result).toMatchObject({ status: 'PROMOTED_READY', headSha: initial, pullRequest: { draft: false }, attemptsUsed: 0 });
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(github.calls).toEqual({ create: 1, promote: 1, rollback: 0 });
+    expect(omegaRunner).toHaveBeenCalledTimes(1);
+    const records = JSON.stringify(await input.runtime.checkpointer.store.list('succeeded'));
+    for (const phase of ['BRANCH_PUSHED', 'DRAFT_PR_OPENED', 'SONAR_VERIFIED', 'REVIEW_COMPLETED', 'PR_PROMOTED']) expect(records).toContain(phase);
+    for (const text of [records, ...github.bodies, JSON.stringify(omegaRunner.mock.calls)]) {
+      expect(text).not.toContain(githubToken);
+      expect(text).not.toContain(sonarToken);
+    }
+  });
+
+  it('reuses a checkpointed draft without pushing or creating again, but reruns Sonar and review', async () => {
+    const { input, github, head, branch, push, omegaRunner } = await fixture(root);
+    const stale = sonarMock(async () => oldHead);
+    expect(await runPrLifecycleWorkflow({ ...input, sonarClient: stale.client })).toMatchObject({ status: 'KEPT_DRAFT_SONAR_TIMEOUT' });
+    expect(omegaRunner).not.toHaveBeenCalled();
+    const exited = await runCommand(process.execPath, ['-p', 'process.pid'], { cwd: root });
+    expect(exited.exitCode).toBe(0);
+    const key = sha256(JSON.stringify(['fixture/widget-app', branch]));
+    for (const lease of [`nightshift-pr-${key}-lifecycle.lease`, 'nightshift-pr-capacity.lease']) {
+      const directory = join(root, 'state', 'checkpoints', lease);
+      await mkdir(directory);
+      await writeFile(join(directory, `owner-${exited.stdout.trim()}-00000000-0000-0000-0000-000000000001`), '');
+    }
+    const fresh = sonarMock(head);
+    expect(await runPrLifecycleWorkflow({ ...input, sonarClient: fresh.client, polling: clock(15_000, 2500) })).toMatchObject({ status: 'PROMOTED_READY' });
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(github.calls.create).toBe(1);
+  });
+
+  it('excludes a second capacity owner while the first owner is live', async () => {
+    const runtime = await createOmegaRuntime({ omegaStateDir: join(root, 'state'), omnirouteApiKey: undefined,
+      omnirouteBaseUrl: undefined, omnirouteModel: undefined });
+    const first = await lifecycleJournal(runtime, [], 'first', 'handoff');
+    const second = await lifecycleJournal(runtime, [], 'second', 'handoff');
+    let release!: () => void;
+    let entered!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    const active = new Promise<void>((resolve) => { entered = resolve; });
+    const held = first.lock('capacity', async () => { entered(); await hold; });
+    await active;
+    const competing = vi.fn(async () => {});
+    try {
+      await expect(second.lock('capacity', competing)).rejects.toThrow('lease is already held');
+      expect(competing).not.toHaveBeenCalled();
+    } finally { release(); await held; }
+    await second.lock('capacity', competing);
+    expect(competing).toHaveBeenCalledOnce();
+  });
+
+  it('rolls a raced promotion back to Draft', async () => {
+    const { input, head, branch } = await fixture(root);
+    const github = githubMock(head, branch, { drift: true });
+    expect(await runPrLifecycleWorkflow({ ...input, githubClient: github.client })).toMatchObject({ status: 'KEPT_DRAFT_HEAD_DRIFT', pullRequest: { draft: true } });
+    expect(github.calls).toEqual({ create: 1, promote: 1, rollback: 1 });
+  });
+
+  it('leaves rejection in Draft and never calls promotion', async () => {
+    const { input, github, omegaRunner } = await fixture(root);
+    omegaRunner.mockResolvedValue({ content: approved.replace('APPROVE', 'REJECT') });
+    expect(await runPrLifecycleWorkflow(input)).toMatchObject({ status: 'KEPT_DRAFT_REVIEW_REJECTED' });
+    expect(github.bodies.at(-1)).toContain('Independent review: REJECT');
+    expect(github.calls.promote).toBe(0);
+  });
+
+  it.each(['fix', 'recover-push', 'cheat', 'exhaust'] as const)('handles a Sonar repair attempt: %s', async (mode) => {
+    const { input, initial, head, github, push } = await fixture(root);
+    const sonar = sonarMock(head, (sha) => sha === initial);
+    const fixes = mode === 'fix' || mode === 'recover-push';
+    const run = vi.fn<NonNullable<PrLifecycleInput['tirionExecutor']>>(async (_command, _args, options) => {
+      expect(options.stdin).toContain('new_coverage');
+      expect(options.stdin).not.toContain(sonarToken);
+      if (fixes) await writeFile(join(input.worktreePath, 'app.mjs'), '// locally verified repair\nexport const answer = 42;\n');
+      if (mode === 'cheat') await writeFile(join(input.worktreePath, '.env'), 'PROTECTED=true\n');
+      return { stdout: '', stderr: '', durationMs: 1, timedOut: false, exitCode: 0 };
+    });
+    const options = { ...input, sonarClient: sonar.client, tirionExecutor: run };
+    if (mode === 'recover-push') {
+      const interrupted = await runPrLifecycleWorkflow({ ...options, gitOps: { ...input.gitOps!, push: async (cwd, branch, sha) => {
+        if (sha !== initial) throw new Error(githubToken);
+        await push(cwd, branch, sha);
+      } } });
+      expect(interrupted.status).toBe('RECOVERY_REQUIRED');
+      expect(JSON.stringify(interrupted)).not.toContain(githubToken);
+    }
+    const result = await runPrLifecycleWorkflow(options);
+    expect(result.status).toBe(fixes ? 'PROMOTED_READY' : mode === 'cheat' ? 'CHEAT_ABORT' : 'KEPT_DRAFT_SONAR_FAILED');
+    expect(result.attemptsUsed).toBe(1);
+    expect(github.calls.promote).toBe(fixes ? 1 : 0);
+    expect(push).toHaveBeenCalledTimes(fixes ? 2 : 1);
+    expect(run).toHaveBeenCalledTimes(1);
+    if (fixes) expect(result.headSha).not.toBe(initial);
+  });
+
+  it('enforces WIP and refuses non-HTTPS host Git remotes', async () => {
+    const { input, branch, head } = await fixture(root);
+    await expect(defaultLifecycleGit.remoteHead(input.worktreePath, branch, target)).rejects.toThrow('Unapproved GitHub origin');
+    const github = githubMock(head, branch, { occupied: true });
+    expect(await runPrLifecycleWorkflow({ ...input, githubClient: github.client })).toMatchObject({ status: 'WIP_LIMIT' });
+    expect(github.calls.create).toBe(0);
+  });
+});
+
+describe('offline PR client boundaries', () => {
+  it('ignores stale analysis, parses actual gate conditions, and times out on a stale head', async () => {
+    let times = 0;
+    const { client } = sonarMock(async () => ++times === 1 ? oldHead : newHead, () => true);
+    const input = { client, projectKey, pullRequest: '7', expectedHeadSha: newHead, ...clock() };
+    expect(await pollSonarPullRequestGate(input)).toMatchObject({ status: 'ERROR', analyzedHeadSha: newHead, conditions: [condition] });
+    expect(await pollSonarPullRequestGate({ ...input, ...clock(), client: sonarMock(async () => oldHead).client })).toMatchObject({ status: 'TIMEOUT', matchesExpectedHead: false });
+  });
+
+  it('distinguishes missing PR analysis from a malformed response', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(response({ pullRequests: [] })).mockResolvedValueOnce(response({ pullRequests: sonarToken }));
+    const client = createSonarQubeClient({ token: sonarToken, fetchImpl });
+    await expect(client.getPullRequestAnalysis({ projectKey, pullRequest: '7' })).resolves.toBeNull();
+    await expect(client.getPullRequestAnalysis({ projectKey, pullRequest: '7' })).rejects.toThrow(/^SonarQube returned a malformed response$/);
+  });
+
+  it('blocks unsafe request inputs and refuses unconfirmed Ready state', async () => {
+    const { client, fetchImpl } = githubMock(async () => newHead, `${BRANCH_PREFIX}fixture`, { incomplete: true });
+    await expect(client.listOpenNightShiftPullRequests({ ...target, owner: '../other' })).rejects.toThrow('Invalid GitHub PR data');
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await expect(client.markPullRequestReadyForReview({ nodeId: 'PR_7' })).rejects.toThrow('Invalid GitHub PR data');
+    const redirect = createGitHubPrClient({ token: githubToken, fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(Response.redirect('https://example.invalid', 302)) });
+    await expect(redirect.listOpenNightShiftPullRequests(target)).rejects.toThrow(/^GitHub PR request failed$/);
+  });
+});

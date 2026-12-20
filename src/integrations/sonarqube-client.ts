@@ -1,3 +1,5 @@
+import { readBoundedJson } from './bounded-json.js';
+
 export interface SonarQubeClientOptions {
   token?: string;
   organization?: string;
@@ -13,6 +15,7 @@ interface SonarTarget {
 interface SonarIssueOptions extends SonarTarget {
   filePaths?: string[];
   maxItems?: number;
+  signal?: AbortSignal;
 }
 
 interface SonarMeasureOptions {
@@ -80,10 +83,48 @@ function measure(raw: unknown): SonarMeasure {
   };
 }
 
-function gate(raw: unknown): SonarGateStatus {
-  const { status } = fields(fields(raw).projectStatus);
+export interface SonarGateCondition {
+  status: SonarGateStatus;
+  metricKey: string;
+  comparator?: string;
+  errorThreshold?: string;
+  actualValue?: string;
+}
+
+interface PrTarget { projectKey: string; pullRequest: string; signal?: AbortSignal }
+export interface SonarPullRequestAnalysis {
+  pullRequestKey: string;
+  branch: string;
+  commitSha: string | null;
+  analysisDate: string;
+  qualityGateStatus: SonarGateStatus;
+}
+
+function gateStatus(status: unknown): SonarGateStatus {
   if (status === 'OK' || status === 'WARN' || status === 'ERROR' || status === 'NONE') return status;
   return malformed();
+}
+
+function gate(raw: unknown): SonarGateStatus {
+  return gateStatus(fields(fields(raw).projectStatus).status);
+}
+
+function gateCondition(raw: unknown): SonarGateCondition {
+  const { status, metricKey, comparator, errorThreshold, actualValue } = fields(raw);
+  return { status: gateStatus(status), metricKey: text(metricKey),
+    ...(comparator === undefined ? {} : { comparator: text(comparator) }),
+    ...(errorThreshold === undefined ? {} : { errorThreshold: text(errorThreshold) }),
+    ...(actualValue === undefined ? {} : { actualValue: text(actualValue) }) };
+}
+
+function parseAnalysis(raw: Record<string, unknown>): SonarPullRequestAnalysis {
+  const { key, branch, commitSha, analysisDate, status, qualityGateStatus } = raw;
+  const sha = commitSha == null ? null : text(commitSha);
+  if (sha !== null && !/^[a-f0-9]{40}$/.test(sha)) return malformed();
+  const date = text(analysisDate);
+  if (!Number.isFinite(Date.parse(date))) return malformed();
+  return { pullRequestKey: text(key), branch: text(branch), commitSha: sha, analysisDate: date,
+    qualityGateStatus: gateStatus(qualityGateStatus ?? fields(status).qualityGateStatus) };
 }
 
 function targetParams({ branch, pullRequest }: SonarTarget): URLSearchParams {
@@ -111,11 +152,12 @@ function requestError(signal: AbortSignal, error: unknown): Error {
 }
 
 function requestJson(base: URL, token: string | undefined, fetchImpl: typeof fetch) {
-  return async (endpoint: string, params = new URLSearchParams()): Promise<unknown> => {
+  return async (endpoint: string, params = new URLSearchParams(), parent?: AbortSignal): Promise<unknown> => {
     const url = new URL(endpoint.slice(1), base);
     url.search = params.toString();
     const headers = new Headers({ Accept: 'application/json' });
-    const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const signal = parent ? AbortSignal.any([parent, timeout]) : timeout;
     let response: Response;
     try {
       if (token) headers.set('Authorization', `Bearer ${token}`);
@@ -126,7 +168,7 @@ function requestJson(base: URL, token: string | undefined, fetchImpl: typeof fet
     if (response.status === 401 || response.status === 403) throw new Error('SonarQube authentication or authorization failed');
     if (!response.ok) throw new Error(`SonarQube request failed (HTTP ${response.status})`);
     try {
-      return await response.json() as unknown;
+      return await readBoundedJson(response);
     } catch (error) {
       if (signal.aborted || !(error instanceof SyntaxError)) throw requestError(signal, error);
       return malformed();
@@ -142,7 +184,8 @@ export function redactSonarQubeCredential(client: object | undefined, text: stri
 }
 
 export function createSonarQubeClient({ token, organization, baseUrl = 'https://sonarcloud.io', fetchImpl = fetch }: SonarQubeClientOptions) {
-  const get = requestJson(validateBaseUrl(baseUrl, token), token, fetchImpl);
+  const base = validateBaseUrl(baseUrl, token);
+  const get = requestJson(base, token, fetchImpl);
   const client = {
     async validateAuth(): Promise<{ valid: boolean }> {
       const { valid } = fields(await get('/api/authentication/validate'));
@@ -153,6 +196,20 @@ export function createSonarQubeClient({ token, organization, baseUrl = 'https://
       const params = targetParams(target);
       params.set('projectKey', projectKey);
       return { status: gate(await get('/api/qualitygates/project_status', params)) };
+    },
+    async getQualityGateDetails({ projectKey, pullRequest, signal }: PrTarget): Promise<{ status: SonarGateStatus; conditions: SonarGateCondition[] }> {
+      if (base.protocol !== 'https:') throw new Error('SonarQube PR requests require HTTPS');
+      const params = new URLSearchParams({ projectKey, pullRequest });
+      const { projectStatus } = fields(await get('/api/qualitygates/project_status', params, signal));
+      const { status, conditions } = fields(projectStatus);
+      return { status: gateStatus(status), conditions: array(conditions).map(gateCondition) };
+    },
+    async getPullRequestAnalysis({ projectKey, pullRequest, signal }: PrTarget): Promise<SonarPullRequestAnalysis | null> {
+      if (base.protocol !== 'https:') throw new Error('SonarQube PR requests require HTTPS');
+      const payload = fields(await get('/api/project_pull_requests/list', new URLSearchParams({ project: projectKey }), signal));
+      const matches = array(payload.pullRequests).map(fields).filter(({ key }) => text(key) === pullRequest);
+      if (matches.length > 1) return malformed();
+      return matches[0] ? parseAnalysis(matches[0]) : null;
     },
     async getProjectMeasures(projectKey: string, { branch, metrics = DEFAULT_METRICS }: SonarMeasureOptions = {}): Promise<SonarMeasure[]> {
       const params = targetParams(branch === undefined ? {} : { branch });
@@ -175,7 +232,7 @@ export function createSonarQubeClient({ token, organization, baseUrl = 'https://
       const issues: SonarIssue[] = [];
       for (let page = 1; issues.length < maxItems; page += 1) {
         params.set('p', String(page));
-        const payload = fields(await get('/api/issues/search', params));
+        const payload = fields(await get('/api/issues/search', params, options.signal));
         const total = count(fields(payload.paging).total);
         const batch = array(payload.issues);
         issues.push(...batch.slice(0, maxItems - issues.length).map(issue));
