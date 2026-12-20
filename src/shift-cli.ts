@@ -1,0 +1,108 @@
+import { lstat, realpath } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { loadConfig } from './config/loader.js';
+import { discoverDependencies } from './engine/discovery.js';
+import { createOmegaRuntime } from './integrations/omega-runtime.js';
+import { assertStateContainsNoCredentials, stateDirectory, stateEntry, stateFile } from './integrations/state-files.js';
+import { resumeShiftRun, runShiftPass } from './workflows/shift-coordinator.js';
+import type { ShiftOptions } from './workflows/shift-coordinator.js';
+import { discoverShiftQueue } from './workflows/shift-discovery.js';
+import { generateShiftReport } from './workflows/shift-report.js';
+import { assertShiftRunId } from './workflows/shift-state.js';
+import { Journal } from './runs/journal.js';
+
+const configFlag = { config: { type: 'string' } } as const;
+const outputFlag = { 'output-dir': { type: 'string' } } as const;
+const localFlag = { 'local-only': { type: 'boolean' } } as const;
+const dryFlag = { 'dry-run': { type: 'boolean' } } as const;
+const flags = {
+  discover: { ...configFlag, ...dryFlag, json: { type: 'boolean' } },
+  run: { ...configFlag, ...outputFlag, ...localFlag, ...dryFlag, 'max-candidates': { type: 'string' }, 'ignore-memory': { type: 'boolean' } },
+  resume: { ...configFlag, ...outputFlag, ...localFlag },
+  report: { ...configFlag, ...outputFlag },
+} as const;
+type Command = keyof typeof flags;
+
+function rawPath(value: string) {
+  if (!value || value.split(/[/\\]/).includes('..')) throw new Error('Invalid path');
+  return value;
+}
+
+async function configRoot(cwd: string, requested: string | undefined, dryRun: boolean) {
+  if (requested === undefined) return { cwd: await stateDirectory(cwd) };
+  const path = resolve(cwd, rawPath(requested));
+  if ((await lstat(path)).isDirectory()) return { cwd: await stateDirectory(path) };
+  const file = basename(path);
+  if (file !== 'repos.json' && !(dryRun && file === 'repos.example.json')) throw new Error('Invalid config file');
+  const root = await stateDirectory(dirname(path));
+  if (!await stateFile(path)) throw new Error('Config file unavailable');
+  return { cwd: root, file };
+}
+
+function maxCandidates(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !/^[0-9]{1,16}$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 1) throw new Error('Invalid limit');
+  return Number(value);
+}
+
+export async function dispatchShiftCli(args: string[], cwd: string, discover = discoverDependencies,
+  pipelineOptions?: ShiftOptions['pipelineOptions']): Promise<string | undefined> {
+  const [command, ...rest] = args;
+  if (command !== 'discover' && command !== 'run' && command !== 'resume' && command !== 'report') return undefined;
+  if (command === 'discover' && !rest.includes('--config') && rest.every(arg => arg === '--dry-run')) return undefined;
+  try { return await runCommand(command, rest, cwd, discover, pipelineOptions); }
+  catch { throw new Error('Could not complete shift command. Check arguments, runId, configuration, and saved run state.'); }
+}
+
+async function runCommand(command: Command, args: string[], cwd: string, discover: typeof discoverDependencies,
+  pipelineOptions: ShiftOptions['pipelineOptions']) {
+  const { values: parsed, positionals } = parseArgs({ args, allowPositionals: true, options: flags[command] });
+  const values: Record<string, unknown> = parsed;
+  const [runId] = positionals;
+  if ((command === 'resume' && positionals.length !== 1) || positionals.length > (command === 'report' || command === 'resume' ? 1 : 0)) throw new Error('Invalid arguments');
+  const dryRun = values['dry-run'] === true;
+  const selected = await configRoot(cwd, typeof values.config === 'string' ? values.config : undefined, dryRun);
+  const runsRoot = join(selected.cwd, 'runs');
+  if (runId !== undefined) {
+    if (!values.config && !values['local-only'] && !values['output-dir']) {
+      Journal.open(selected.cwd, runId);
+      const runDirectory = join(runsRoot, runId);
+      if (await stateEntry(runDirectory)) await stateDirectory(runDirectory);
+      if (!await stateEntry(join(runDirectory, 'shift.json'))) return undefined;
+    }
+    assertShiftRunId(runId);
+  }
+  for (const file of ['.env', 'repos.json', 'repos.example.json']) await stateFile(join(selected.cwd, file));
+  const config = await loadConfig({ cwd: selected.cwd, dryRun });
+  if (selected.file && selected.file !== config.repoSource) throw new Error('Conflicting config file');
+  const secrets = [config.githubToken, config.sonarToken, config.omnirouteApiKey];
+  const checked = (text: string) => { assertStateContainsNoCredentials(text, secrets); return text; };
+  if (command === 'discover') {
+    const result = dryRun ? { queue: [], reposScanned: 0, failures: 0 } : await discoverShiftQueue(config.repos, selected.cwd, discover);
+    return checked(values.json ? JSON.stringify(result) : `${result.queue.length} candidate(s) across ${result.reposScanned}/${config.repos.length} repositories`);
+  }
+  if (command === 'run' && dryRun && config.repoSource === 'repos.example.json' && args.length === 1) return undefined;
+  const output = typeof values['output-dir'] === 'string' ? resolve(cwd, rawPath(values['output-dir'])) : undefined;
+  const outside = [...await Promise.all(config.repos.map(repo => realpath(resolve(selected.cwd, repo.localPath)))), resolve(selected.cwd, '.worktrees/targets')];
+  const report = async (id?: string) => {
+    const artifacts = await generateShiftReport({ runsRoot, outside, ...(id ? { runId: id } : {}), ...(output ? { outputDir: output } : {}) });
+    return [artifacts.markdown.path, artifacts.html.path, artifacts.json.path].join('\n');
+  };
+  if (command === 'report') return checked(await report(runId));
+  let runtime: Awaited<ReturnType<typeof createOmegaRuntime>> | undefined;
+  const max = maxCandidates(values['max-candidates']);
+  const options: ShiftOptions = { cwd: selected.cwd, runsRoot, repos: config.repos, discover, dryRun,
+    localOnly: values['local-only'] === true, ignoreMemory: values['ignore-memory'] === true, wipCap: config.wipCap, maxRetries: config.maxRetries,
+    ...(max === undefined ? {} : { maxCandidates: max }), pipelineOptions: pipelineOptions ?? (async () => {
+      runtime ??= await createOmegaRuntime(config);
+      return { runtime, worktreeRoot: resolve(selected.cwd, '.worktrees/targets'), credentialValues: secrets.filter((value): value is string => Boolean(value)),
+        ...(config.githubToken ? { githubToken: config.githubToken } : {}), ...(config.sonarToken ? { sonarToken: config.sonarToken } : {}),
+        ...(config.sonarOrg ? { sonarOrganization: config.sonarOrg } : {}) };
+    }) };
+  const result = runId ? await resumeShiftRun({ ...options, runId }) : await runShiftPass(options);
+  const summary = [`Run: ${result.runId}`, `Status: ${result.state.status}`, `Queue: ${result.state.queue.length}`,
+    ...result.state.crashRecoveries.map(entry => `Recovered from: ${entry.resumedFromStep}`)];
+  if (output && result.state.status === 'COMPLETED') summary.push(await report(result.runId));
+  return checked(summary.join('\n'));
+}

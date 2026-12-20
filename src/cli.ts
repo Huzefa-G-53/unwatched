@@ -25,6 +25,8 @@ function firstEvent(events: RunEvent[]): RunEvent {
 export async function runCli(
   args: string[], cwd = process.cwd(), discover = discoverDependencies, preflight?: PreflightOptions,
 ): Promise<string> {
+  const shift = await (await import('./shift-cli.js')).dispatchShiftCli(args, cwd, discover);
+  if (shift !== undefined) return shift;
   const { positionals, values } = parseArgs({ args, allowPositionals: true, options: {
     'dry-run': { type: 'boolean' }, live: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });

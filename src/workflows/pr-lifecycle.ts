@@ -35,6 +35,7 @@ export interface PrLifecycleInput extends EngineeringInput {
   /** All repositories covered by this scheduler, including the target. Share the Omega state directory across workers. */
   managedRepositories: readonly GitHubRepository[];
   wipCap?: number;
+  shiftPullRequests?: readonly { target: GitHubRepository; number: number }[];
   gitOps?: LifecycleGitOps;
   tirionExecutor?: EngineeringInput['executor'];
   omegaRunner?: OmegaPromptRunner;
@@ -163,8 +164,17 @@ async function checkCapacity(context: Context): Promise<boolean> {
   let total = 0;
   for (const target of unique.values()) {
     const open = await input.githubClient.listOpenNightShiftPullRequests(target);
-    if (targetKey(target) === targetKey(context.target) && open.length >= input.repo.maxOpenPrs) return false;
-    total += open.length;
+    const key = targetKey(target);
+    const numbers = new Set(open.map(pr => pr.number));
+    for (const prior of input.shiftPullRequests ?? []) {
+      if (targetKey(prior.target) !== key) continue;
+      const current = await input.githubClient.getPullRequest({ ...target, pullNumber: prior.number });
+      if (current.number !== prior.number) throw new Error('Unexpected pull request identity');
+      if (current.open) numbers.add(prior.number);
+      else numbers.delete(prior.number);
+    }
+    if (key === targetKey(context.target) && numbers.size >= input.repo.maxOpenPrs) return false;
+    total += numbers.size;
     if (total >= (input.wipCap ?? WIP_CAP)) return false;
   }
   return true;

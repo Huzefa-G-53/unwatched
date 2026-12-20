@@ -53,6 +53,12 @@ export async function upgradeReceipts(runtime: OmegaRuntime, roots: readonly str
     const lease = join(directory, `nightshift-upgrade-${id}.lease`);
     return withWorkflowLease(lease, work);
   }
-  return { read, write, lock };
+  async function latestPhase(): Promise<UpgradePhase | undefined> {
+    for (const phase of [...upgradePhases].reverse()) {
+      if (await read(phase)) return phase;
+    }
+    return undefined;
+  }
+  return { read, write, lock, latestPhase };
 }
 export type UpgradeReceipts = Awaited<ReturnType<typeof upgradeReceipts>>;

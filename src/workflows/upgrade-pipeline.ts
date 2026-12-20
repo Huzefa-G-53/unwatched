@@ -36,7 +36,7 @@ export { toUpgradeReportEntry } from './upgrade-outcome.js';
 export type { UpgradePipelineResult, UpgradePipelineStatus } from './upgrade-outcome.js';
 export type { UpgradePhase } from './upgrade-receipts.js';
 
-export interface UpgradePipelineInput extends Pick<PrLifecycleInput, 'runtime' | 'omegaRunner' | 'tirionExecutor' | 'gitOps' | 'wipCap' | 'credentialValues' | 'sonarServerName'> {
+export interface UpgradePipelineInput extends Pick<PrLifecycleInput, 'runtime' | 'omegaRunner' | 'tirionExecutor' | 'gitOps' | 'wipCap' | 'shiftPullRequests' | 'credentialValues' | 'sonarServerName'> {
   runId: string;
   repo: TargetRepoConfig;
   candidate: UpgradeCandidate;
@@ -78,7 +78,7 @@ function validate(input: UpgradePipelineInput) {
   return { repo, candidate };
 }
 
-function target(repo: TargetRepoConfig): GitHubRepository {
+export function upgradePublishingTarget(repo: TargetRepoConfig): GitHubRepository {
   const url = new URL(repo.repoUrl);
   const [owner, name, ...rest] = url.pathname.slice(1).replace(/\/$/, '').split('/');
   if (url.origin !== 'https://github.com' || url.username || url.password || url.search || url.hash || !owner || !name || rest.length || repo.baseBranch !== 'main') {
@@ -91,7 +91,7 @@ function target(repo: TargetRepoConfig): GitHubRepository {
 
 function publication(input: UpgradePipelineInput, repo: TargetRepoConfig) {
   if (input.publishPr === false) return undefined;
-  const repository = target(repo);
+  const repository = upgradePublishingTarget(repo);
   const managedRepositories = input.managedRepositories ?? [repository];
   managedRepositories.forEach(validateGitHubRepository);
   return { managedRepositories, clients: () => {
@@ -268,6 +268,7 @@ async function recordPublication(ctx: Context, entry: ManagedWorktree, input: Mi
     const result = await runPrLifecycleWorkflow({ ...input, ...ctx.publishing.clients(), runtime: options.runtime, engineering, stageBinding, initialFingerprint: handoff.fingerprint,
       baselineTestCount: input.baseline.existingTestCount ?? null, candidateTestCount: engineering.candidateTestCount ?? null,
       managedRepositories: ctx.publishing.managedRepositories,
+      ...(options.shiftPullRequests ? { shiftPullRequests: options.shiftPullRequests } : {}),
       polling: { ...(options.now ? { now: options.now } : {}), ...(options.sleep ? { sleep: options.sleep } : {}), ...options.polling },
       ...(options.wipCap !== undefined ? { wipCap: options.wipCap } : {}), ...(options.gitOps ? { gitOps: options.gitOps } : {}),
       ...(options.tirionExecutor ? { tirionExecutor: options.tirionExecutor } : {}), ...(options.omegaRunner ? { omegaRunner: options.omegaRunner } : {}) });
@@ -378,6 +379,12 @@ async function publishOrReview(ctx: Context, entry: ManagedWorktree, input: Migr
   if (!expected || await fingerprint(entry.worktreePath) !== expected) throw new UpgradeRecoveryRequired();
   await ctx.receipts.write('PR_LIFECYCLE_COMPLETED', json({ outcome, fingerprint: expected }));
   return finalize(ctx, entry, { ...result, ...outcome }, expected);
+}
+
+/** Inspect the last validated receipt using the same execution binding as resume. */
+export async function readUpgradeRecoveryPhase(input: UpgradePipelineInput): Promise<UpgradePhase | undefined> {
+  const { receipts } = await context(input);
+  return receipts.latestPhase();
 }
 
 export async function runUpgradePipeline(input: UpgradePipelineInput): Promise<UpgradePipelineResult> {

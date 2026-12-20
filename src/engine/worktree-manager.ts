@@ -1,6 +1,6 @@
-import { lstat, mkdir, open, readFile, realpath, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, normalize, resolve } from 'node:path';
-import { stateDirectory, stateEntry, stateFile } from '../integrations/state-files.js';
+import { atomicStateWrite, stateDirectory, stateEntry, stateFile } from '../integrations/state-files.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { TargetRepoConfig, UpgradeCandidate } from '../contracts/schemas.js';
 import { runCommand } from './process-runner.js';
@@ -312,21 +312,55 @@ export async function acquirePinnedWorktree(input: PinnedWorktreeInput, resumeOn
   return { worktreePath, branchName };
 }
 
+async function cleanupIdentity(path: string): Promise<string> {
+  await stateDirectory(path);
+  const { dev, ino, birthtimeNs } = await lstat(path, { bigint: true });
+  if (!ino) throw new Error('Worktree directory identity is unavailable');
+  return `${dev}:${ino}:${birthtimeNs}`;
+}
+
 export async function removePinnedWorktree(input: PinnedWorktreeInput, expectedHead: string, verify: (path: string) => Promise<boolean>): Promise<void> {
   const location = await pinnedLocation(input, true);
   const owned = await hasPinnedOwner(location, input.owner);
   if (owned && location.foreignBranch) throw new Error('Upgrade branch is checked out elsewhere');
-  if (location.match) {
+  const retiredPath = `${location.worktreePath}.cleanup-${input.owner}`;
+  const receipt = `${retiredPath}.identity`;
+  const hasReceipt = await stateFile(receipt);
+  if (hasReceipt && !owned) throw new Error('Worktree cleanup receipt has no verified owner');
+  const live = await stateEntry(location.worktreePath);
+  const retired = await stateEntry(retiredPath);
+  if (retired && (!owned || live)) throw new Error('Conflicting worktree cleanup directory');
+  if (location.match || retired) {
     if (!owned) throw new Error('Worktree ownership could not be verified');
-    await stateDirectory(location.worktreePath);
-    if (!await verify(location.worktreePath)) throw new Error('Worktree drift before cleanup');
-    await removeRegistered(input.repo, location.match);
-  } else if (await stateEntry(location.worktreePath)) throw new Error('Unregistered worktree remains');
+    const revision = await git(input.repo, ['rev-parse', '--verify', '--end-of-options', location.ref]);
+    requireSuccess(revision, 'verify cleanup branch');
+    if (revision.stdout.trim() !== expectedHead) throw new Error('Worktree branch drift before cleanup');
+    if (live && location.match) {
+      const identity = await cleanupIdentity(location.worktreePath);
+      if (!await verify(location.worktreePath) || identity !== await cleanupIdentity(location.worktreePath)) {
+        throw new Error('Worktree drift before cleanup');
+      }
+      // Retire the verified checkout atomically before deleting any files. A retry
+      // can finish deleting the retired directory without inspecting a partial checkout.
+      await atomicStateWrite(receipt, identity);
+      await rename(location.worktreePath, retiredPath);
+    }
+    if (retired || live) {
+      if (!await stateFile(receipt) || await readFile(receipt, 'utf8') !== await cleanupIdentity(retiredPath)) {
+        throw new Error('Retired worktree identity could not be verified');
+      }
+      await rm(retiredPath, { recursive: true, force: true, maxRetries: 2, retryDelay: 150 });
+    }
+    if (location.match) {
+      requireSuccess(await git(input.repo, ['worktree', 'remove', '--', location.worktreePath]), 'remove missing worktree registration');
+    }
+  } else if (live) throw new Error('Unregistered worktree remains');
   if (!owned) return;
   const tip = await git(input.repo, ['show-ref', '--verify', '--quiet', '--', location.ref]);
   if (tip.exitCode !== 1 || tip.timedOut) {
     requireSuccess(tip, 'show pinned branch');
     requireSuccess(await git(input.repo, ['update-ref', '-d', location.ref, expectedHead]), 'delete verified pinned branch');
   }
+  if (await stateFile(receipt)) await unlink(receipt);
   await unlink(location.marker);
 }
