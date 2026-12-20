@@ -37,6 +37,27 @@ async function clearDeadOwner(path: string): Promise<void> {
   await removeEmptyDirectory(path);
 }
 
+/** A long-running workflow lease must never be stolen merely because its owner is slow. */
+export async function withWorkflowLease<T>(path: string, work: () => Promise<T>): Promise<T> {
+  const token = randomUUID();
+  const owner = `owner-${process.pid}-${token}`;
+  const staging = `${path}.${token}.staging`;
+  await mkdir(staging);
+  let acquired = false;
+  try {
+    const handle = await open(join(staging, owner), 'wx', 0o600);
+    await handle.close();
+    await clearDeadOwner(path);
+    await rename(staging, path);
+    acquired = true;
+    return await work();
+  } finally {
+    const held = acquired ? path : staging;
+    await unlink(join(held, owner)).catch((error: unknown) => { if (!isMissing(error)) throw error; });
+    await removeEmptyDirectory(held);
+  }
+}
+
 export async function lifecycleJournal(runtime: OmegaRuntime, roots: readonly string[], identity: string, handoff: string) {
   const file = getOmegaCheckpointFile(runtime);
   if (!file || runtime.checkpointer.durability !== 'sync') throw new Error('Checkpoint unavailable');
@@ -81,24 +102,7 @@ export async function lifecycleJournal(runtime: OmegaRuntime, roots: readonly st
   async function lock<T>(name: 'lifecycle' | 'capacity', work: () => Promise<T>) {
     await safeLocation();
     const path = join(directory, name === 'capacity' ? 'nightshift-pr-capacity.lease' : `${thread(name)}.lease`);
-    const token = randomUUID();
-    const owner = `owner-${process.pid}-${token}`;
-    const staging = `${path}.${token}.staging`;
-    await mkdir(staging);
-    let acquired = false;
-    try {
-      const handle = await open(join(staging, owner), 'wx', 0o600);
-      await handle.close();
-      await clearDeadOwner(path);
-      // Atomic installation of a nonempty directory. A competing active lease cannot be replaced.
-      await rename(staging, path);
-      acquired = true;
-      return await work();
-    } finally {
-      const held = acquired ? path : staging;
-      await unlink(join(held, owner)).catch((error: unknown) => { if (!isMissing(error)) throw error; });
-      await removeEmptyDirectory(held);
-    }
+    return withWorkflowLease(path, work);
   }
   return { read, write, lock };
 }

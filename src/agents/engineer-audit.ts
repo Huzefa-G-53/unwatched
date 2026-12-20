@@ -13,8 +13,9 @@ export async function engineerGit(cwd: string, ...args: string[]): Promise<strin
   return inspectGit(cwd, args);
 }
 
-export async function inspectGit(cwd: string, args: string[], maxOutputBytes?: number): Promise<string> {
+export async function inspectGit(cwd: string, args: string[], maxOutputBytes?: number, indexFile?: string): Promise<string> {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')));
+  if (indexFile) env.GIT_INDEX_FILE = indexFile;
   const result = await runCommand('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', ...args], { cwd, env, ...(maxOutputBytes === undefined ? {} : { maxOutputBytes }) });
   if (result.exitCode !== 0 || result.timedOut) throw new Error('Git inspection failed');
   return result.stdout;
@@ -47,7 +48,7 @@ export async function untrackedFiles(cwd: string, probe?: ProbeManifest): Promis
   return paths.split('\0').filter((path) => path && path !== probe?.probeFilePath && !ignored.has(path));
 }
 
-export async function checkoutFingerprint(cwd: string, probe?: ProbeManifest): Promise<string> {
+export async function checkoutFingerprint(cwd: string, probe?: ProbeManifest, bindProbe = true): Promise<string> {
   const [head, flags, index, diff, paths] = await Promise.all([
     engineerGit(cwd, 'rev-parse', '--verify', 'HEAD^{commit}'), engineerGit(cwd, 'ls-files', '-v', '-z'),
     engineerGit(cwd, 'diff', '--cached', '--binary', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', '--submodule=short', 'HEAD', '--'),
@@ -62,7 +63,7 @@ export async function checkoutFingerprint(cwd: string, probe?: ProbeManifest): P
     if (!entry.isFile() || entry.nlink !== 1 || entry.size > 2_000_000) throw new Error('Checkout identity cannot be verified');
     additions.push([file, entry.mode, sha256(await readFile(path))]);
   }
-  return sha256(JSON.stringify([head, flags, index, diff, additions, probe?.probeSha256]));
+  return sha256(JSON.stringify([head, flags, index, diff, additions, bindProbe ? probe?.probeSha256 : undefined]));
 }
 
 export async function assertInitialCheckout(cwd: string, head: string, probe?: ProbeManifest): Promise<void> {

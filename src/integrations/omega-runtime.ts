@@ -1,11 +1,16 @@
 import { addAbortListener } from 'node:events';
-import { mkdir, mkdtemp, rmdir } from 'node:fs/promises';
+import { mkdtemp, rmdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { ChatCompletionsCompatibleProvider, FileWorkflowRunStore, createWorkflowCheckpointer } from '@future-agi/omega-core';
+import { ChatCompletionsCompatibleProvider, createWorkflowCheckpointer } from '@future-agi/omega-core';
 import { FileMemoryStore } from '@future-agi/omega-memory';
 import { createOmega, runAgent } from '@future-agi/omega-sdk';
 import type { AppConfig } from '../config/loader.js';
 import { httpUrl } from '../contracts/validation.js';
+import { AtomicOmegaToolJournal } from './omega-tool-journal.js';
+import { CheckedOmegaRunStore } from './omega-checkpoints.js';
+import { checkStoreFiles, stateDirectory } from './state-files.js';
+
+export { FileMemoryStore };
 
 type OmegaConfig = Pick<AppConfig, 'omegaStateDir' | 'omnirouteBaseUrl' | 'omnirouteModel' | 'omnirouteApiKey'>;
 const PROVIDER_ID = 'omniroute';
@@ -15,7 +20,7 @@ const LIVE_PROMPT = 'Reply with exactly: OK';
 const noRedirectFetch: typeof fetch = (input, init) => fetch(input, { ...init, redirect: 'error' });
 
 async function ensureWritable(directory: string): Promise<void> {
-  await mkdir(directory, { recursive: true });
+  await stateDirectory(directory, true);
   const probe = await mkdtemp(join(directory, '.write-check-'));
   await rmdir(probe);
 }
@@ -37,12 +42,18 @@ export async function createOmegaRuntime(config: OmegaConfig) {
     await ensureWritable(config.omegaStateDir);
     await ensureWritable(checkpoints);
     await ensureWritable(memoryPath);
-    const memory = new FileMemoryStore(join(memoryPath, 'store.json'));
+    const memoryFile = join(memoryPath, 'store.json');
     const checkpointFile = resolve(checkpoints, 'runs.json');
-    const store = new FileWorkflowRunStore(checkpointFile);
+    const journalFile = `${checkpointFile}.tool-journal.json`;
+    await checkStoreFiles(memoryFile, [`${memoryFile}.${process.pid}.tmp`, `${memoryFile}.reads.jsonl`, `${memoryFile}.key`]);
+    await checkStoreFiles(journalFile);
+    const memory = new FileMemoryStore(memoryFile);
+    const store = new CheckedOmegaRunStore(checkpointFile, config.omnirouteApiKey);
+    await store.check();
     const checkpointer = createWorkflowCheckpointer({ store, durability: 'sync' });
     const provider = configureProvider(config);
-    const app = createOmega({ memory, providers: provider ? [provider] : [], askAgents: false });
+    const app = createOmega({ memory, providers: provider ? [provider] : [], askAgents: false,
+      journal: { store: new AtomicOmegaToolJournal(journalFile, config.omnirouteApiKey), runId: 'nightshift-workflows' } });
     runtimeDetails.set(checkpointer, { checkpointFile, apiKey: config.omnirouteApiKey });
     return { app, provider, memory, checkpointer };
   } catch {

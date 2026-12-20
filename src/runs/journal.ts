@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { count, matches, oneOf, record, timestamp } from '../contracts/validation.js';
 import type { UpgradeCandidate } from '../contracts/schemas.js';
+import { stateDirectory, stateFile } from '../integrations/state-files.js';
 
 export const COMMANDS = ['status', 'discover', 'run', 'resume', 'report', 'doctor'] as const;
 const EVENT_TYPES = ['stub_completed', 'report_written', 'discovery_started', 'discovery_completed', 'discovery_partial', 'doctor_completed'] as const;
@@ -59,6 +60,20 @@ export class Journal {
   async append(command: RunEvent['command'], type: RunEvent['type'], repoCount: number): Promise<void> {
     const event: RunEvent = { timestamp: new Date().toISOString(), runId: this.runId, command, type, repoCount };
     await appendFile(join(this.directory, EVENTS_FILE), `${JSON.stringify(event)}\n`, 'utf8');
+  }
+
+  /** Upgrade receipts are separate from the frozen CLI/report event stream. */
+  async appendUpgradeMilestone(phase: string, outside: readonly string[]): Promise<void> {
+    if (!['WORKTREE_READY', 'ANALYST_COMPLETED', 'ENGINEER_COMPLETED', 'PR_LIFECYCLE_COMPLETED',
+      'DIAGNOSIS_COMPLETED', 'PIPELINE_FINALIZED'].includes(phase)) throw new Error('Invalid upgrade milestone');
+    const directory = await stateDirectory(this.directory);
+    for (const root of outside) {
+      const fromRoot = relative(root, directory);
+      if (!fromRoot || (!isAbsolute(fromRoot) && fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`))) throw new Error('Milestone stream inside target');
+    }
+    const path = join(directory, 'upgrade-milestones.jsonl');
+    await stateFile(path);
+    await appendFile(path, `${JSON.stringify({ timestamp: new Date().toISOString(), runId: this.runId, phase })}\n`, 'utf8');
   }
 
   async read(): Promise<RunEvent[]> {

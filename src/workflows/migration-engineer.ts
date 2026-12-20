@@ -24,6 +24,7 @@ function encode(observed: EngineerObservation): JsonObject {
     status: observed.status, durationMs: observed.durationMs, invoked: observed.invoked ?? false,
     failureReason: observed.failureReason ?? null, antiCheatPassed: observed.audit?.passed ?? null, lockfile: observed.lockfile ?? null,
     violationCodes: [...new Set(observed.audit?.violations.map(({ code }) => code))],
+    ...(observed.candidateTestCount === undefined ? {} : { candidateTestCount: observed.candidateTestCount }),
     ...(stage ? { stageStatus: { stage: stage.stage, classification: stage.classification,
       durationMs: stage.durationMs, existingTestsPassed: stage.existingTestsPassed, probeTestsPassed: stage.probeTestsPassed } } : {}),
   };
@@ -39,7 +40,9 @@ function decode(raw: unknown): EngineerObservation {
   if (violationCodes.length !== data.violationCodes.length) throw new EngineerCheckpointError();
   const stage = data.stageStatus ? parseStageExperimentResult({ ...object(data.stageStatus), normalizedDiffSummary: 'Diagnostics were not checkpointed' }) : undefined;
   const lockfile = data.lockfile === 'package-lock.json' || data.lockfile === 'npm-shrinkwrap.json' ? data.lockfile : undefined;
+  const count = data.candidateTestCount;
   return { status, durationMs: data.durationMs, invoked: data.invoked, stage, lockfile,
+    ...(count === null || typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? { candidateTestCount: count } : {}),
     failureReason: reasons.find((value) => value === data.failureReason),
     audit: typeof data.antiCheatPassed === 'boolean' ? { passed: data.antiCheatPassed, checkedFiles: [],
       violations: violationCodes.map((code) => ({ code, snippet: '', filePath: '', message: 'Violation recorded during verification' })) } : undefined };
@@ -77,7 +80,9 @@ async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
   const id = sha256(JSON.stringify([input.candidate.idempotencyKey, input.baseRef, cwd]));
   const handoff = sha256(JSON.stringify([input.repo, input.candidate, input.migrationPlan, input.probeManifest,
     input.baseline.testCommand, input.baseline.probeCommandArgs, input.baseline.normalizedOutput, input.maxRetries,
-    input.sonarServerName ?? 'sonarqube']));
+    input.sonarServerName ?? 'sonarqube', ...(input.bindTerminalCheckout ? ['bind-terminal-checkout'] : [])]));
+  const fullBinding = (status: EngineerObservation['status']) => input.bindTerminalCheckout === true &&
+    ['CLEAN_UPGRADE', 'REPAIRED', 'INSTALL_FAIL', 'REPAIR_FAILED', 'CHEAT_ABORT'].includes(status);
   const thread = (phase: EngineerPhase, attempt: number) => `nightshift-engineer-${id}-${phase}-${attempt}`;
   const completed = async (phase: EngineerPhase, attempt: number, binding = '') => {
     const head = await app.getWorkflowState(thread(phase, attempt), { checkpointer });
@@ -91,13 +96,13 @@ async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
     }
     const observed = decode(output);
     const fingerprint = content.fingerprint;
-    if (needsFingerprint(observed) && (typeof fingerprint !== 'string' || fingerprint.length !== 64)) throw new EngineerCheckpointError(true);
+    if ((needsFingerprint(observed) || fullBinding(observed.status)) && (typeof fingerprint !== 'string' || fingerprint.length !== 64)) throw new EngineerCheckpointError(true);
     return { observed, fingerprint: typeof fingerprint === 'string' ? fingerprint : undefined };
   };
   const stepFor = (binding = ''): EngineerStep => {
     let expected: string | undefined;
-    const assertFingerprint = async (fingerprint: string) => {
-      try { if (await checkoutFingerprint(cwd, input.probeManifest) === fingerprint) return; }
+    const assertFingerprint = async (fingerprint: string, includeProbe = false) => {
+      try { if (await checkoutFingerprint(cwd, includeProbe ? undefined : input.probeManifest) === fingerprint) return; }
       catch { /* An unverifiable checkout is also unsafe to resume. */ }
       throw new EngineerCheckpointError(true);
     };
@@ -107,8 +112,8 @@ async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
         const prior = await completed(phase, attempt, binding);
         if (prior) {
           expected = prior.fingerprint;
-          if (expected && prior.observed.status !== 'CONTINUE') await assertFingerprint(expected);
-          return prior.observed;
+          if (expected && prior.observed.status !== 'CONTINUE') await assertFingerprint(expected, fullBinding(prior.observed.status));
+          return { ...prior.observed, ...(expected && fullBinding(prior.observed.status) ? { checkoutBinding: expected } : {}) };
         }
         const threadId = thread(phase, attempt);
         if (expected) await assertFingerprint(expected);
@@ -121,18 +126,23 @@ async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
               mutationStarted = true;
               try {
                 observed = await execute();
-                expected = needsFingerprint(observed) ? await checkoutFingerprint(cwd, input.probeManifest) : undefined;
+                expected = await observedFingerprint(cwd, input.probeManifest, observed, fullBinding(observed.status));
               } catch { throw new EngineerCheckpointError(true); }
               return { ...metadata, ...encode(observed), fingerprint: expected ?? null };
             } }),
         ] });
         const run = await app.runWorkflow(workflow, metadata, { threadId, checkpointer });
         if (run.status !== 'succeeded' || !observed || !await completed(phase, attempt, binding)) throw new EngineerCheckpointError(mutationStarted);
-        return observed;
+        return { ...observed, ...(expected && fullBinding(observed.status) ? { checkoutBinding: expected } : {}) };
       } catch (error) { throw new EngineerCheckpointError(mutationStarted || (error instanceof EngineerCheckpointError && error.recoveryRequired)); }
     };
   };
   return { stepFor, completed };
+}
+
+async function observedFingerprint(cwd: string, probe: EngineeringInput['probeManifest'], observed: EngineerObservation, bindFullCheckout: boolean) {
+  if (bindFullCheckout) return checkoutFingerprint(cwd);
+  if (needsFingerprint(observed)) return checkoutFingerprint(cwd, probe);
 }
 
 function needsFingerprint(observed: EngineerObservation): boolean {

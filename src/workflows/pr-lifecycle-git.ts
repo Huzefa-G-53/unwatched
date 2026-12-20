@@ -1,4 +1,7 @@
-import { engineerGit, untrackedFiles } from '../agents/engineer-audit.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { engineerGit, inspectGit, untrackedFiles } from '../agents/engineer-audit.js';
+import { stateDirectory } from '../integrations/state-files.js';
 import { isCommit } from '../agents/analyst-safety.js';
 import type { ProbeManifest } from '../contracts/schemas.js';
 import type { GitHubRepository } from '../integrations/github-pr.js';
@@ -56,9 +59,42 @@ export async function cleanCheckout(cwd: string, head: string, probe?: ProbeMani
   ]);
   return !changes && !staged && !untracked.length;
 }
-export async function stageTree(cwd: string, probe?: ProbeManifest): Promise<string> {
-  await engineerGit(cwd, 'add', '-A', '--', '.', ...(probe ? [`:(exclude,literal)${probe.probeFilePath}`] : []));
-  const tree = (await engineerGit(cwd, 'write-tree')).trim();
+async function assertCommitParent(cwd: string, head: string, parent: string): Promise<void> {
+  if ((await engineerGit(cwd, 'rev-list', '--parents', '-n', '1', head)).trim() !== `${head} ${parent}`) {
+    throw new Error('Unexpected commit history for the verified tree');
+  }
+}
+
+export async function commitVerifiedTree(cwd: string, branch: string, baseRef: string, expectedTree: string,
+  git: Pick<LifecycleGitOps, 'commit'>, probe?: ProbeManifest, expectedParent?: string) {
+  const before = await revision(cwd, branch);
+  if (before.tree !== expectedTree) {
+    if (expectedParent && before.head !== expectedParent) throw new Error('Unexpected checkout head before commit');
+    if (await stageTree(cwd, probe) !== expectedTree) throw new Error('Staged tree does not match tested tree');
+    await git.commit(cwd);
+  }
+  const after = await revision(cwd, branch);
+  if (after.tree !== expectedTree || after.head === baseRef || !await cleanCheckout(cwd, after.head, probe)) {
+    throw new Error('Committed tree does not match tested tree');
+  }
+  const parent = expectedParent ?? (after.head !== before.head ? before.head : undefined);
+  if (parent) await assertCommitParent(cwd, after.head, parent);
+  await engineerGit(cwd, 'merge-base', '--is-ancestor', baseRef, after.head);
+  return after;
+}
+
+export async function previewTree(cwd: string, trustedDirectory: string, probe?: ProbeManifest): Promise<string> {
+  const temporary = await mkdtemp(join(await stateDirectory(trustedDirectory), '.tree-index-'));
+  const index = join(temporary, 'index');
+  try {
+    await inspectGit(cwd, ['read-tree', 'HEAD'], undefined, index);
+    return await stageTree(cwd, probe, index);
+  } finally { await rm(temporary, { recursive: true }); }
+}
+
+export async function stageTree(cwd: string, probe?: ProbeManifest, indexFile?: string): Promise<string> {
+  await inspectGit(cwd, ['add', '-A', '--', '.', ...(probe ? [`:(exclude,literal)${probe.probeFilePath}`] : [])], undefined, indexFile);
+  const tree = (await inspectGit(cwd, ['write-tree'], undefined, indexFile)).trim();
   if (!isCommit(tree)) throw new Error('Invalid staged tree');
   return tree;
 }

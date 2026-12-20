@@ -15,9 +15,12 @@ export interface BaselineExperiment {
   result: StageExperimentResult;
   normalizedOutput: string;
   testCommand: string;
+  existingTestCount?: number | null;
   probeCommandArgs?: CommandArgs;
   /** Use the same raw-output policy for this baseline and subsequent comparisons. */
   normalizeEvidence?: (output: string, worktreePath: string) => string;
+  /** Optional model-facing normalization, held only with the in-process observation. */
+  normalizeDiagnosticEvidence?: (output: string, worktreePath: string) => string;
 }
 
 // Retain raw observations only during the in-process verification, not in the experiment artifact.
@@ -156,7 +159,9 @@ async function checkUpgrade(stage: UpgradeStage, cwd: string, repo: TargetRepoCo
     const normalizedOutput = normalizedCapture('build', build, cwd, baseline.normalizeEvidence);
     const diff = computeNormalizedDiff('', normalizedOutput);
     const observed = result(stage, 'COMPILE_FAIL', start, `Build did not pass\n${diff.summary}`);
-    upgradeEvidence.set(observed, { normalizedOutput, executionIncomplete: build.exitCode === null || build.timedOut });
+    upgradeEvidence.set(observed, { normalizedOutput: baseline.normalizeDiagnosticEvidence
+      ? normalizedCapture('build', build, cwd, baseline.normalizeDiagnosticEvidence) : normalizedOutput,
+      executionIncomplete: build.exitCode === null || build.timedOut });
     return observed;
   }
   if (build && verifyBoundary && !await verifyBoundary()) {
@@ -167,8 +172,11 @@ async function checkUpgrade(stage: UpgradeStage, cwd: string, repo: TargetRepoCo
   const diff = computeNormalizedDiff(baseline.normalizedOutput, evidence.normalizedOutput);
   const observed = result(stage, classify(evidence, diff.identical), start, diff.summary,
     evidence.existingTestsPassed, evidence.probeTestsPassed);
+  const diagnostics = baseline.normalizeDiagnosticEvidence
+    ? evidence.checks.map((check, index) => normalizedCapture(index === 0 ? 'existing tests' : 'probe', check, cwd, baseline.normalizeDiagnosticEvidence)).join('\n')
+    : evidence.normalizedOutput;
   upgradeEvidence.set(observed, { suiteStdout: evidence.checks[0]?.stdout, suiteStderr: evidence.checks[0]?.stderr,
-    normalizedOutput: evidence.normalizedOutput, executionIncomplete: evidence.checks.some(({ exitCode, timedOut }) => exitCode === null || timedOut) });
+    normalizedOutput: diagnostics, executionIncomplete: evidence.checks.some(({ exitCode, timedOut }) => exitCode === null || timedOut) });
   return observed;
 }
 

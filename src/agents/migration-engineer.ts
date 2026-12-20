@@ -29,6 +29,8 @@ export interface EngineeringInput {
   baseline: BaselineExperiment;
   probeManifest?: Extract<BehavioralProbeResult, { status: 'passed' }>['probeManifest'];
   maxRetries: number;
+  /** Bind terminal results to the entire checkout for an outer workflow. */
+  bindTerminalCheckout?: boolean;
   executor?: TirionExecutor;
   /** Name of the enabled, required binding in the operator's Tirion profile. */
   sonarServerName?: string;
@@ -57,6 +59,8 @@ type FailureReason = 'BUDGET_EXHAUSTED' | 'RAW_AUDIT_FAILED' | 'EXECUTION_SETUP'
 export interface EngineeringResult {
   status: EngineerStatus;
   attempts: number;
+  candidateTestCount?: number | null | undefined;
+  checkoutBinding?: string;
   stageBResult?: StageExperimentResult | undefined;
   stageCResult?: StageExperimentResult | undefined;
   antiCheatReport?: AntiCheatReport | undefined;
@@ -70,6 +74,7 @@ export interface EngineeringResult {
 export interface EngineerObservation {
   /** Existing-suite count observed in the same verification run, when available. */
   candidateTestCount?: number | null;
+  checkoutBinding?: string;
   status: EngineerStatus | 'CONTINUE';
   durationMs: number;
   stage?: StageExperimentResult | undefined;
@@ -153,7 +158,7 @@ async function prepare(input: EngineeringInput, validated: ReturnType<typeof val
     : { ...input.baseline, normalizedOutput: redact(input.baseline.normalizedOutput), normalizeEvidence: input.baseline.normalizeEvidence
       ? normalize : (text, root) => normalizeLegacy(text, root, redact) };
   return { ...worktree, candidate, probe, repo, plan, redact, input, baseline,
-    baselineCount: evidence ? suiteCount(evidence) : extractExecutedTestCount(storedSuite(baseline.normalizedOutput)) };
+    baselineCount: evidence ? suiteCount(evidence) : baseline.existingTestCount ?? extractExecutedTestCount(storedSuite(baseline.normalizedOutput)) };
 }
 
 function normalizeLegacy(text: string, root: string, redact: Context['redact']): string {
@@ -213,7 +218,8 @@ async function rawUpgrade(context: Context, installer: Installer | undefined,
   collect(context.redact(readUpgradeEvidence(stage)?.normalizedOutput ?? '').slice(0, 2000));
   const failureReason = status === 'SETUP_FAILED' ? 'EXECUTION_SETUP'
     : status === 'REPAIR_FAILED' ? report.passed ? 'BUDGET_EXHAUSTED' : 'RAW_AUDIT_FAILED' : undefined;
-  return observation(status, { stage: safeStage(stage, context), audit: report, failureReason, lockfile: context.requiredLockfile });
+  return { ...observation(status, { stage: safeStage(stage, context), audit: report, failureReason, lockfile: context.requiredLockfile }),
+    ...(status === 'CLEAN_UPGRADE' ? { candidateTestCount: countFrom(stage) } : {}) };
 }
 
 function badProbe(): AntiCheatReport {
@@ -336,7 +342,8 @@ async function repairLoop(context: Context, { phase, used, step, prompt }: LoopO
       previous = observed;
       lastStageCResult = previous.stage ?? lastStageCResult;
       if (previous.status !== 'CONTINUE') return { status: previous.status, attempts, stageCResult: previous.stage,
-        lastStageCResult, antiCheatReport: previous.audit, lastAntiCheatReport: previous.audit, failureReason: previous.failureReason };
+        lastStageCResult, antiCheatReport: previous.audit, lastAntiCheatReport: previous.audit, failureReason: previous.failureReason,
+        candidateTestCount: previous.candidateTestCount, ...(previous.checkoutBinding ? { checkoutBinding: previous.checkoutBinding } : {}) };
     }
   } catch (error) {
     return { ...failure(error, attempts > 0), attempts, lastStageCResult, lastAntiCheatReport: previous?.audit };
@@ -357,7 +364,8 @@ export async function runMigrationEngineering(input: MigrationEngineeringInput, 
     const raw = await step('stage-b', 0, () => { mutated = true; return rawUpgrade(context, input.installer, (text) => { diagnostics = text; }); });
     const stageBResult = raw.stage;
     if (raw.status !== 'CONTINUE') return { status: raw.status, attempts: 0, stageBResult,
-      antiCheatReport: raw.audit, lastAntiCheatReport: raw.audit, failureReason: raw.failureReason };
+      antiCheatReport: raw.audit, lastAntiCheatReport: raw.audit, failureReason: raw.failureReason, candidateTestCount: raw.candidateTestCount,
+      ...(raw.checkoutBinding ? { checkoutBinding: raw.checkoutBinding } : {}) };
     if (!stageBResult) throw new EngineerCheckpointError();
     context.requiredLockfile = raw.lockfile;
     const repaired = await repairLoop(context, { phase: 'regression', used: 0, step, prompt: (prior, lastStage) => buildRegressionRepairPrompt({

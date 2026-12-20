@@ -1,0 +1,83 @@
+import { isCommit } from '../agents/analyst-safety.js';
+import type { DiagnosisResult, IndependentReviewResult } from '../agents/independent-reviewer.js';
+import type { EngineeringResult } from '../agents/migration-engineer.js';
+import { parseStageExperimentResult } from '../contracts/schemas.js';
+import type { StageExperimentResult, UpgradeCandidate } from '../contracts/schemas.js';
+import type { UpgradeReportEntry, UpgradeReportStatus } from '../reports/report-types.js';
+import type { LifecycleStatus, PrLifecycleResult } from './pr-lifecycle.js';
+import type { UpgradeMemoryCheck } from './upgrade-memory.js';
+import { validatedPrUrl } from './upgrade-memory.js';
+
+export const reportStatuses = ['PROMOTED_READY', 'KEPT_DRAFT_SONAR_FAILED', 'KEPT_DRAFT_SONAR_TIMEOUT',
+  'KEPT_DRAFT_REVIEW_REJECTED', 'CLEAN_UPGRADE', 'REPAIRED', 'DEFERRED', 'REPAIR_FAILED', 'INSTALL_FAIL', 'CHEAT_ABORT'] as const satisfies readonly UpgradeReportStatus[];
+export type UpgradePipelineStatus = UpgradeReportStatus | LifecycleStatus | 'SKIPPED_BY_MEMORY' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED';
+export interface UpgradePipelineResult {
+  runId: string;
+  candidate: UpgradeCandidate;
+  repoName: string;
+  baseRef: string;
+  status: UpgradePipelineStatus;
+  recordedAt: string;
+  attemptsUsed: number;
+  headSha: string | null;
+  pr?: { url: string; number: number };
+  probeDigest?: string;
+  stages?: { original?: StageExperimentResult; raw?: StageExperimentResult; repaired?: StageExperimentResult };
+  antiCheat?: NonNullable<EngineeringResult['antiCheatReport']>;
+  sonar?: { status: 'OK' | 'ERROR' | 'NONE' | 'TIMEOUT'; analyzedHeadSha: string | null; matchesExpectedHead: boolean };
+  review?: ReturnType<typeof reviewReceipt>;
+  diagnosis?: Pick<DiagnosisResult, 'rootCauseCategory' | 'recommendation' | 'llmInvoked'>;
+  memory?: UpgradeMemoryCheck;
+}
+
+export function stageReceipt(value: unknown): StageExperimentResult {
+  const stage = parseStageExperimentResult(value);
+  return { ...stage, normalizedDiffSummary: 'Detailed output was not retained' };
+}
+
+export function engineeringReceipt(result: EngineeringResult): EngineeringResult {
+  const { status, attempts, stageBResult, stageCResult, lastStageCResult, antiCheatReport, lastAntiCheatReport, failureReason } = result;
+  const audit = antiCheatReport ?? lastAntiCheatReport;
+  return { status, attempts, ...(failureReason ? { failureReason } : {}),
+    ...(result.candidateTestCount === undefined ? {} : { candidateTestCount: result.candidateTestCount }),
+    ...(stageBResult ? { stageBResult: stageReceipt(stageBResult) } : {}),
+    ...(stageCResult ? { stageCResult: stageReceipt(stageCResult) } : {}),
+    ...(lastStageCResult ? { lastStageCResult: stageReceipt(lastStageCResult) } : {}),
+    ...(audit ? { antiCheatReport: { passed: audit.passed, checkedFiles: [], violations: [...new Set(audit.violations.map(v => v.code))]
+      .map(code => ({ code, filePath: '', snippet: '', message: 'Violation recorded during verification' })) } } : {}) };
+}
+
+export function reviewReceipt(result: IndependentReviewResult) {
+  return { decision: result.decision, classification: result.verdict?.classification ?? null, confidence: result.verdict?.confidence ?? null,
+    deterministicGatePassed: result.deterministicGatePassed, canPromoteToReady: result.canPromoteToReady,
+    blockingCodes: result.blockingCodes, llmInvoked: result.llmInvoked, blockerCount: result.findings.filter(v => v.severity === 'BLOCKER').length };
+}
+
+export function lifecycleReceipt(result: PrLifecycleResult): Partial<UpgradePipelineResult> {
+  const { status, attemptsUsed, headSha, pullRequest, sonarSnapshot, reviewResult } = result;
+  const url = validatedPrUrl(pullRequest?.url);
+  return { status, attemptsUsed, headSha: isCommit(headSha) ? headSha : null,
+    ...(url && pullRequest && Number.isSafeInteger(pullRequest.number) && pullRequest.number > 0 ? { pr: { url, number: pullRequest.number } } : {}),
+    ...(sonarSnapshot ? { sonar: { status: sonarSnapshot.status, analyzedHeadSha: isCommit(sonarSnapshot.analyzedHeadSha) ? sonarSnapshot.analyzedHeadSha : null,
+      matchesExpectedHead: sonarSnapshot.matchesExpectedHead } } : {}), ...(reviewResult ? { review: reviewReceipt(reviewResult) } : {}) };
+}
+
+export function toUpgradeReportEntry(result: UpgradePipelineResult): UpgradeReportEntry | undefined {
+  const status = reportStatuses.find(value => value === result.status);
+  if (!status) return undefined;
+  if ((status === 'CLEAN_UPGRADE' || status === 'REPAIRED') && result.review &&
+    (result.review.decision !== 'APPROVE' || !result.review.deterministicGatePassed)) return undefined;
+  const { candidate, repoName, headSha, pr, attemptsUsed, probeDigest, stages, antiCheat, sonar, review, diagnosis, recordedAt } = result;
+  const { idempotencyKey, packageName, currentVersion, targetVersion } = candidate;
+  return { idempotencyKey, packageName, currentVersion, targetVersion, repoName, status, headSha, attemptsUsed, durationMs: null,
+    ...(pr ? { prUrl: pr.url, prNumber: pr.number } : {}), ...(probeDigest ? { probeDigest } : {}),
+    stageSummary: { ...(stages?.original ? { original: stages.original.classification } : {}),
+      ...(stages?.raw ? { rawUpgrade: stages.raw.classification } : {}), ...(stages?.repaired ? { repairedUpgrade: stages.repaired.classification } : {}) },
+    antiCheatPassed: antiCheat?.passed ?? null, antiCheatViolations: antiCheat?.violations ?? [],
+    sonarGate: { status: sonar?.status === 'TIMEOUT' ? 'PENDING' : sonar?.status ?? 'NONE', analyzedHeadSha: sonar?.analyzedHeadSha ?? null,
+      matchesExpectedHead: sonar?.matchesExpectedHead ?? false },
+    reviewerSummary: { decision: review?.classification ?? null, canPromoteToReady: review?.canPromoteToReady ?? null,
+      ...(review?.confidence != null ? { confidence: review.confidence } : {}), blockerCount: review?.blockerCount ?? null,
+      summary: review?.decision ?? 'Not reviewed' }, ...(diagnosis ? { diagnosis: diagnosis.rootCauseCategory } : {}),
+    seenCount: 1, firstSeenAt: recordedAt, lastSeenAt: recordedAt };
+}

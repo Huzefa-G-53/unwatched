@@ -33,8 +33,8 @@ export function isSafeRelativePath(path: string): boolean {
     && path.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
 }
 
-export function isCommit(value: string): boolean {
-  return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
+export function isCommit(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
 }
 
 export function sha256(bytes: string | Uint8Array): string {

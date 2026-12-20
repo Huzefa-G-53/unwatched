@@ -1,0 +1,97 @@
+import type { JsonObject } from '@future-agi/omega-core';
+import { isCommit, object } from '../agents/analyst-safety.js';
+import { checkoutFingerprint } from '../agents/engineer-audit.js';
+import { analystEvidenceNormalizer, analystRedactor, baselineEvidenceNormalizer, MigrationAnalystError } from '../agents/migration-analyst.js';
+import type { EngineeringResult } from '../agents/migration-engineer.js';
+import { extractExecutedTestCount } from '../engine/test-count.js';
+import { baselineExecutionIncomplete, readStageAOutput, runStageA } from '../engine/stage-runner.js';
+import type { BaselineExperiment } from '../engine/stage-runner.js';
+import { parseMigrationPlan, parseProbeManifest } from '../contracts/schemas.js';
+import type { MigrationPlan, ProbeManifest } from '../contracts/schemas.js';
+import { runMigrationAnalystWorkflow, verifyArchivedProbe } from './migration-analyst.js';
+import type { MigrationAnalystWorkflowOptions } from './migration-analyst.js';
+import { stageReceipt } from './upgrade-outcome.js';
+import { UpgradeRecoveryRequired } from './upgrade-receipts.js';
+
+export const json = (data: object): JsonObject => JSON.parse(JSON.stringify(data)) as JsonObject;
+export function digest(value: unknown): value is string { return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value); }
+
+export function suiteOnlyBaseline(options: MigrationAnalystWorkflowOptions): Promise<BaselineExperiment> {
+  return runStageA(options.worktreePath, options.repo).then(baseline => {
+    const normalizeEvidence = baselineEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken), true);
+    const evidence = readStageAOutput(baseline, options.worktreePath, normalizeEvidence);
+    return { testCommand: baseline.testCommand, normalizeEvidence, normalizedOutput: evidence?.normalizedOutput ?? '',
+      existingTestCount: extractExecutedTestCount(evidence?.suiteStdout ?? '') ?? extractExecutedTestCount(evidence?.suiteStderr ?? ''),
+      result: baselineExecutionIncomplete(baseline) ? { ...baseline.result, classification: 'BASELINE_FAIL', existingTestsPassed: false } : baseline.result };
+  });
+}
+
+type AnalystHandoff = { status: 'BASELINE_FAIL' | 'DEFERRED' } |
+  { status: 'BASELINE_PASS'; plan: MigrationPlan; baseline: BaselineExperiment; probe?: ProbeManifest };
+
+export async function analyze(options: MigrationAnalystWorkflowOptions): Promise<AnalystHandoff> {
+  try {
+    const { plan, probe } = await runMigrationAnalystWorkflow(options);
+    if (options.restoreOnly && probe.status !== 'passed') throw new UpgradeRecoveryRequired();
+    if (plan.shouldDefer) return { status: 'DEFERRED' };
+    const baseline = probe.status === 'passed' ? probe.baseline : await suiteOnlyBaseline(options);
+    if (baseline.result.classification !== 'BASELINE_PASS' || !baseline.normalizedOutput) return { status: 'BASELINE_FAIL' };
+    return { status: 'BASELINE_PASS', plan, baseline: { ...baseline, result: stageReceipt(baseline.result),
+      normalizeDiagnosticEvidence: analystEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken)) },
+      ...(probe.status === 'passed' ? { probe: probe.probeManifest } : {}) };
+  } catch (error) {
+    if (options.restoreOnly) throw new UpgradeRecoveryRequired();
+    if (error instanceof MigrationAnalystError && error.code === 'BASELINE_FAILED') return { status: 'BASELINE_FAIL' };
+    throw error;
+  }
+}
+
+export async function restoreAnalyst(data: Record<string, unknown>, options: MigrationAnalystWorkflowOptions): Promise<AnalystHandoff> {
+  if (data.status === 'DEFERRED' || data.status === 'BASELINE_FAIL') return { status: data.status };
+  const plan = parseMigrationPlan(data.plan);
+  const baseline = object(data.baseline);
+  const result = stageReceipt(baseline?.result);
+  const probe = data.probe === undefined ? undefined : parseProbeManifest(data.probe, 'upgrade probe');
+  const args = baseline?.probeCommandArgs;
+  if (data.status !== 'BASELINE_PASS' || !baseline || plan.shouldDefer || plan.idempotencyKey !== options.candidate.idempotencyKey ||
+    result.stage !== 'ORIGINAL' || result.classification !== 'BASELINE_PASS' || !result.existingTestsPassed || !result.probeTestsPassed ||
+    baseline.testCommand !== options.repo.testCommand || typeof baseline.normalizedOutput !== 'string' ||
+    !baseline.normalizedOutput.split('\n').every(digest)) throw new UpgradeRecoveryRequired();
+  if (probe && (probe.idempotencyKey !== plan.idempotencyKey || !Array.isArray(args) || !args.every(arg => typeof arg === 'string') ||
+    typeof args[0] !== 'string' || args.at(-1) !== probe.probeFilePath)) throw new UpgradeRecoveryRequired();
+  const count = baseline.existingTestCount;
+  return { status: 'BASELINE_PASS', plan, baseline: { result, testCommand: options.repo.testCommand, normalizedOutput: baseline.normalizedOutput,
+    normalizeEvidence: baselineEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken), true),
+    normalizeDiagnosticEvidence: analystEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken)),
+    ...(probe && Array.isArray(args) && typeof args[0] === 'string' ? { probeCommandArgs: [args[0], ...args.slice(1)] } : {}),
+    ...(typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? { existingTestCount: count } : {}) }, ...(probe ? { probe } : {}) };
+}
+
+export async function verifyAnalysis(options: MigrationAnalystWorkflowOptions, probe: ProbeManifest | undefined, verifyLive = true) {
+  if (probe) await verifyArchivedProbe(options, probe, verifyLive);
+}
+
+export interface EngineerHandoff {
+  engineering: EngineeringResult;
+  fingerprint: string;
+  tree?: string;
+}
+const statuses = ['CLEAN_UPGRADE', 'REPAIRED', 'INSTALL_FAIL', 'REPAIR_FAILED', 'CHEAT_ABORT'] as const;
+export function terminalEngineering(status: EngineeringResult['status']) { return statuses.some(value => value === status); }
+export function engineeredSuccess(result: EngineeringResult) { return result.status === 'CLEAN_UPGRADE' || result.status === 'REPAIRED'; }
+
+export function restoreEngineer(data: Record<string, unknown>, maxRetries: number): EngineerHandoff {
+  const raw = object(data.engineering);
+  const status = statuses.find(value => value === raw?.status);
+  const attempts = raw?.attempts;
+  if (!raw || !status || typeof attempts !== 'number' || !Number.isInteger(attempts) || attempts < 0 || attempts > maxRetries ||
+    !digest(data.fingerprint) || (data.tree !== undefined && !isCommit(data.tree))) throw new UpgradeRecoveryRequired();
+  // The receipt checksum binds the sanitized observations, including anti-cheat codes.
+  const engineering = raw as unknown as EngineeringResult;
+  if (engineeredSuccess(engineering) && (!isCommit(data.tree) || engineering.antiCheatReport?.passed !== true)) throw new UpgradeRecoveryRequired();
+  return { engineering, fingerprint: data.fingerprint, ...(isCommit(data.tree) ? { tree: data.tree } : {}) };
+}
+
+export function fingerprint(path: string, probe?: ProbeManifest, bindProbe = true): Promise<string> {
+  return checkoutFingerprint(path, probe, bindProbe).catch(() => { throw new UpgradeRecoveryRequired(); });
+}

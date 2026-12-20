@@ -1,5 +1,6 @@
-import { lstat, mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, realpath, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, normalize, resolve } from 'node:path';
+import { stateDirectory, stateEntry, stateFile } from '../integrations/state-files.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { TargetRepoConfig, UpgradeCandidate } from '../contracts/schemas.js';
 import { runCommand } from './process-runner.js';
@@ -251,4 +252,81 @@ export async function cleanupStaleWorktrees(repo: TargetRepoConfig, worktreeRoot
   }
   await prune(repo);
   return { ...summary, pruned: true };
+}
+
+export interface PinnedWorktreeInput {
+  repo: TargetRepoConfig;
+  candidate: UpgradeCandidate;
+  worktreeRoot: string;
+  baseRef: string;
+  /** Durable run binding; unlike a PID this can be checked after a restart. */
+  owner: string;
+}
+
+async function pinnedLocation(input: PinnedWorktreeInput, cleanup = false) {
+  const { repo, candidate, baseRef, owner } = input;
+  const key = upgradeKey(repo.id, candidate.packageName, candidate.targetVersion);
+  if (key !== candidate.idempotencyKey || repo.id !== candidate.repoId || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseRef) || !/^[a-f0-9]{64}$/.test(owner)) {
+    throw new Error('Invalid pinned worktree identity');
+  }
+  const entries = await list(repo);
+  checkPlacement(await resolveRoot(input.worktreeRoot), entries);
+  const root = await stateDirectory(input.worktreeRoot, true);
+  const worktreePath = join(root, key);
+  const branchName = `${BRANCH_PREFIX}${key.slice(4)}`;
+  const ref = `${BRANCH_REF}${branchName}`;
+  const match = entries.find(entry => pathKey(entry.path) === pathKey(worktreePath));
+  const foreignBranch = entries.some(entry => entry !== match && entry.ref === ref);
+  if (!cleanup && foreignBranch) throw new Error('Upgrade branch is checked out elsewhere');
+  if (match && (match.ref !== ref || pathKey(match.path) !== pathKey(worktreePath) || match.bare || match.locked || match === entries[0])) {
+    throw new Error('Conflicting worktree registration');
+  }
+  return { worktreePath, branchName, ref, match, foreignBranch, marker: join(root, `${key}.owner`) };
+}
+
+async function hasPinnedOwner(location: Awaited<ReturnType<typeof pinnedLocation>>, owner: string): Promise<boolean> {
+  if (!await stateFile(location.marker)) return false;
+  if (await readFile(location.marker, 'utf8') !== owner) throw new Error('Worktree owner differs from durable run');
+  return true;
+}
+
+export async function acquirePinnedWorktree(input: PinnedWorktreeInput, resumeOnly = false): Promise<ManagedWorktree> {
+  const { repo, baseRef, owner } = input;
+  const { worktreePath, branchName, match, marker, ...refs } = await pinnedLocation(input);
+  const approved = await hasPinnedOwner({ worktreePath, branchName, match, marker, ...refs }, owner);
+  if (match) {
+    if (!approved) throw new Error('Worktree ownership could not be verified');
+    await stateDirectory(worktreePath);
+    if (!await stateFile(join(worktreePath, '.git'))) throw new Error('Missing linked worktree metadata');
+  } else {
+    if (approved || resumeOnly) throw new Error('Worktree creation is uncertain');
+    await ensureUnoccupied(worktreePath);
+    const base = await git(repo, ['rev-parse', '--verify', '--end-of-options', `${baseRef}^{commit}`]);
+    requireSuccess(base, 'verify pinned commit');
+    if (base.stdout.trim() !== baseRef) throw new Error('Invalid pinned commit');
+    const handle = await open(marker, 'wx', 0o600);
+    try { await handle.writeFile(owner); await handle.sync(); }
+    finally { await handle.close(); }
+    requireSuccess(await git(repo, ['worktree', 'add', '-b', branchName, '--', worktreePath, baseRef]), 'add pinned worktree');
+  }
+  return { worktreePath, branchName };
+}
+
+export async function removePinnedWorktree(input: PinnedWorktreeInput, expectedHead: string, verify: (path: string) => Promise<boolean>): Promise<void> {
+  const location = await pinnedLocation(input, true);
+  const owned = await hasPinnedOwner(location, input.owner);
+  if (owned && location.foreignBranch) throw new Error('Upgrade branch is checked out elsewhere');
+  if (location.match) {
+    if (!owned) throw new Error('Worktree ownership could not be verified');
+    await stateDirectory(location.worktreePath);
+    if (!await verify(location.worktreePath)) throw new Error('Worktree drift before cleanup');
+    await removeRegistered(input.repo, location.match);
+  } else if (await stateEntry(location.worktreePath)) throw new Error('Unregistered worktree remains');
+  if (!owned) return;
+  const tip = await git(input.repo, ['show-ref', '--verify', '--quiet', '--', location.ref]);
+  if (tip.exitCode !== 1 || tip.timedOut) {
+    requireSuccess(tip, 'show pinned branch');
+    requireSuccess(await git(input.repo, ['update-ref', '-d', location.ref, expectedHead]), 'delete verified pinned branch');
+  }
+  await unlink(location.marker);
 }

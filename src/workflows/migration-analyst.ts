@@ -6,12 +6,15 @@ import type { JsonObject, ToolDefinition } from '@future-agi/omega-core';
 import { parseMigrationPlan, parseProbeManifest, parseStageExperimentResult } from '../contracts/schemas.js';
 import { resolveSafeProbePath, verifyProbeLock } from '../engine/probe-lock.js';
 import { getOmegaCheckpointFile } from '../integrations/omega-runtime.js';
-import { analystEvidenceNormalizer, analystRedactor, generateBehavioralProbe, MigrationAnalystError, runMigrationAnalysis, validateAnalystInputs } from '../agents/migration-analyst.js';
+import { baselineEvidenceNormalizer, analystRedactor, generateBehavioralProbe, MigrationAnalystError, runMigrationAnalysis, validateAnalystInputs } from '../agents/migration-analyst.js';
 import type { BehavioralProbeOptions, BehavioralProbeResult, MigrationAnalysisOptions } from '../agents/migration-analyst.js';
 import { inside, isMissing, object, sha256 } from '../agents/analyst-safety.js';
 import { assertPinnedBaseline } from '../agents/probe-worktree.js';
 
-export interface MigrationAnalystWorkflowOptions extends MigrationAnalysisOptions, Pick<BehavioralProbeOptions, 'baselineCommit' | 'stageAExecutor'> {}
+export interface MigrationAnalystWorkflowOptions extends MigrationAnalysisOptions, Pick<BehavioralProbeOptions, 'baselineCommit' | 'stageAExecutor' | 'digestBaseline'> {
+  /** Refuse to invoke a model when looking for an already-verified probe. */
+  restoreOnly?: boolean;
+}
 export interface MigrationAnalystWorkflowResult { plan: ReturnType<typeof parseMigrationPlan>; probe: BehavioralProbeResult }
 
 const PLAN = 'impact-analysis';
@@ -33,6 +36,11 @@ async function archiveDirectory(options: MigrationAnalystWorkflowOptions): Promi
   await mkdir(archive, { recursive: true });
   if (relative(archive, await realpath(archive)) !== '') throw new Error();
   return archive;
+}
+
+export async function verifyArchivedProbe(options: MigrationAnalystWorkflowOptions, manifest: ReturnType<typeof parseProbeManifest>, verifyLive = true): Promise<void> {
+  await readExact(join(await archiveDirectory(options), manifest.probeSha256), manifest.probeSha256);
+  if (verifyLive && !(await verifyProbeLock(options.worktreePath, manifest)).valid) throw new Error('Locked probe cannot be verified');
 }
 
 async function readExact(path: string, digest: string): Promise<Buffer> {
@@ -95,7 +103,8 @@ function workflowTool(name: string, execute: ToolDefinition['execute']): ToolDef
 function probePayload(probe: BehavioralProbeResult): JsonObject {
   if (probe.status === 'skipped') return { ...probe };
   return { status: 'passed', probeManifest: { ...probe.probeManifest }, stageAResult: { ...probe.stageAResult },
-    probeCommandArgs: [...probe.probeCommandArgs], normalizedOutput: probe.baseline.normalizedOutput, testCommand: probe.baseline.testCommand };
+    probeCommandArgs: [...probe.probeCommandArgs], normalizedOutput: probe.baseline.normalizedOutput, testCommand: probe.baseline.testCommand,
+    ...(probe.baseline.existingTestCount === undefined ? {} : { existingTestCount: probe.baseline.existingTestCount }) };
 }
 
 async function restoreProbe(options: MigrationAnalystWorkflowOptions, archive: string, raw: unknown): Promise<BehavioralProbeResult> {
@@ -115,7 +124,9 @@ async function restoreProbe(options: MigrationAnalystWorkflowOptions, archive: s
   const argv = [args[0], ...args.slice(1)] as const;
   return { status: 'passed', probeManifest: manifest, stageAResult: result, probeCommandArgs: argv,
     baseline: { result, normalizedOutput: probe.normalizedOutput, testCommand: probe.testCommand, probeCommandArgs: argv,
-      normalizeEvidence: analystEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken)) } };
+      normalizeEvidence: baselineEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken), options.digestBaseline),
+      ...(typeof probe.existingTestCount === 'number' && Number.isSafeInteger(probe.existingTestCount) && probe.existingTestCount >= 0
+        ? { existingTestCount: probe.existingTestCount } : {}) } };
 }
 
 function toolContent(output: unknown): Record<string, unknown> | undefined {
@@ -162,6 +173,7 @@ export async function runMigrationAnalystWorkflow(options: MigrationAnalystWorkf
     // Omega serializes a mid-run checkpoint as a failed record with a running marker.
     // The snapshot status distinguishes this from a terminal failure.
     if (head?.status === 'failed' || head?.status === 'refused') throw new MigrationAnalystError('CHECKPOINT_FAILED');
+    if (options.restoreOnly && stored?.run.status !== 'succeeded') throw new MigrationAnalystError('CHECKPOINT_FAILED');
     const run = stored?.run.status === 'succeeded' ? stored.run : await app.runWorkflow(workflow,
       { baselineCommit: options.baselineCommit }, { checkpointer, threadId, ...(options.signal ? { signal: options.signal } : {}) });
     if (run.status !== 'succeeded') throw failure ?? new MigrationAnalystError('CHECKPOINT_FAILED');

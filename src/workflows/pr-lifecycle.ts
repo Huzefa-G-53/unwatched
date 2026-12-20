@@ -7,7 +7,7 @@ import { runSonarGateRepairLoop, validateEngineerInput } from '../agents/migrati
 import type { EngineeringInput, EngineeringResult, EngineerStep } from '../agents/migration-engineer.js';
 import { reviewRedactor, reviewSnapshotMatches } from '../agents/reviewer-context.js';
 import type { ReviewSnapshot, ReviewerGateInput } from '../agents/reviewer-context.js';
-import { MAX_RETRIES, WIP_CAP, parseStageExperimentResult } from '../contracts/schemas.js';
+import { MAX_RETRIES, REVIEW_OUTCOMES, WIP_CAP, parseStageExperimentResult } from '../contracts/schemas.js';
 import type { StageExperimentResult } from '../contracts/schemas.js';
 import { BRANCH_PREFIX, upgradeKey } from '../engine/upgrade-identity.js';
 import { buildMigrationPrBody, validateGitHubRepository } from '../integrations/github-pr.js';
@@ -16,7 +16,7 @@ import type { OmegaPromptRunner, OmegaRuntime } from '../integrations/omega-runt
 import { redactSonarQubeCredential } from '../integrations/sonarqube-client.js';
 import { pollSonarPullRequestGate } from '../integrations/sonarqube-pr-poller.js';
 import type { SonarPrGateSnapshot, SonarPrPollOptions } from '../integrations/sonarqube-pr-poller.js';
-import { cleanCheckout, defaultLifecycleGit, revision, stageTree } from './pr-lifecycle-git.js';
+import { cleanCheckout, commitVerifiedTree, defaultLifecycleGit, revision, stageTree } from './pr-lifecycle-git.js';
 import type { LifecycleGitOps } from './pr-lifecycle-git.js';
 import { lifecycleJournal } from './pr-lifecycle-journal.js';
 import type { LifecycleJournal } from './pr-lifecycle-journal.js';
@@ -25,6 +25,8 @@ export interface PrLifecycleInput extends EngineeringInput {
   runtime: OmegaRuntime;
   engineering: EngineeringResult;
   stageBinding: NonNullable<ReviewerGateInput['stageBinding']>;
+  /** Exact pre-commit checkout for the single-upgrade pipeline's tree handoff. */
+  initialFingerprint?: string;
   baselineTestCount?: number | null;
   candidateTestCount?: number | null;
   githubClient: GitHubPrClient;
@@ -43,9 +45,11 @@ export type LifecycleStatus = 'PROMOTED_READY' | 'KEPT_DRAFT_SONAR_FAILED' | 'KE
 export interface PrLifecycleResult {
   status: LifecycleStatus; attemptsUsed: number; headSha: string | null;
   pullRequest?: GitHubPullRequest; sonarSnapshot?: SonarPrGateSnapshot; reviewResult?: IndependentReviewResult;
+  checkoutBinding?: string;
 }
 interface Progress {
   head: string; tree: string; used: number; repaired?: StageExperimentResult; count: number | null;
+  checkoutBinding?: string;
 }
 interface Context {
   input: PrLifecycleInput; cwd: string; branch: string; target: GitHubRepository; journal: LifecycleJournal; git: LifecycleGitOps;
@@ -94,7 +98,8 @@ function validate(input: PrLifecycleInput) {
 
 function receipt(context: Context, progress = context.progress) {
   return { idempotencyKey: context.input.candidate.idempotencyKey, head: progress.head, tree: progress.tree, attemptsUsed: progress.used,
-    candidateTestCount: progress.count, repaired: progress.repaired !== undefined };
+    candidateTestCount: progress.count, repaired: progress.repaired !== undefined,
+    ...(progress.checkoutBinding ? { checkoutBinding: progress.checkoutBinding } : {}) };
 }
 
 async function savePush(context: Context, previous: string | null) {
@@ -102,6 +107,13 @@ async function savePush(context: Context, previous: string | null) {
   const local = await revision(cwd, branch);
   if (local.head !== progress.head || local.tree !== progress.tree || !await cleanCheckout(cwd, local.head, input.probeManifest)) {
     throw new Error('Checkout drift before push');
+  }
+  if (input.initialFingerprint) {
+    const binding = await checkoutFingerprint(cwd);
+    if (!await probeIntact(cwd, input.probeManifest) || (progress.checkoutBinding && progress.checkoutBinding !== binding)) {
+      throw new Error('Verified checkout has changed');
+    }
+    progress.checkoutBinding = binding;
   }
   const remote = await git.remoteHead(cwd, branch, target);
   if (remote !== progress.head) {
@@ -112,23 +124,19 @@ async function savePush(context: Context, previous: string | null) {
   }
   await journal.write(`BRANCH_PUSHED-${progress.used}`, receipt(context));
   context.result.headSha = progress.head;
+  if (progress.checkoutBinding) context.result.checkoutBinding = progress.checkoutBinding;
 }
 
-async function commitVerified(context: Context, options: { tree?: string; fingerprint?: string; raw?: boolean }) {
+async function commitVerified(context: Context, options: { tree?: string; fingerprint?: string; raw?: boolean; initial?: boolean }) {
   const { cwd, branch, git, input } = context;
   const before = await revision(cwd, branch);
   await assertAudit(context, before.head, options.raw ?? false);
   if (options.fingerprint && await checkoutFingerprint(cwd, input.probeManifest) !== options.fingerprint) throw new Error('Tested checkout changed');
-  const expectedTree = options.tree === before.tree && await cleanCheckout(cwd, before.head, input.probeManifest)
-    ? before.tree : await stageTree(cwd, input.probeManifest);
-  if (options.tree && expectedTree !== options.tree) throw new Error('Staged tree does not match tested tree');
-  if (before.tree !== expectedTree) await git.commit(cwd);
-  const after = await revision(cwd, branch);
-  if (after.tree !== expectedTree || after.head === input.baseRef || !await cleanCheckout(cwd, after.head, input.probeManifest)) {
-    throw new Error('Committed tree does not match tested tree');
-  }
-  await engineerGit(cwd, 'merge-base', '--is-ancestor', input.baseRef, after.head);
-  return after;
+  const initialFingerprint = options.initial ? input.initialFingerprint : undefined;
+  if (initialFingerprint && before.head === input.baseRef && initialFingerprint !== await checkoutFingerprint(cwd)) throw new Error('Initial checkout drift');
+  const expectedTree = options.tree ?? await stageTree(cwd, input.probeManifest);
+  return commitVerifiedTree(cwd, branch, input.baseRef, expectedTree, git, input.probeManifest,
+    options.initial ? input.baseRef : options.fingerprint ? before.head : undefined);
 }
 
 async function assertAudit(context: Context, head: string, raw: boolean) {
@@ -202,10 +210,16 @@ async function recoverProgress(context: Context): Promise<boolean> {
     const local = await revision(cwd, branch);
     if (evidence.head !== local.head || evidence.tree !== local.tree || evidence.attemptsUsed !== used
       || !await cleanCheckout(cwd, local.head, input.probeManifest)) return false;
+    let checkoutBinding: string | undefined;
+    if (input.initialFingerprint) {
+      checkoutBinding = await checkoutFingerprint(cwd);
+      if (evidence.checkoutBinding !== checkoutBinding || !await probeIntact(cwd, input.probeManifest)) return false;
+      context.result.checkoutBinding = checkoutBinding;
+    }
     if (saved && await git.remoteHead(cwd, branch, target) !== local.head) return false;
     const count = evidence.candidateTestCount;
     if (count !== null && (typeof count !== 'number' || !validCount(count))) return false;
-    context.progress = { ...local, used, count,
+    context.progress = { ...local, used, count, ...(checkoutBinding ? { checkoutBinding } : {}),
       ...(used > minimum ? { repaired: { stage: 'REPAIRED_UPGRADE', classification: 'CLEAN_UPGRADE', existingTestsPassed: true,
         probeTestsPassed: true, normalizedDiffSummary: 'Previously verified; detailed evidence was not checkpointed.', durationMs: 0 } } : {}) };
     if (prepared) {
@@ -223,10 +237,11 @@ async function recoverProgress(context: Context): Promise<boolean> {
       || !await cleanCheckout(cwd, context.progress.head, input.probeManifest)) return false;
     await assertAudit(context, context.progress.head, raw);
   } else {
-    const local = await commitVerified(context, { tree: input.stageBinding.sha, raw });
+    const local = await commitVerified(context, { tree: input.stageBinding.sha, raw, initial: true });
     Object.assign(context.progress, local);
   }
   await engineerGit(cwd, 'merge-base', '--is-ancestor', input.baseRef, context.progress.head);
+  if (input.initialFingerprint) context.progress.checkoutBinding = await checkoutFingerprint(cwd);
   const existing = await input.githubClient.findOpenPullRequestByHead({ ...target, headBranch: branch, idempotencyKey: input.candidate.idempotencyKey });
   if (existing && !samePr(context, existing, existing)) return false;
   await savePush(context, null);
@@ -274,6 +289,7 @@ async function repair(context: Context, pr: GitHubPullRequest, sonar: SonarPrGat
   if (result.status !== 'SONAR_REPAIRED' || !fingerprint || !result.attempts || progress.used > input.maxRetries) return 'KEPT_DRAFT_SONAR_FAILED';
   progress.repaired = cleanStage(result.stageCResult, 'REPAIRED_UPGRADE');
   Object.assign(progress, await commitVerified(context, { fingerprint }));
+  if (input.initialFingerprint) progress.checkoutBinding = await checkoutFingerprint(cwd);
   await journal.write(`REPAIR_COMMITTED-${progress.used}`, { ...receipt(context), previous });
   await savePush(context, previous);
   delete context.result.sonarSnapshot;
@@ -328,8 +344,21 @@ async function promote(context: Context, pr: GitHubPullRequest): Promise<Lifecyc
       return 'KEPT_DRAFT_HEAD_DRIFT';
     } catch { return 'PROMOTION_STATE_UNCERTAIN'; }
   }
-  await journal.write('PR_PROMOTED', { ...receipt(context), pullNumber: pr.number, nodeId: pr.nodeId });
+  await journal.write('PR_PROMOTED', { ...receipt(context), pullNumber: pr.number, nodeId: pr.nodeId,
+    sonarHead: result.sonarSnapshot?.analyzedHeadSha ?? null, reviewHead: result.reviewResult?.verifiedHeadSha ?? null,
+    reviewClassification: result.reviewResult?.verdict?.classification ?? null, reviewConfidence: result.reviewResult?.verdict?.confidence ?? null });
   return 'PROMOTED_READY';
+}
+
+function restorePromotionEvidence(result: PrLifecycleResult, receipt: Record<string, unknown>, head: string): void {
+  // Historical evidence for a PR already Ready on this exact head; never permission to promote a Draft.
+  if (receipt.sonarHead === head) result.sonarSnapshot = { status: 'OK', analyzedHeadSha: head, matchesExpectedHead: true, conditions: [], issues: [] };
+  const classification = REVIEW_OUTCOMES.find(value => value === receipt.reviewClassification);
+  const confidence = receipt.reviewConfidence;
+  if (receipt.reviewHead === head && classification && typeof confidence === 'number' && confidence >= 0 && confidence <= 1) {
+    result.reviewResult = { decision: 'APPROVE', deterministicGatePassed: true, canPromoteToReady: true, verifiedHeadSha: head,
+      llmInvoked: true, findings: [], blockingCodes: [], verdict: { classification, confidence, evidence: [], repairGuidance: null, deferReason: null } };
+  }
 }
 
 async function lifecycle(context: Context): Promise<LifecycleStatus> {
@@ -340,8 +369,9 @@ async function lifecycle(context: Context): Promise<LifecycleStatus> {
   if (!draft.draft) {
     const promoted = await journal.read('PR_PROMOTED');
     result.pullRequest = draft;
-    return promoted?.head === draft.headSha && promoted.pullNumber === draft.number && promoted.nodeId === draft.nodeId
-      ? 'PROMOTED_READY' : 'PROMOTION_STATE_UNCERTAIN';
+    if (promoted?.head !== draft.headSha || promoted.pullNumber !== draft.number || promoted.nodeId !== draft.nodeId) return 'PROMOTION_STATE_UNCERTAIN';
+    restorePromotionEvidence(result, promoted, draft.headSha);
+    return 'PROMOTED_READY';
   }
   for (let cycle = 0; cycle <= input.maxRetries; cycle++) {
     const pr = await input.githubClient.getPullRequest({ ...target, pullNumber: draft.number });
@@ -373,7 +403,8 @@ export async function runPrLifecycleWorkflow(input: PrLifecycleInput): Promise<P
     const identity = JSON.stringify([targetKey(target), branch]);
     const handoff = sha256(JSON.stringify([input.baseRef, input.stageBinding, input.maxRetries, input.engineering.attempts,
       input.baselineTestCount, input.candidateTestCount, input.probeManifest, input.baseline.result, input.baseline.testCommand,
-      input.baseline.probeCommandArgs, input.baseline.normalizedOutput, input.migrationPlan, input.engineering.stageBResult, input.engineering.stageCResult]));
+      input.baseline.probeCommandArgs, input.baseline.normalizedOutput, input.migrationPlan, input.engineering.stageBResult, input.engineering.stageCResult,
+      ...(input.initialFingerprint ? [input.initialFingerprint] : [])]));
     const journal = await lifecycleJournal(input.runtime, [cwd, input.repo.localPath], identity, handoff);
     const redactEvidence = reviewRedactor(input, input.runtime);
     const redact = (text: string) => redactEvidence(input.githubClient.redact(redactSonarQubeCredential(input.sonarClient, text)));
