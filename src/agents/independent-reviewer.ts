@@ -25,7 +25,7 @@ export interface IndependentReviewResult {
   findings: Finding[];
 }
 
-const causes = ['BREAKING_API', 'TRANSITIVE_CONFLICT', 'ENVIRONMENT_OR_TOOLING', 'TEST_FLAKE', 'REPAIR_EXHAUSTED', 'UNKNOWN'] as const;
+export const causes = ['BREAKING_API', 'TRANSITIVE_CONFLICT', 'ENVIRONMENT_OR_TOOLING', 'TEST_FLAKE', 'REPAIR_EXHAUSTED', 'UNKNOWN'] as const;
 const recommendations = ['RETRY_WITH_HINT', 'DEFER_UPGRADE', 'ESCALATE_HUMAN'] as const;
 interface Diagnosis {
   rootCauseCategory: (typeof causes)[number];

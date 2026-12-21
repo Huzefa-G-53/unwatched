@@ -41,6 +41,8 @@ Fill in `OMNIROUTE_BASE_URL`, `OMNIROUTE_MODEL`, and `OMNIROUTE_API_KEY` for Ome
 
 Use a single-pass `--dry-run` to inspect the queue without starting upgrades; `--duration` cannot be combined with `--dry-run`. Overnight durations accept whole seconds, minutes, or hours (`90s`, `30m`, `6h`), up to `24h`. The interval defaults to `15m`, and waits are capped at the remaining shift time. NightShift stops admitting new upgrades with less than five minutes left, but lets the current candidate reach a safe boundary. Ctrl+C requests the same graceful stop. Three consecutive infrastructure failures at the pass level stop the shift and produce a report with a nonzero exit status. An uncertain checkout stops scheduling immediately and remains available for recovery.
 
+Use `run --only <package>` or `run --only <package@version>` to restrict the queue to one package, optionally at an exact target version. Scoped names such as `@scope/name@2.0.0` are supported.
+
 Overnight runs write `runs/night-shift.log` and three report files under `runs/<runId>/`. Use `--log-file <path>` to select another `.log` file in `runs` or outside the config checkout, and `--output-dir <path>` to change the report directory. Neither can point into a target checkout. Startup cleanup preserves dirty, live, and durable run-owned worktrees.
 
 ## Pull-the-plug recovery

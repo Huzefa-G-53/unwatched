@@ -36,6 +36,23 @@ it('persists a limited dry-run queue and reports it without starting upgrades', 
     const report = await generateShiftReport({ runsRoot, outside });
     expect(await readFile(report.markdown.path, 'utf8')).toContain(runId);
     expect(await generateShiftReport({ runsRoot, outside, runId })).toEqual(report);
+    await writeFile(join(cwd, 'repos.json'), JSON.stringify([repo]));
+    const filtered = await runCli(['run', '--dry-run', '--max-candidates=1', '--only=zulu@2.0.0'], cwd, discover);
+    const filteredId = /^Run: (.+)$/m.exec(filtered)?.[1];
+    expect(filteredId).toBeDefined();
+    const selected = await (await shiftStateStore(join(cwd, 'runs'), filteredId!, [localPath])).read();
+    expect(selected?.queue.map(item => item.candidate.packageName)).toEqual(['zulu']);
+    expect((await runShiftPass({ ...options, only: 'zulu@3.0.0' })).state.queue).toEqual([]);
+    const scopedDiscover = async () => (await discover()).map(candidate => candidate.packageName === 'zulu' ? {
+      ...candidate, packageName: '@scope/zulu', idempotencyKey: upgradeKey(repo.id, '@scope/zulu', candidate.targetVersion),
+    } : candidate);
+    for (const only of ['@scope/zulu', '@scope/zulu@2.0.0']) {
+      const { state: scoped } = await runShiftPass({ ...options, discover: scopedDiscover, only });
+      expect(scoped.queue.map(item => item.candidate.packageName)).toEqual(['@scope/zulu']);
+    }
+    for (const only of ['', 'zulu@', 'zulu@latest', '@scope', 'zulu@^2.0.0', 'zulu zeta']) {
+      await expect(runCli(['run', '--dry-run', `--only=${only}`], cwd, discover)).rejects.toThrow('Could not complete shift command');
+    }
     const store = await shiftStateStore(runsRoot, runId, outside);
     const savedItem = state.queue[0]!;
     const promoted = { ...savedItem, status: 'COMPLETED' as const, outcome: 'PROMOTED_READY', pullNumber: 7,
@@ -45,12 +62,32 @@ it('persists a limited dry-run queue and reports it without starting upgrades', 
     const ready = await generateShiftReport({ runsRoot, outside, runId });
     const markdown = await readFile(ready.markdown.path, 'utf8');
     expect(markdown).toContain('https://github.com/fixture/app/pull/7');
-    expect(markdown).not.toContain('Promotion not verified');
+    expect(markdown).toContain('Promotion not verified');
+    expect(markdown).toContain('Anti-cheat: not recorded');
+    expect(markdown).not.toContain('matches PR head');
+    const evidence = { stageSummary: { original: 'BASELINE_PASS', rawUpgrade: 'BEHAVIORAL_REGRESSION', repairedUpgrade: 'CLEAN_UPGRADE' } as const,
+      antiCheatPassed: true, violationCodes: [], probeDigest: '1'.repeat(64), canPromoteToReady: true,
+      sonar: { status: 'OK' as const, analyzedHeadSha: pinnedBaseRef, matchesExpectedHead: true, newIssuesCount: 0 }, diagnosis: 'BREAKING_API' as const };
+    await store.write({ ...state, mode: 'publish', queue: [{ ...promoted, report: { ...promoted.report, evidence } }] });
+    expect((await store.read())?.queue[0]?.report?.evidence).toEqual(evidence);
+    const recorded = await generateShiftReport({ runsRoot, outside, runId });
+    for (const path of [recorded.markdown.path, recorded.html.path]) {
+      const content = await readFile(path, 'utf8');
+      expect(content).toContain('Ready for review');
+      expect(content).toContain('regression caught in Stage B and repaired in Stage C');
+      expect(content).toContain('SonarQube new issues: 0');
+    }
     const { verifiedPromotion, ...unverifiedReport } = promoted.report;
     expect(verifiedPromotion).toBe(true);
     await store.write({ ...state, mode: 'publish', queue: [{ ...promoted, report: unverifiedReport }] });
     const unverified = await generateShiftReport({ runsRoot, outside, runId });
     expect(await readFile(unverified.markdown.path, 'utf8')).toContain('Promotion not verified');
+    const blocked = { ...unverifiedReport, status: 'CHEAT_ABORT' as const, evidence: { ...evidence,
+      antiCheatPassed: false, violationCodes: ['TEST_COUNT_REDUCED' as const], canPromoteToReady: false } };
+    await store.write({ ...state, mode: 'publish', queue: [{ ...promoted, status: 'FAILED', outcome: 'CHEAT_ABORT', report: blocked }] });
+    const blockedReport = await generateShiftReport({ runsRoot, outside, runId });
+    expect(await readFile(blockedReport.markdown.path, 'utf8')).toContain('TEST\\_COUNT\\_REDUCED');
+    expect(await readFile(blockedReport.html.path, 'utf8')).toContain('TEST_COUNT_REDUCED');
     await store.write({ ...state, status: 'RUNNING' });
     await expect(resumeShiftRun({ ...options, runId })).rejects.toThrow('still alive');
     await expect(runCli(['resume', '../target'], cwd)).rejects.toThrow('runId');

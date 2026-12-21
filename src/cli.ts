@@ -8,7 +8,7 @@ import type { PreflightOptions } from './integrations/preflight.js';
 import { COMMANDS, Journal } from './runs/journal.js';
 import type { RunEvent } from './runs/journal.js';
 
-const usage = 'Usage: npm start -- <status|discover|run> [--dry-run] | run --duration 6h [--interval 15m] [--log-file PATH] | <resume|report> <runId> | doctor [--dry-run | --live]';
+const usage = 'Usage: npm start -- <status|discover|run> [--dry-run] | run [--only PACKAGE[@VERSION]] [--duration 6h [--interval 15m] [--log-file PATH]] | <resume|report> <runId> | doctor [--dry-run | --live]';
 const parseCommand = oneOf(COMMANDS);
 const messages = {
   status: 'Configuration valid',

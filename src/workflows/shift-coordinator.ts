@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { getOmegaCheckpointFile } from '../integrations/omega-runtime.js';
+import { parsePackageFilter } from '../engine/upgrade-identity.js';
 import { stateDirectory } from '../integrations/state-files.js';
 import { withWorkflowLease } from './pr-lifecycle-journal.js';
 import { sha256 } from '../agents/analyst-safety.js';
@@ -11,11 +12,11 @@ import { discoverShiftQueue } from './shift-discovery.js';
 import { shiftStateStore } from './shift-state.js';
 import type { ShiftQueueItem, ShiftRunState } from './shift-state.js';
 import { readUpgradeRecoveryPhase, runUpgradePipeline, upgradePublishingTarget } from './upgrade-pipeline.js';
-import { toUpgradeReportEntry } from './upgrade-outcome.js';
-import { entryStatus } from '../reports/report-view.js';
+import { quarantineReason, toUpgradeReportEntry } from './upgrade-outcome.js';
+import { recordedUpgradeEvidence } from './shift-evidence.js';
 import type { UpgradePipelineInput, UpgradePipelineStatus } from './upgrade-pipeline.js';
 
-import { shiftEvents } from '../runs/shift-logger.js';
+import { candidateShiftEvent, safeShiftError, shiftEvents } from '../runs/shift-logger.js';
 import type { ShiftEvent } from '../runs/shift-logger.js';
 
 export interface ShiftOptions {
@@ -27,6 +28,8 @@ export interface ShiftOptions {
   dryRun?: boolean;
   localOnly?: boolean;
   maxCandidates?: number;
+  only?: string;
+  excludeQuarantined?: ReadonlySet<string>;
   ignoreMemory?: boolean;
   wipCap?: number;
   maxRetries?: number;
@@ -38,12 +41,12 @@ export interface ShiftOptions {
 type PipelineDependencies = Omit<UpgradePipelineInput, 'repo' | 'candidate' | 'baseRef' | 'runId' | 'maxRetries' | 'wipCap' | 'publishPr' | 'ignoreMemory'>;
 type Store = Awaited<ReturnType<typeof shiftStateStore>>;
 type Setup = Awaited<ReturnType<typeof setup>>;
-const uncertain = new Set<UpgradePipelineStatus>(['INVALID_HANDOFF', 'RECOVERY_REQUIRED', 'LIFECYCLE_FAILED', 'PROMOTION_STATE_UNCERTAIN', 'KEPT_DRAFT_HEAD_DRIFT']);
 const failed = new Set<UpgradePipelineStatus>(['INSTALL_FAIL', 'REPAIR_FAILED', 'CHEAT_ABORT', 'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED']);
 
 async function setup(options: ShiftOptions) {
   const wipCap = options.wipCap ?? WIP_CAP;
   const maxRetries = options.maxRetries ?? MAX_RETRIES;
+  const only = parsePackageFilter(options.only);
   const max = options.maxCandidates ?? Number.MAX_SAFE_INTEGER;
   if (!Number.isInteger(wipCap) || wipCap < 1 || wipCap > WIP_CAP || !Number.isInteger(maxRetries) || maxRetries < 0 || maxRetries > MAX_RETRIES ||
     !Number.isSafeInteger(max) || max < 1 || (options.dryRun && options.localOnly)) throw new Error('Invalid shift options');
@@ -54,7 +57,7 @@ async function setup(options: ShiftOptions) {
   if (new Set(repos.map(repo => repo.id)).size !== repos.length) throw new Error('Duplicate shift repository');
   const root = options.runsRoot ?? resolve(options.cwd, 'runs');
   const outside = [...repos.map(repo => repo.localPath), resolve(options.cwd, '.worktrees/targets')];
-  return { repos, root, outside, wipCap, maxRetries, max, configBinding: sha256(JSON.stringify(repos)),
+  return { repos, root, outside, wipCap, maxRetries, max, only, configBinding: sha256(JSON.stringify(repos)),
     timestamp: () => new Date((options.now ?? Date.now)()).toISOString() };
 }
 
@@ -68,7 +71,7 @@ function ownerAlive(pid: number): boolean {
   catch (error) { return !(error instanceof Error && 'code' in error && error.code === 'ESRCH'); }
 }
 
-async function pipelineInput(options: ShiftOptions, setup: Setup, state: ShiftRunState, item: ShiftQueueItem): Promise<UpgradePipelineInput> {
+async function pipelineInput(options: ShiftOptions, setup: Setup, state: ShiftRunState, item: ShiftQueueItem, event?: ShiftEvent): Promise<UpgradePipelineInput> {
   const repo = setup.repos.find(repo => repo.id === item.repoKey);
   if (!repo || !options.pipelineOptions) throw new Error('Shift pipeline dependencies unavailable');
   const dependencies = await options.pipelineOptions(state, item);
@@ -79,7 +82,7 @@ async function pipelineInput(options: ShiftOptions, setup: Setup, state: ShiftRu
   item.checkpointBinding = binding;
   return { ...dependencies, afterPhase: async phase => {
     await dependencies.afterPhase?.(phase);
-    await options.event?.(phase);
+    await event?.(phase);
   }, repo, candidate: item.candidate, baseRef: item.pinnedBaseRef, runId: item.pipelineRunId,
     maxRetries: state.maxRetries, wipCap: state.wipCap, publishPr: state.mode === 'publish', ignoreMemory: state.ignoreMemory,
     ...(state.mode === 'publish' ? { managedRepositories: setup.repos.map(upgradePublishingTarget),
@@ -102,15 +105,22 @@ async function executeQueue(options: ShiftOptions, setup: Setup, store: Store, s
     if (item.status !== 'PENDING' && item.status !== 'IN_PROGRESS' && item.status !== 'SKIPPED_WIP') continue;
     const canStart = () => item.status === 'IN_PROGRESS' || !options.admitCandidate || options.admitCandidate();
     if (!canStart()) return saveCutoff(setup, store, state);
-    const input = await pipelineInput(options, setup, state, item);
+    const event = candidateShiftEvent(options.event, item.candidate);
+    const input = await pipelineInput(options, setup, state, item, event);
     if (!canStart()) return saveCutoff(setup, store, state);
     item.status = 'IN_PROGRESS';
     mark(state, setup.timestamp(), 'UPGRADE_STARTED');
     await store.write(state);
-    await options.event?.('UPGRADE_STARTED', { repo: item.repoKey, pinned: item.pinnedBaseRef });
-    const outcome = await shiftEvents.run(options.event, () => executeUpgrade(input));
-    await options.event?.(outcome.status === 'WIP_LIMIT' ? 'SKIPPED_WIP' : outcome.status);
+    await event?.('UPGRADE_STARTED', { pinned: item.pinnedBaseRef });
+    const outcome = await shiftEvents.run(event, () => executeUpgrade(input));
+    const reason = quarantineReason(outcome.status);
     item.outcome = outcome.status;
+    if (reason) item.failureReason = reason;
+    await event?.(outcome.status === 'WIP_LIMIT' ? 'SKIPPED_WIP' : outcome.status, {
+      status: outcome.status, ...(reason ? { reason } : {}), ...(outcome.pr ? { pr: outcome.pr.number } : {}),
+      ...(outcome.review?.classification ? { verdict: outcome.review.classification } : {}),
+      ...(outcome.tokenUsage ? outcome.tokenUsage : {}),
+    });
     if (outcome.tokenUsage) item.tokenUsage = outcome.tokenUsage;
     if (outcome.status === 'SKIPPED_BY_MEMORY' || outcome.status === 'WIP_LIMIT') {
       mark(state, setup.timestamp(), outcome.status === 'WIP_LIMIT' ? 'SKIPPED_WIP' : outcome.status);
@@ -124,13 +134,13 @@ async function executeQueue(options: ShiftOptions, setup: Setup, store: Store, s
       ...(entry.reviewerSummary.decision ? { reviewDecision: entry.reviewerSummary.decision } : {}),
       ...(entry.reviewerSummary.confidence === undefined ? {} : { reviewConfidence: entry.reviewerSummary.confidence }),
       ...(entry.reviewerSummary.blockerCount === null ? {} : { blockerCount: entry.reviewerSummary.blockerCount }),
-      ...(entry.status === 'PROMOTED_READY' && entryStatus(entry) !== 'Promotion not verified' ? { verifiedPromotion: true } : {}) };
+      evidence: recordedUpgradeEvidence(outcome, entry) };
     mark(state, setup.timestamp(), outcome.status);
-    if (uncertain.has(outcome.status)) {
+    if (outcome.status === 'RECOVERY_REQUIRED') {
       await store.write(state);
       return { runId: state.runId, state };
     }
-    item.status = outcome.status === 'WIP_LIMIT' ? 'SKIPPED_WIP' : failed.has(outcome.status) ? 'FAILED' : 'COMPLETED';
+    item.status = outcome.status === 'WIP_LIMIT' ? 'SKIPPED_WIP' : (reason || failed.has(outcome.status)) ? 'FAILED' : 'COMPLETED';
     await store.write(state);
   }
   if (state.queue.some(item => item.status === 'SKIPPED_WIP')) {
@@ -160,8 +170,13 @@ export async function runShiftPass(options: ShiftOptions, runId = randomUUID()) 
   const store = await shiftStateStore(env.root, runId, env.outside, true);
   return store.lock(async () => {
     const startedAt = env.timestamp();
-    const discovery = await discoverShiftQueue(env.repos, options.cwd, options.discover);
-    const queue: ShiftQueueItem[] = discovery.queue.slice(0, env.max).map((item, index) => ({ ...item, pipelineRunId: `${runId}-${index + 1}`, status: 'PENDING' }));
+    const discovery = await discoverShiftQueue(env.repos, options.cwd, options.discover, async (repo, error) => {
+      await options.event?.('DISCOVERY_FAILED', { repo, ...safeShiftError(error, 'Repository discovery failed') });
+    });
+    const { only } = env;
+    const selection = discovery.queue.filter(({ candidate }) => !options.excludeQuarantined?.has(candidate.idempotencyKey) &&
+      (!only || (candidate.packageName === only.name && (only.version === undefined || candidate.targetVersion === only.version))));
+    const queue: ShiftQueueItem[] = selection.slice(0, env.max).map((item, index) => ({ ...item, pipelineRunId: `${runId}-${index + 1}`, status: 'PENDING' }));
     const state: ShiftRunState = { version: 1, configBinding: env.configBinding, ignoreMemory: options.ignoreMemory ?? false,
       runId, status: 'RUNNING', ownerPid: process.pid, startedAt, updatedAt: startedAt, mode: options.dryRun ? 'dry-run' : options.localOnly ? 'local-only' : 'publish',
       reposScanned: discovery.reposScanned, totalPasses: 1, wipCap: env.wipCap, maxRetries: env.maxRetries, queue, crashRecoveries: [], timeline: [] };

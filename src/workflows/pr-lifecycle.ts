@@ -116,7 +116,7 @@ async function savePush(context: Context, previous: string | null) {
     }
     progress.checkoutBinding = binding;
   }
-  const remote = await git.remoteHead(cwd, branch, target);
+  const remote = await remoteLifecycle(() => git.remoteHead(cwd, branch, target));
   if (remote !== progress.head) {
     if (remote !== previous) throw new Error('Conflicting remote revision');
     if (previous) await engineerGit(cwd, 'merge-base', '--is-ancestor', previous, progress.head);
@@ -226,7 +226,7 @@ async function recoverProgress(context: Context): Promise<boolean> {
       if (evidence.checkoutBinding !== checkoutBinding || !await probeIntact(cwd, input.probeManifest)) return false;
       context.result.checkoutBinding = checkoutBinding;
     }
-    if (saved && await git.remoteHead(cwd, branch, target) !== local.head) return false;
+    if (saved && await remoteLifecycle(() => git.remoteHead(cwd, branch, target)) !== local.head) return false;
     const count = evidence.candidateTestCount;
     if (count !== null && (typeof count !== 'number' || !validCount(count))) return false;
     context.progress = { ...local, used, count, ...(checkoutBinding ? { checkoutBinding } : {}),
@@ -252,16 +252,24 @@ async function recoverProgress(context: Context): Promise<boolean> {
   }
   await engineerGit(cwd, 'merge-base', '--is-ancestor', input.baseRef, context.progress.head);
   if (input.initialFingerprint) context.progress.checkoutBinding = await checkoutFingerprint(cwd);
-  const existing = await input.githubClient.findOpenPullRequestByHead({ ...target, headBranch: branch, idempotencyKey: input.candidate.idempotencyKey });
+  const existing = await remoteLifecycle(() => input.githubClient.findOpenPullRequestByHead({
+    ...target, headBranch: branch, idempotencyKey: input.candidate.idempotencyKey }));
   if (existing && !samePr(context, existing, existing)) return false;
   await savePush(context, null);
   return true;
 }
 
+class RemoteLifecycleFailure extends Error {}
+
+async function remoteLifecycle<T>(operation: () => Promise<T>): Promise<T> {
+  try { return await operation(); }
+  catch { throw new RemoteLifecycleFailure('Pull request service unavailable'); }
+}
+
 async function poll(context: Context, pr: GitHubPullRequest) {
   const { input, progress } = context;
-  return pollSonarPullRequestGate({ ...input.polling, client: input.sonarClient, projectKey: input.repo.sonarProjectKey,
-    pullRequest: String(pr.number), expectedHeadSha: progress.head, redact: context.redact });
+  return remoteLifecycle(() => pollSonarPullRequestGate({ ...input.polling, client: input.sonarClient, projectKey: input.repo.sonarProjectKey,
+    pullRequest: String(pr.number), expectedHeadSha: progress.head, redact: context.redact }));
 }
 
 async function repair(context: Context, pr: GitHubPullRequest, sonar: SonarPrGateSnapshot): Promise<LifecycleStatus | undefined> {
@@ -272,7 +280,7 @@ async function repair(context: Context, pr: GitHubPullRequest, sonar: SonarPrGat
     metricKey, ...(comparator === 'GT' || comparator === 'LT' ? { comparator } : {}),
     ...(actualValue === undefined ? {} : { actualValue }), ...(errorThreshold === undefined ? {} : { errorThreshold }),
   }));
-  const latest = await input.githubClient.getPullRequest({ ...context.target, pullNumber: pr.number });
+  const latest = await remoteLifecycle(() => input.githubClient.getPullRequest({ ...context.target, pullNumber: pr.number }));
   if (!conditions.length || !latest.draft || !samePr(context, pr, latest)) {
     return 'KEPT_DRAFT_SONAR_FAILED';
   }
@@ -303,7 +311,8 @@ async function repair(context: Context, pr: GitHubPullRequest, sonar: SonarPrGat
   await journal.write(`REPAIR_COMMITTED-${progress.used}`, { ...receipt(context), previous });
   await savePush(context, previous);
   delete context.result.sonarSnapshot;
-  await input.githubClient.updatePullRequestBody({ ...context.target, pullNumber: pr.number, expectedHeadSha: progress.head, body: summary(context) });
+  const body = summary(context);
+  await remoteLifecycle(() => input.githubClient.updatePullRequestBody({ ...context.target, pullNumber: pr.number, expectedHeadSha: progress.head, body }));
   return undefined;
 }
 
@@ -323,9 +332,10 @@ async function reviewAndPromote(context: Context, pr: GitHubPullRequest, sonar: 
   }, (value) => { snapshot = value; });
   await journal.write('REVIEW_COMPLETED', { ...receipt(context), decision: result.reviewResult.decision,
     blockingCodes: result.reviewResult.blockingCodes, eligibleAtObservation: result.reviewResult.canPromoteToReady }, true);
-  const beforeUpdate = await client.getPullRequest(prTarget);
+  const beforeUpdate = await remoteLifecycle(() => client.getPullRequest(prTarget));
   if (!samePr(context, pr, beforeUpdate) || !beforeUpdate.draft) return 'KEPT_DRAFT_HEAD_DRIFT';
-  await client.updatePullRequestBody({ ...prTarget, expectedHeadSha: progress.head, body: summary(context) });
+  const body = summary(context);
+  await remoteLifecycle(() => client.updatePullRequestBody({ ...prTarget, expectedHeadSha: progress.head, body }));
   if (!result.reviewResult.canPromoteToReady || result.reviewResult.verifiedHeadSha !== progress.head || !snapshot) return 'KEPT_DRAFT_REVIEW_REJECTED';
   const fresh = await poll(context, pr);
   result.sonarSnapshot = fresh;
@@ -339,7 +349,7 @@ async function reviewAndPromote(context: Context, pr: GitHubPullRequest, sonar: 
 async function promote(context: Context, pr: GitHubPullRequest): Promise<LifecycleStatus> {
   const { input, target, progress, result, journal } = context;
   const client = input.githubClient;
-  const before = await client.getPullRequest({ ...target, pullNumber: pr.number });
+  const before = await remoteLifecycle(() => client.getPullRequest({ ...target, pullNumber: pr.number }));
   if (!samePr(context, pr, before) || !before.draft) return 'KEPT_DRAFT_HEAD_DRIFT';
   let ready: Awaited<ReturnType<GitHubPrClient['markPullRequestReadyForReview']>>;
   try { ready = await client.markPullRequestReadyForReview({ nodeId: pr.nodeId }); }
@@ -355,14 +365,20 @@ async function promote(context: Context, pr: GitHubPullRequest): Promise<Lifecyc
     } catch { return 'PROMOTION_STATE_UNCERTAIN'; }
   }
   await journal.write('PR_PROMOTED', { ...receipt(context), pullNumber: pr.number, nodeId: pr.nodeId,
-    sonarHead: result.sonarSnapshot?.analyzedHeadSha ?? null, reviewHead: result.reviewResult?.verifiedHeadSha ?? null,
+    sonarHead: result.sonarSnapshot?.analyzedHeadSha ?? null,
+    ...(result.sonarSnapshot?.newIssuesCount === undefined ? {} : { sonarNewIssuesCount: result.sonarSnapshot.newIssuesCount }),
+    reviewHead: result.reviewResult?.verifiedHeadSha ?? null,
     reviewClassification: result.reviewResult?.verdict?.classification ?? null, reviewConfidence: result.reviewResult?.verdict?.confidence ?? null });
   return 'PROMOTED_READY';
 }
 
 function restorePromotionEvidence(result: PrLifecycleResult, receipt: Record<string, unknown>, head: string): void {
   // Historical evidence for a PR already Ready on this exact head; never permission to promote a Draft.
-  if (receipt.sonarHead === head) result.sonarSnapshot = { status: 'OK', analyzedHeadSha: head, matchesExpectedHead: true, conditions: [], issues: [] };
+  if (receipt.sonarHead === head) {
+    const count = receipt.sonarNewIssuesCount;
+    result.sonarSnapshot = { status: 'OK', analyzedHeadSha: head, matchesExpectedHead: true, conditions: [], issues: [],
+      ...(typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? { newIssuesCount: count } : {}) };
+  }
   const classification = REVIEW_OUTCOMES.find(value => value === receipt.reviewClassification);
   const confidence = receipt.reviewConfidence;
   if (receipt.reviewHead === head && classification && typeof confidence === 'number' && confidence >= 0 && confidence <= 1) {
@@ -372,19 +388,25 @@ function restorePromotionEvidence(result: PrLifecycleResult, receipt: Record<str
 }
 
 async function lifecycle(context: Context): Promise<LifecycleStatus> {
-  if (!await recoverProgress(context)) return 'RECOVERY_REQUIRED';
+  try {
+    if (!await recoverProgress(context)) return 'RECOVERY_REQUIRED';
+  } catch (error) {
+    // Remote reads have no writer to reconcile. An unconfirmed push or local observation does.
+    if (error instanceof RemoteLifecycleFailure) return 'LIFECYCLE_FAILED';
+    return 'RECOVERY_REQUIRED';
+  }
   const { input, target, journal, result, progress } = context;
   const draft = await openDraft(context);
   if (!draft) return 'WIP_LIMIT';
+  result.pullRequest = draft;
   if (!draft.draft) {
     const promoted = await journal.read('PR_PROMOTED');
-    result.pullRequest = draft;
     if (promoted?.head !== draft.headSha || promoted.pullNumber !== draft.number || promoted.nodeId !== draft.nodeId) return 'PROMOTION_STATE_UNCERTAIN';
     restorePromotionEvidence(result, promoted, draft.headSha);
     return 'PROMOTED_READY';
   }
   for (let cycle = 0; cycle <= input.maxRetries; cycle++) {
-    const pr = await input.githubClient.getPullRequest({ ...target, pullNumber: draft.number });
+    const pr = await remoteLifecycle(() => input.githubClient.getPullRequest({ ...target, pullNumber: draft.number }));
     if (!samePr(context, draft, pr) || !pr.draft) return 'KEPT_DRAFT_HEAD_DRIFT';
     result.pullRequest = pr;
     const sonar = await poll(context, pr);
@@ -425,6 +447,8 @@ export async function runPrLifecycleWorkflow(input: PrLifecycleInput): Promise<P
       progress: { ...local, used: input.engineering.attempts, count: input.candidateTestCount ?? null } };
     result.attemptsUsed = context.progress.used;
     result.status = await journal.lock('lifecycle', () => journal.lockCheckout(cwd, () => lifecycle(context)));
-  } catch { result.status = result.pullRequest ? 'RECOVERY_REQUIRED' : 'LIFECYCLE_FAILED'; }
+  } catch (error) {
+    result.status = error instanceof RemoteLifecycleFailure || !result.pullRequest ? 'LIFECYCLE_FAILED' : 'RECOVERY_REQUIRED';
+  }
   return result;
 }

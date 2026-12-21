@@ -4,9 +4,10 @@ import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WIP_CAP } from '../contracts/schemas.js';
+import { parsePackageFilter } from '../engine/upgrade-identity.js';
 import { cleanupStaleWorktrees } from '../engine/worktree-manager.js';
 import { atomicStateWrite, stateDirectory } from '../integrations/state-files.js';
-import { createShiftLogger, pathInside, trackShiftLogFailures } from '../runs/shift-logger.js';
+import { createShiftLogger, pathInside, safeShiftError, trackShiftLogFailures } from '../runs/shift-logger.js';
 import { runShiftPass } from './shift-coordinator.js';
 import type { ShiftOptions } from './shift-coordinator.js';
 import { generateShiftReport, prepareReportOutput } from './shift-report.js';
@@ -45,6 +46,7 @@ export async function runOvernightShift(options: OvernightOptions) {
   if (![durationMs, intervalMs].every(ms => Number.isSafeInteger(ms) && ms >= 1000 && ms <= 86_400_000)
     || !Number.isSafeInteger(marginMs) || marginMs < 0) throw new Error('Invalid overnight timing');
   if (options.dryRun) throw new Error('Overnight dry runs are not supported');
+  parsePackageFilter(options.only);
   const started = now();
   const elapsedClock = options.monotonicNow ?? (() => performance.now());
   const deadline = elapsedClock() + durationMs;
@@ -97,6 +99,7 @@ async function executeOvernight(options: OvernightOptions, context: OvernightCon
   }
   let consecutive = 0;
   let stop: Stop = 'DEADLINE';
+  const excludeQuarantined = new Set(options.excludeQuarantined);
   while (!signal?.aborted && remaining() > 0) {
     const passId = randomUUID();
     await shiftStateStore(runsRoot, passId, outside, true);
@@ -104,11 +107,21 @@ async function executeOvernight(options: OvernightOptions, context: OvernightCon
     await persist();
     const event = events(manifest.passes.length);
     await event('PASS_STARTED', { passId });
-    const result = await runShiftPass({ ...options, repos, runsRoot, event,
-      admitCandidate: () => !signal?.aborted && remaining() >= marginMs && remaining() > 0 }, passId).catch(() => undefined);
+    const result = await runShiftPass({ ...options, repos, runsRoot, event, excludeQuarantined,
+      admitCandidate: () => !signal?.aborted && remaining() >= marginMs && remaining() > 0 }, passId).catch(async (error: unknown) => {
+      await event('PASS_FAILED', { fatal: true, ...safeShiftError(error, 'Shift pass failed') });
+      return undefined;
+    });
     const saved = result?.state ?? await (await shiftStateStore(runsRoot, passId, outside, true)).read();
+    for (const item of saved?.queue ?? []) {
+      if (item.status === 'FAILED' && item.failureReason) excludeQuarantined.add(item.candidate.idempotencyKey);
+    }
     const uncertain = saved?.queue.some(item => item.status === 'IN_PROGRESS');
-    const fatal = !result || (repos.length > 0 && saved?.reposScanned === 0);
+    const noReposScanned = repos.length > 0 && saved?.reposScanned === 0;
+    if (result && noReposScanned) {
+      await event('PASS_FAILED', { fatal: true, errorClass: 'DiscoveryFailure', code: 'NO_REPOSITORIES_SCANNED', message: 'Discovery failed for every repository' });
+    }
+    const fatal = !result || noReposScanned;
     consecutive = fatal ? consecutive + 1 : 0;
     await event('PASS_COMPLETED', { fatal, consecutiveErrors: consecutive });
     await persist();

@@ -5,7 +5,8 @@ import type { TokenUsage } from '../integrations/omega-runtime.js';
 
 export type UpgradeReportStatus = 'PROMOTED_READY' | 'KEPT_DRAFT_SONAR_FAILED' | 'KEPT_DRAFT_SONAR_TIMEOUT'
   | 'KEPT_DRAFT_REVIEW_REJECTED' | 'CLEAN_UPGRADE' | 'REPAIRED' | 'DEFERRED' | 'REPAIR_FAILED'
-  | 'INSTALL_FAIL' | 'CHEAT_ABORT' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED' | 'RECOVERY_REQUIRED';
+  | 'INSTALL_FAIL' | 'CHEAT_ABORT' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED' | 'RECOVERY_REQUIRED'
+  | 'LIFECYCLE_FAILED' | 'PROMOTION_STATE_UNCERTAIN' | 'INVALID_HANDOFF' | 'KEPT_DRAFT_HEAD_DRIFT';
 
 export interface StageSummary {
   original?: StageExperimentResult['classification'];
@@ -28,10 +29,11 @@ export interface UpgradeReportEntry extends Pick<UpgradeCandidate, 'idempotencyK
   antiCheatPassed: AntiCheatReport['passed'] | null;
   antiCheatViolations: Readonly<AntiCheatReport['violations']>;
   sonarGate: {
-    status: (typeof SONAR_GATE_STATUSES)[number];
+    status: (typeof SONAR_GATE_STATUSES)[number] | 'UNRECORDED';
     analyzedHeadSha: string | null;
     matchesExpectedHead: boolean;
     failingConditions?: readonly string[];
+    newIssuesCount?: number;
   };
   reviewerSummary: {
     decision: ReviewVerdict['classification'] | null;
@@ -87,7 +89,7 @@ function evidenceKey(entry: UpgradeReportEntry): string {
     entry.status, entry.headSha, entry.prUrl, entry.prNumber, entry.probeDigest,
     stage.original, stage.rawUpgrade, stage.repairedUpgrade, stage.normalizedDiffSummary,
     entry.antiCheatPassed, entry.antiCheatViolations.map(v => [v.code, v.filePath, v.lineNumber, v.snippet, v.message]),
-    gate.status, gate.analyzedHeadSha, gate.matchesExpectedHead, gate.failingConditions ?? [],
+    gate.status, gate.analyzedHeadSha, gate.matchesExpectedHead, gate.failingConditions ?? [], gate.newIssuesCount,
     reviewer.decision, reviewer.canPromoteToReady, reviewer.confidence, reviewer.blockerCount, reviewer.summary,
     entry.diagnosis,
   ]);

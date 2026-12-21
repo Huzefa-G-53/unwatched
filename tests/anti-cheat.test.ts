@@ -77,6 +77,15 @@ it.each([
   ['Tests  4 passed | 1 expected fail (5)', 5],
   ['  4 passing (12ms)\n  2 pending\n  1 failing', 5],
   ['  7 passing (4ms)\n', 7],
+  ['  41 passing (2s)\n  5 failing\n  2 pending\n\n  1) MailDev should receive mail:', 46],
+  ['  41 passing (2s)\n  2 pending\n  5 failing', 46],
+  ['  0 passing (12ms)\n  2 pending', 0],
+  ['  9 failing (not a duration)', null],
+  ['  41 passing (2s)\nNext suite\n  9007199254740992 passing (1ms)', 41],
+  ['  41 passing (2s)\nNext suite\n  2 pending', 41],
+  ['  41 passing (2s)\nNext suite\n  2 passing (4ms)\n  9 failing (not a duration)', 41],
+  ['  41 passing (2s)\nNext suite\n  2 passing (4ms)\n  9 failing (1ms)', 11],
+  ['  41 passing (2s)\n  5 failing\n\n  2 passing (4ms)\n  1 pending', 2],
   ['Test Files  2 passed (2)\nPASS test/first.test.ts', null],
 ])('extracts executed tests from %j', (text, count) => {
   expect(extractExecutedTestCount(text)).toBe(count);
@@ -143,6 +152,11 @@ describe('anti-cheat gate', () => {
     await writeFile(join(root, sourcePath), 'export const total: number = 42;\n');
     await commit(root, 'clean repair');
     expect(await runAntiCheatGate(root, params)).toEqual({ passed: true, violations: [], checkedFiles: ['package.json', sourcePath] });
+
+    const mochaGate = await runAntiCheatGate(root, { ...params,
+      baselineTestCount: extractExecutedTestCount('  41 passing (2s)'),
+      candidateTestCount: extractExecutedTestCount('  40 passing (2s)\n  1 pending') });
+    expect(mochaGate).toMatchObject({ passed: false, violations: [{ code: 'TEST_COUNT_REDUCED', snippet: '41 -> 40' }] });
 
     await manifest(root, '1.0.0');
     await writeFile(join(root, probePath), 'it.skip("preserves totals", () => {});\n');

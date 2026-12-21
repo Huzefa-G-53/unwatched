@@ -9,6 +9,31 @@ export type ShiftEvent = (category: string, fields?: ShiftFields) => Promise<voi
 
 export const shiftEvents = new AsyncLocalStorage<ShiftEvent | undefined>();
 
+type CandidateLogIdentity = { repoId: string; packageName: string; currentVersion: string; targetVersion: string };
+
+export function candidateShiftEvent(write: ShiftEvent | undefined, candidate: CandidateLogIdentity): ShiftEvent | undefined {
+  if (!write) return undefined;
+  const identity = { repo: candidate.repoId, pkg: candidate.packageName, from: candidate.currentVersion, to: candidate.targetVersion };
+  let attempts = 0;
+  return (category, fields) => write(category, { ...fields, ...identity,
+    ...(category === 'TIRION_ATTEMPT' ? { attempt: ++attempts } : {}) });
+}
+
+const errorClasses = ['Error', 'TypeError', 'RangeError', 'SyntaxError', 'AbortError', 'TimeoutError'];
+const errorMessages = new Map([
+  ['ECONNREFUSED', 'Connection refused'], ['ECONNRESET', 'Connection reset'], ['ENOTFOUND', 'Host not found'],
+  ['EAI_AGAIN', 'Temporary DNS failure'], ['ETIMEDOUT', 'Request timed out'], ['EACCES', 'Access denied'],
+  ['EPERM', 'Operation not permitted'], ['ENOENT', 'Required file or executable not found'], ['ENOSPC', 'Storage is full'],
+]);
+
+export function safeShiftError(error: unknown, fallback: string): ShiftFields {
+  // Exception text may contain prompts, diffs, or third-party responses. Log only known diagnostics.
+  const errorClass = error instanceof Error && errorClasses.includes(error.name) ? error.name : 'Error';
+  const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : '';
+  const message = errorMessages.get(code);
+  return { errorClass, code: message ? code : 'UNCLASSIFIED', message: message ?? fallback };
+}
+
 export function pathInside(path: string, root: string): boolean {
   const rel = relative(root, path);
   return !rel || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`));

@@ -33,23 +33,37 @@ function nodeSummary(lines: string[]): number | null {
   return Number.isSafeInteger(executed) && total === totals.get('tests') ? executed : null;
 }
 
+function mochaRow(line: string) {
+  const match = /^(\d+) (passing|failing|pending)\b(.*)$/.exec(line);
+  if (!match?.[2]) return undefined;
+  const suffix = match[3] ?? '';
+  const valid = !suffix || /^ \(\d+(?:\.\d+)?(?:ms|s|m|h)\)$/.test(suffix);
+  return { label: match[2], count: valid ? Number(match[1]) : Number.NaN };
+}
+
 export function extractExecutedTestCount(testOutput: string): number | null {
   let result: number | null = null;
-  let mochaPassing: number | null = null;
+  const mocha = new Map<string, number>();
+  const finishMocha = () => {
+    if (!mocha.size) return;
+    const executed = (mocha.get('passing') ?? 0) + (mocha.get('failing') ?? 0);
+    if ((mocha.has('passing') || mocha.has('failing')) && Number.isSafeInteger(executed) &&
+      [...mocha.values()].every(count => Number.isSafeInteger(count))) result = executed;
+    mocha.clear();
+  };
   const lines = stripVTControlCharacters(testOutput).split('\n');
   for (const raw of lines) {
     const line = raw.trim();
     if (!line) continue;
-    const mocha = /^(\d+) (passing|failing|pending)(?: \(|$)/.exec(line);
-    if (mocha) {
-      const count = Number(mocha[1]);
-      if (mocha[2] === 'passing') mochaPassing = count;
-      const executed = (mochaPassing ?? 0) + (mocha[2] === 'failing' ? count : 0);
-      if (Number.isSafeInteger(executed)) result = executed;
+    const row = mochaRow(line);
+    if (row) {
+      if (mocha.has(row.label) || row.label === 'passing') finishMocha();
+      mocha.set(row.label, row.count);
     } else {
-      mochaPassing = null;
+      finishMocha();
       result = runnerTotal(line) ?? result;
     }
   }
+  finishMocha();
   return result ?? nodeSummary(lines);
 }

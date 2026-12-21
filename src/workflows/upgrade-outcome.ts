@@ -9,9 +9,21 @@ import type { LifecycleStatus, PrLifecycleResult } from './pr-lifecycle.js';
 import type { UpgradeMemoryCheck } from './upgrade-memory.js';
 import { validatedPrUrl } from './upgrade-memory.js';
 
+const quarantineReasons = new Map<string, string>([
+  ['LIFECYCLE_FAILED', 'The pull request lifecycle did not complete.'],
+  ['PROMOTION_STATE_UNCERTAIN', 'The remote promotion could not be confirmed.'],
+  ['INVALID_HANDOFF', 'The upgrade handoff was rejected.'],
+  ['KEPT_DRAFT_HEAD_DRIFT', 'The draft or reviewed head changed during verification.'],
+]);
+
+export function quarantineReason(status: unknown): string | undefined {
+  return typeof status === 'string' ? quarantineReasons.get(status) : undefined;
+}
+
 export const reportStatuses = ['PROMOTED_READY', 'KEPT_DRAFT_SONAR_FAILED', 'KEPT_DRAFT_SONAR_TIMEOUT',
   'KEPT_DRAFT_REVIEW_REJECTED', 'CLEAN_UPGRADE', 'REPAIRED', 'DEFERRED', 'REPAIR_FAILED', 'INSTALL_FAIL', 'CHEAT_ABORT',
-  'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'RECOVERY_REQUIRED'] as const satisfies readonly UpgradeReportStatus[];
+  'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'RECOVERY_REQUIRED', 'LIFECYCLE_FAILED', 'PROMOTION_STATE_UNCERTAIN',
+  'INVALID_HANDOFF', 'KEPT_DRAFT_HEAD_DRIFT'] as const satisfies readonly UpgradeReportStatus[];
 export type UpgradePipelineStatus = UpgradeReportStatus | LifecycleStatus | 'SKIPPED_BY_MEMORY' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED';
 export interface UpgradePipelineResult {
   recoveredRegressionAttempts?: number[];
@@ -29,7 +41,7 @@ export interface UpgradePipelineResult {
   probeDigest?: string;
   stages?: { original?: StageExperimentResult; raw?: StageExperimentResult; repaired?: StageExperimentResult };
   antiCheat?: NonNullable<EngineeringResult['antiCheatReport']>;
-  sonar?: { status: 'OK' | 'ERROR' | 'NONE' | 'TIMEOUT'; analyzedHeadSha: string | null; matchesExpectedHead: boolean };
+  sonar?: { status: 'OK' | 'ERROR' | 'NONE' | 'TIMEOUT'; analyzedHeadSha: string | null; matchesExpectedHead: boolean; newIssuesCount?: number };
   review?: ReturnType<typeof reviewReceipt>;
   diagnosis?: Pick<DiagnosisResult, 'rootCauseCategory' | 'recommendation' | 'llmInvoked'>;
   memory?: UpgradeMemoryCheck;
@@ -65,7 +77,8 @@ export function lifecycleReceipt(result: PrLifecycleResult): Partial<UpgradePipe
   return { status, attemptsUsed, headSha: isCommit(headSha) ? headSha : null,
     ...(url && pullRequest && Number.isSafeInteger(pullRequest.number) && pullRequest.number > 0 ? { pr: { url, number: pullRequest.number } } : {}),
     ...(sonarSnapshot ? { sonar: { status: sonarSnapshot.status, analyzedHeadSha: isCommit(sonarSnapshot.analyzedHeadSha) ? sonarSnapshot.analyzedHeadSha : null,
-      matchesExpectedHead: sonarSnapshot.matchesExpectedHead } } : {}), ...(reviewResult ? { review: reviewReceipt(reviewResult) } : {}) };
+      matchesExpectedHead: sonarSnapshot.matchesExpectedHead,
+      ...(sonarSnapshot.newIssuesCount === undefined ? {} : { newIssuesCount: sonarSnapshot.newIssuesCount }) } } : {}), ...(reviewResult ? { review: reviewReceipt(reviewResult) } : {}) };
 }
 
 export function toUpgradeReportEntry(result: UpgradePipelineResult): UpgradeReportEntry | undefined {
@@ -80,8 +93,9 @@ export function toUpgradeReportEntry(result: UpgradePipelineResult): UpgradeRepo
     stageSummary: { ...(stages?.original ? { original: stages.original.classification } : {}),
       ...(stages?.raw ? { rawUpgrade: stages.raw.classification } : {}), ...(stages?.repaired ? { repairedUpgrade: stages.repaired.classification } : {}) },
     antiCheatPassed: antiCheat?.passed ?? null, antiCheatViolations: antiCheat?.violations ?? [],
-    sonarGate: { status: sonar?.status === 'TIMEOUT' ? 'PENDING' : sonar?.status ?? 'NONE', analyzedHeadSha: sonar?.analyzedHeadSha ?? null,
-      matchesExpectedHead: sonar?.matchesExpectedHead ?? false },
+    sonarGate: { status: sonar?.status === 'TIMEOUT' ? 'PENDING' : sonar?.status ?? 'UNRECORDED', analyzedHeadSha: sonar?.analyzedHeadSha ?? null,
+      matchesExpectedHead: sonar?.matchesExpectedHead ?? false,
+      ...(sonar?.newIssuesCount === undefined ? {} : { newIssuesCount: sonar.newIssuesCount }) },
     reviewerSummary: { decision: review?.classification ?? null, canPromoteToReady: review?.canPromoteToReady ?? null,
       ...(review?.confidence != null ? { confidence: review.confidence } : {}), blockerCount: review?.blockerCount ?? null,
       summary: review?.decision ?? 'Not reviewed' }, ...(diagnosis ? { diagnosis: diagnosis.rootCauseCategory } : {}),

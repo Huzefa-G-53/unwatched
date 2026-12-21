@@ -16,6 +16,10 @@ const statusLabels: Record<UpgradeReportStatus, string> = {
   BASELINE_FAIL: 'Baseline verification failed',
   BASELINE_PREPARATION_FAILED: 'Baseline preparation failed',
   RECOVERY_REQUIRED: 'Recovery required',
+  LIFECYCLE_FAILED: 'Quarantined · pull request lifecycle failed',
+  PROMOTION_STATE_UNCERTAIN: 'Quarantined · promotion not confirmed',
+  INVALID_HANDOFF: 'Quarantined · invalid handoff',
+  KEPT_DRAFT_HEAD_DRIFT: 'Quarantined · draft head changed',
 };
 
 const actions: Partial<Record<UpgradeReportStatus, string>> = {
@@ -50,6 +54,7 @@ export function entryStatus(entry: UpgradeReportEntry): string {
 
 export function gateLabel(entry: UpgradeReportEntry): string {
   const { analyzedHeadSha, status } = entry.sonarGate;
+  if (status === 'UNRECORDED') return 'Not recorded';
   if (!analyzedHeadSha) return `${status} · analyzed commit not recorded`;
   return `${status} · ${gateMatches(entry) ? 'matches PR head' : 'not verified for PR head'}`;
 }
@@ -64,6 +69,8 @@ export function stageLines(entry: UpgradeReportEntry): string[] {
     `A (ORIGINAL): ${stage.original ?? 'not recorded'}`,
     `B (RAW_UPGRADE): ${stage.rawUpgrade ?? 'not recorded'}`,
     `C (REPAIRED_UPGRADE): ${stage.repairedUpgrade ?? 'not recorded'}`,
+    ...(stage.rawUpgrade === 'BEHAVIORAL_REGRESSION' && stage.repairedUpgrade === 'CLEAN_UPGRADE'
+      ? ['Stage progression: regression caught in Stage B and repaired in Stage C'] : []),
     `Behavioral diff: ${stage.normalizedDiffSummary ?? 'not recorded'}`,
   ];
 }
@@ -88,10 +95,11 @@ export function proofLines(entry: UpgradeReportEntry): string[] {
 export function issueLines(entry: UpgradeReportEntry): string[] {
   const violations = entry.antiCheatViolations.map(v => {
     const location = v.lineNumber === undefined ? v.filePath : `${v.filePath}:${v.lineNumber}`;
-    return `${v.code} (${location}): ${v.message}`;
+    return `${v.code}${location ? ` (${location})` : ''}: ${v.message}`;
   });
   return [
     ...(entry.diagnosis ? [`Diagnosis: ${entry.diagnosis}`] : []),
+    ...(entry.sonarGate.newIssuesCount === undefined ? [] : [`SonarQube new issues: ${entry.sonarGate.newIssuesCount}`]),
     ...(entry.sonarGate.failingConditions ?? []).map(condition => `SonarQube condition: ${condition}`),
     ...violations,
   ];

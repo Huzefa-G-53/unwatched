@@ -9,6 +9,7 @@ export interface SonarPrGateSnapshot {
   status: 'OK' | 'ERROR' | 'NONE' | 'TIMEOUT';
   analyzedHeadSha: string | null;
   matchesExpectedHead: boolean;
+  newIssuesCount?: number;
   analysisDate?: string;
   conditions: SonarGateCondition[];
   issues: SonarIssue[];
@@ -49,7 +50,10 @@ async function exactSnapshot(options: SonarPrPollOptions, signal: AbortSignal, f
     return redact(options.redact?.(safe) ?? safe).slice(0, 1000);
   };
   const optional = (text: string | undefined) => text === undefined ? undefined : scrub(text);
+  const newIssues = optional(gate.conditions.find(condition => condition.metricKey === 'new_violations')?.actualValue);
+  const newIssuesCount = newIssues && /^\d{1,15}$/.test(newIssues) ? Number(newIssues) : undefined;
   return {
+    ...(newIssuesCount === undefined ? {} : { newIssuesCount }),
     status: gate.status === 'WARN' ? 'NONE' : gate.status,
     analyzedHeadSha: first.commitSha, matchesExpectedHead: true, analysisDate: new Date(first.analysisDate).toISOString(),
     conditions: gate.conditions.slice(0, 30).map(({ status, metricKey, comparator, actualValue, errorThreshold }) => ({
