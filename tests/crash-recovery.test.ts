@@ -26,6 +26,10 @@ it('distinguishes a reboot, PID reuse, and a live matching or unavailable identi
   expect(linuxStartTime(`42 (name) with a parenthesis) S ${Array.from({ length: 18 }, () => '0').join(' ')} 123 0`)).toBe('123');
 });
 
+it('uses the OS liveness probe when only the process start lookup is overridden', async () => {
+  expect(await processLiveness(process.pid, { processStartTime: '123' }, { lookup: async () => '456' })).toBe('reused');
+});
+
 it('recreates a mid-Tirion checkout only after remote absence is confirmed and persists no sentinel credentials', async () => {
   const result = await runMidTirionScenario({ checkRemoteFailure: true });
   expect(result.log).toContain('[WORKTREE_RECREATED]');

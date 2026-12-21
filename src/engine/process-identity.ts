@@ -62,12 +62,16 @@ function exists(pid: number): boolean {
 
 export type ProcessLiveness = 'alive' | 'missing' | 'rebooted' | 'reused';
 export async function processLiveness(pid: unknown, identity: ProcessIdentity = {},
-  dependencies = { uptime, exists, lookup }): Promise<ProcessLiveness> {
+  { uptime: readUptime = uptime, exists: pidExists = exists, lookup: readStartTime = lookup }: {
+    uptime?: typeof uptime;
+    exists?: typeof exists;
+    lookup?: typeof lookup;
+  } = {}): Promise<ProcessLiveness> {
   if (!recordedPid(pid) || !validProcessIdentity({ ...identity })) return 'alive';
-  if (identity.recordedUptimeSec !== undefined && dependencies.uptime() < identity.recordedUptimeSec) return 'rebooted';
-  if (!dependencies.exists(pid)) return 'missing';
+  if (identity.recordedUptimeSec !== undefined && readUptime() < identity.recordedUptimeSec) return 'rebooted';
+  if (!pidExists(pid)) return 'missing';
   if (identity.processStartTime) {
-    const current = await dependencies.lookup(pid);
+    const current = await readStartTime(pid);
     if (current && current !== identity.processStartTime) return 'reused';
   }
   return 'alive';
