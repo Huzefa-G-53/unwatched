@@ -14,6 +14,7 @@ import { createGitHubPrClient, validateGitHubRepository } from '../integrations/
 import type { GitHubRepository } from '../integrations/github-pr.js';
 import { getOmegaCheckpointFile } from '../integrations/omega-runtime.js';
 import { createSonarQubeClient, redactSonarQubeCredential } from '../integrations/sonarqube-client.js';
+import { resolveSonarPolling } from '../integrations/sonarqube-pr-poller.js';
 import type { SonarPrPollOptions } from '../integrations/sonarqube-pr-poller.js';
 import { assertStateContainsNoCredentials, stateDirectory } from '../integrations/state-files.js';
 import type { Journal } from '../runs/journal.js';
@@ -258,6 +259,7 @@ async function recordPublication(ctx: Context, entry: ManagedWorktree, input: Mi
   const { worktreePath, branchName } = entry;
   const { tree, engineering } = handoff;
   if (!tree) throw new UpgradeRecoveryRequired();
+  const polling = ctx.publishing ? resolveSonarPolling(ctx.input.polling) : undefined;
   if (!await ctx.receipts.read('PUBLICATION_STARTED')) {
     if (handoff.fingerprint !== await fingerprint(worktreePath)) throw new UpgradeRecoveryRequired();
     await ctx.receipts.write('PUBLICATION_STARTED', {});
@@ -269,7 +271,7 @@ async function recordPublication(ctx: Context, entry: ManagedWorktree, input: Mi
       baselineTestCount: input.baseline.existingTestCount ?? null, candidateTestCount: engineering.candidateTestCount ?? null,
       managedRepositories: ctx.publishing.managedRepositories,
       ...(options.shiftPullRequests ? { shiftPullRequests: options.shiftPullRequests } : {}),
-      polling: { ...(options.now ? { now: options.now } : {}), ...(options.sleep ? { sleep: options.sleep } : {}), ...options.polling },
+      polling: { ...(options.now ? { now: options.now } : {}), ...(options.sleep ? { sleep: options.sleep } : {}), ...options.polling, ...polling },
       ...(options.wipCap !== undefined ? { wipCap: options.wipCap } : {}), ...(options.gitOps ? { gitOps: options.gitOps } : {}),
       ...(options.tirionExecutor ? { tirionExecutor: options.tirionExecutor } : {}), ...(options.omegaRunner ? { omegaRunner: options.omegaRunner } : {}) });
     return { outcome: lifecycleReceipt(result), expected: result.checkoutBinding };
@@ -348,7 +350,8 @@ async function execute(ctx: Context, entry: ManagedWorktree): Promise<UpgradePip
   const { pinned, input } = ctx;
   const redact = reviewRedactor({ ...options, migrationPlan: plan }, input.runtime);
   const engineeringInput: MigrationEngineeringInput = { ...options, migrationPlan: plan, baseline, baseRef: pinned.baseRef,
-    maxRetries: input.maxRetries, bindTerminalCheckout: true, ...(probe ? { probeManifest: probe } : {}),
+    maxRetries: input.maxRetries, bindTerminalCheckout: true,
+    verifyRecoveryArchive: () => verifyAnalysis(options, probe), ...(probe ? { probeManifest: probe } : {}),
     ...(input.tirionExecutor ? { executor: input.tirionExecutor } : {}), ...(input.installer ? { installer: input.installer } : {}),
     ...(input.sonarServerName ? { sonarServerName: input.sonarServerName } : {}),
     redactEvidence: text => {
@@ -363,6 +366,7 @@ async function execute(ctx: Context, entry: ManagedWorktree): Promise<UpgradePip
   const status = completedStatuses.find(value => value === engineering.status);
   if (!status) throw new UpgradeRecoveryRequired();
   const result: UpgradePipelineResult = { ...base, status, stages, attemptsUsed: engineering.attempts,
+    ...(engineering.recoveredRegressionAttempts ? { recoveredRegressionAttempts: engineering.recoveredRegressionAttempts } : {}),
     ...(probe ? { probeDigest: probe.probeSha256 } : {}), ...(engineering.antiCheatReport ? { antiCheat: engineering.antiCheatReport } : {}) };
   if (engineeredSuccess(engineering)) return publishOrReview(ctx, entry, engineeringInput, step, result);
   if (await fingerprint(entry.worktreePath) !== step.fingerprint) throw new UpgradeRecoveryRequired();

@@ -4,6 +4,7 @@ import { parseStageExperimentResult } from '../contracts/schemas.js';
 import type { StageExperimentResult, TargetRepoConfig, UpgradeCandidate } from '../contracts/schemas.js';
 import { computeNormalizedDiff, normalizeOutput } from './normalizer.js';
 import type { ProcessResult } from './process-runner.js';
+import { ProcessTerminationUnconfirmed } from './process-tree.js';
 import { applyRawUpgrade, hasBuildScript } from './raw-upgrade.js';
 import type { Installer } from './raw-upgrade.js';
 import { parseTestCommand, passed, runStageCommand } from './stage-command.js';
@@ -78,7 +79,8 @@ async function capture(cwd: string, argv: CommandArgs): Promise<ProcessResult> {
   const start = performance.now();
   try {
     return await runStageCommand(cwd, argv);
-  } catch {
+  } catch (error) {
+    if (error instanceof ProcessTerminationUnconfirmed) throw error;
     return { stdout: '', stderr: 'Unable to launch command', exitCode: null, timedOut: false, durationMs: performance.now() - start };
   }
 }
@@ -152,7 +154,8 @@ async function checkUpgrade(stage: UpgradeStage, cwd: string, repo: TargetRepoCo
   let build: ProcessResult | undefined;
   try {
     if (await hasBuildScript(cwd)) build = await capture(cwd, ['npm', 'run', 'build']);
-  } catch {
+  } catch (error) {
+    if (error instanceof ProcessTerminationUnconfirmed) throw error;
     return result(stage, 'COMPILE_FAIL', start, 'Unable to read build configuration');
   }
   if (build && !passed(build)) {
@@ -188,7 +191,8 @@ export async function runStageB(worktreePath: string, repo: TargetRepoConfig, ca
   try {
     const installed = await applyRawUpgrade(worktreePath, candidate, installer);
     if (!passed(installed)) return result('RAW_UPGRADE', 'INSTALL_FAIL', start, 'Dependency installation did not pass');
-  } catch {
+  } catch (error) {
+    if (error instanceof ProcessTerminationUnconfirmed) throw error;
     return result('RAW_UPGRADE', 'INSTALL_FAIL', start, 'Unable to apply or install the raw upgrade');
   }
   if (beforeVerification && !await beforeVerification()) {

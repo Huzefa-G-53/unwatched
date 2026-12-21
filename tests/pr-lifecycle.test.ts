@@ -192,6 +192,22 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
     expect(github.calls.create).toBe(1);
   });
 
+  it('excludes a competing checkout writer across checkpoint directories', async () => {
+    const runtimeAt = (name: string) => createOmegaRuntime({ omegaStateDir: join(root, name), omnirouteApiKey: undefined,
+      omnirouteBaseUrl: undefined, omnirouteModel: undefined });
+    const first = await lifecycleJournal(await runtimeAt('first-state'), [], 'first', 'handoff');
+    const second = await lifecycleJournal(await runtimeAt('second-state'), [], 'second', 'handoff');
+    const checkout = join(root, 'checkout');
+    await mkdir(checkout);
+    const competing = vi.fn(async () => {});
+    await first.lockCheckout(checkout, async () => {
+      await expect(second.lockCheckout(checkout, competing)).rejects.toThrow('lease is already held');
+      expect(competing).not.toHaveBeenCalled();
+    });
+    await second.lockCheckout(checkout, competing);
+    expect(competing).toHaveBeenCalledOnce();
+  });
+
   it('excludes a second capacity owner while the first owner is live', async () => {
     const runtime = await createOmegaRuntime({ omegaStateDir: join(root, 'state'), omnirouteApiKey: undefined,
       omnirouteBaseUrl: undefined, omnirouteModel: undefined });
@@ -266,6 +282,30 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
 });
 
 describe('offline PR client boundaries', () => {
+  it.each([
+    [undefined, undefined, 600_000], ['10000', undefined, 10_000], ['1800000', undefined, 1_800_000], ['invalid', 1, 1],
+  ] as const)('honors environment %s and explicit deadline %s', async (env, explicit, expected) => {
+    vi.stubEnv('SONAR_POLL_TIMEOUT_MS', env);
+    let elapsed = 0;
+    try {
+      const result = await pollSonarPullRequestGate({ client: sonarMock(async () => oldHead).client,
+        projectKey, pullRequest: '7', expectedHeadSha: newHead, ...(explicit === undefined ? {} : { timeoutMs: explicit }),
+        now: () => elapsed, sleep: async ms => { elapsed += ms; }, pollIntervalMs: 60_000 });
+      expect(elapsed).toBe(expected);
+      expect(result).toMatchObject({ status: 'TIMEOUT', matchesExpectedHead: false, analyzedHeadSha: oldHead });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it.each(['', '9999', '1800001', '1e5', '10000\n', '+10000'])('rejects invalid environment deadline %j before polling', async value => {
+    vi.stubEnv('SONAR_POLL_TIMEOUT_MS', value);
+    const analysis = vi.fn(async () => oldHead);
+    try {
+      await expect(pollSonarPullRequestGate({ client: sonarMock(analysis).client, projectKey, pullRequest: '7',
+        expectedHeadSha: newHead })).rejects.toThrow('Invalid SONAR_POLL_TIMEOUT_MS');
+      expect(analysis).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('ignores stale analysis, parses actual gate conditions, and times out on a stale head', async () => {
     let times = 0;
     const { client } = sonarMock(async () => ++times === 1 ? oldHead : newHead, () => true);

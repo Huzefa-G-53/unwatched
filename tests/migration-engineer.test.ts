@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProcessTerminationUnconfirmed } from '../src/engine/process-tree.js';
 import { extractExecutedTestCount } from '../src/engine/anti-cheat.js';
 import { createLockedProbeManifest, verifyProbeLock } from '../src/engine/probe-lock.js';
 import { runCommand } from '../src/engine/process-runner.js';
@@ -285,6 +286,11 @@ describe('Stage 3B offline fixture worktrees', () => {
     const runtime = await runtimeAt(root);
     const fake = executor({ ...input, credentialValues: [] }, (attempt) => fix(input, attempt === 1 ? '// @ts-expect-error' : '// fixed'));
     expect(await runMigrationEngineerWorkflow(fake.options, runtime)).toMatchObject({ status: 'REPAIRED', attempts: 2 });
+    const id = sha256(JSON.stringify([input.candidate.idempotencyKey, input.baseRef, await realpath(input.worktreePath)]));
+    const reservation = JSON.parse(await readFile(join(root, 'omega', 'checkpoints', `nightshift-engineer-${id}-regression-1.started`), 'utf8')) as unknown;
+    expect(reservation).toMatchObject({ version: 1, ownerPid: process.pid, generation: 0, phase: 'regression', attempt: 1,
+      baselineCommit: input.baseRef, head: input.baseRef, indexTree: expect.stringMatching(/^[a-f0-9]{40}$/),
+      worktreeTree: expect.stringMatching(/^[a-f0-9]{40}$/), fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) });
     const records = await runtime.checkpointer.store.list('succeeded');
     expect(records.map(({ run }) => run.steps.find(({ nodeId }) => nodeId === 'mutation')?.output)).toEqual([
       expect.objectContaining({ content: expect.objectContaining({ phase: 'stage-b', attempt: 0, status: 'CONTINUE' }) }),
@@ -301,6 +307,98 @@ describe('Stage 3B offline fixture worktrees', () => {
     await fix(input, '// changed after verification');
     expect(await runMigrationEngineerWorkflow(fake.options, reopened)).toMatchObject({ status: 'RECOVERY_REQUIRED' });
     expect(fake.prompts).toHaveLength(2);
+  }, 60_000);
+
+  it('restores an interrupted regression from its guarded reservation once', async () => {
+    const input = await fixture(root, true);
+    const runtime = await runtimeAt(root);
+    const dead = async () => Number((await runCommand(process.execPath, ['-p', 'process.pid'], { cwd: root })).stdout.trim());
+    const ownerPid = await dead();
+    const childPid = await dead();
+    const recovered = executor(input, async () => {
+      expect(await readFile(join(input.worktreePath, 'app.mjs'), 'utf8')).not.toContain('half-written');
+      await fix(input);
+    });
+    const interrupted: TirionExecutor = async (_command, _args, options) => {
+      await options.onSpawn?.(childPid);
+      await fix(input, '// half-written');
+      return { ...ok, exitCode: null };
+    };
+    // Simulate hard loss at the last durable boundary, before the SDK can checkpoint a result.
+    const interruptedInput = { ...input, executor: interrupted, verifyRecoveryArchive: async () => undefined };
+    const thread = sha256(JSON.stringify([input.candidate.idempotencyKey, input.baseRef, await realpath(input.worktreePath)]));
+    const marker = join(root, 'omega', 'checkpoints', `nightshift-engineer-${thread}-regression-1.started`);
+    const stop = new Error('fixture interruption');
+    const crash: TirionExecutor = async (...args) => {
+      await interrupted(...args);
+      throw new ProcessTerminationUnconfirmed();
+    };
+    expect(await runMigrationEngineerWorkflow({ ...interruptedInput, executor: crash }, runtime)).toMatchObject({ status: 'RECOVERY_REQUIRED' });
+    const old = JSON.parse(await readFile(marker, 'utf8')) as Record<string, unknown>;
+    await writeFile(marker, JSON.stringify({ ...old, ownerPid, worktreeTree: old.indexTree }));
+    expect(await runMigrationEngineerWorkflow(interruptedInput, await runtimeAt(root))).toMatchObject({ status: 'RECOVERY_REQUIRED' });
+    expect(await readFile(join(input.worktreePath, 'app.mjs'), 'utf8')).toContain('half-written');
+    await writeFile(marker, JSON.stringify({ ...old, ownerPid }));
+    const resume = { ...interruptedInput, executor: recovered.options.executor,
+      installer: async () => { throw stop; } };
+    expect(await runMigrationEngineerWorkflow(resume, await runtimeAt(root)))
+      .toMatchObject({ status: 'REPAIRED', attempts: 1, recoveredRegressionAttempts: [1] });
+    expect(JSON.parse(await readFile(marker, 'utf8')) as unknown).toMatchObject({ generation: 1, recovery: 'REGRESSION_ROLLED_BACK' });
+    expect(await runMigrationEngineerWorkflow(resume, await runtimeAt(root)))
+      .toMatchObject({ status: 'REPAIRED', attempts: 1, recoveredRegressionAttempts: [1] });
+    expect(recovered.prompts).toHaveLength(1);
+  }, 90_000);
+
+  it.each([false, true])('retries two temporary transport failures within one semantic attempt (structured=%s)', async structured => {
+    const input = await fixture(root, true);
+    const runtime = await runtimeAt(root);
+    const fake = executor(input, () => fix(input, '// fixed'));
+    const waits: number[] = [];
+    let calls = 0;
+    const retrying: TirionExecutor = async (...args) => ++calls <= 2
+      ? { ...ok, exitCode: structured ? 1 : 75, safeToReplay: true,
+        stdout: structured ? JSON.stringify({ schema_version: 1, exit_code: 1, exit_classification: 'connection_lost' }) : '' }
+      : fake.options.executor(...args);
+    const result = await runMigrationEngineerWorkflow({ ...fake.options, executor: retrying,
+      transportSleep: async ms => { waits.push(ms); } }, runtime);
+    expect(result).toMatchObject({ status: 'REPAIRED', attempts: 1 });
+    expect(calls).toBe(3);
+    expect(waits).toEqual([5000, 15000]);
+  }, 60_000);
+
+  it.each([
+    { exitCode: 2, stdout: '', forbidden: false, calls: 1, status: 'SETUP_FAILED' },
+    { exitCode: 75, stdout: JSON.stringify({ schema_version: 1, exit_code: 75, exit_classification: 'permission_fail' }),
+      forbidden: false, calls: 1, status: 'SETUP_FAILED' },
+    { exitCode: 75, forbidden: false, calls: 3, status: 'SETUP_FAILED' },
+    { exitCode: 75, forbidden: true, calls: 1, status: 'CHEAT_ABORT' },
+  ])('stops transport failures safely: $status ($calls calls)', async ({ exitCode, stdout, forbidden, calls, status }) => {
+    const input = await fixture(root, true);
+    const runtime = await runtimeAt(root);
+    const run: TirionExecutor = vi.fn(async () => {
+      if (forbidden) await writeFile(join(input.worktreePath, '.npmrc'), 'ignore-scripts=false');
+      return { ...ok, exitCode, stdout: stdout ?? '', safeToReplay: true as const };
+    });
+    const transportSleep = vi.fn(async () => undefined);
+    expect(await runMigrationEngineerWorkflow({ ...input, executor: run, transportSleep }, runtime))
+      .toMatchObject({ status, attempts: 1 });
+    expect(run).toHaveBeenCalledTimes(calls);
+    expect(transportSleep).toHaveBeenCalledTimes(calls - 1);
+  }, 60_000);
+
+  it('does not replay a transient invocation that changed installed dependencies', async () => {
+    const input = await fixture(root, true);
+    const executor: TirionExecutor = vi.fn(async () => {
+      const dependencies = join(input.worktreePath, 'node_modules');
+      await mkdir(dependencies, { recursive: true });
+      await writeFile(join(dependencies, 'changed.js'), '// changed execution input');
+      return { ...ok, exitCode: 75, safeToReplay: true as const };
+    });
+    const transportSleep = vi.fn(async () => undefined);
+    expect(await runMigrationEngineerWorkflow({ ...input, executor, transportSleep }, await runtimeAt(root)))
+      .toMatchObject({ status: 'RECOVERY_REQUIRED', attempts: 1 });
+    expect(executor).toHaveBeenCalledOnce();
+    expect(transportSleep).not.toHaveBeenCalled();
   }, 60_000);
 
   it('stops rather than replaying an uncertain Stage B mutation', async () => {
@@ -341,7 +439,7 @@ it('uses shell-free argv, filtered env and stdin with a native child; drops over
   const adapter: TirionExecutor = async (command, args, options) => {
     expect(command).toBe('tirion');
     expect(args).toEqual(['--mode', 'build', '--access', 'workspace', '--prompt', '-', '--format', 'result-json',
-      '--ephemeral', '--prompt-permission-mode', 'fail-on-ask', '--timeout', '599']);
+      '--ephemeral', '--prompt-permission-mode', 'fail-on-ask', '--timeout', '610']);
     const result = await runCommand(process.execPath, ['-e', child, literal], options);
     return { ...result, stderr: secret };
   };

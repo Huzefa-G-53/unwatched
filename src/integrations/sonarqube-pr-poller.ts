@@ -63,12 +63,34 @@ async function exactSnapshot(options: SonarPrPollOptions, signal: AbortSignal, f
   };
 }
 
+export function resolveSonarPollTimeout(explicit?: number): number {
+  if (explicit !== undefined) {
+    if (!Number.isSafeInteger(explicit) || explicit < 1 || explicit > 1_800_000) throw new Error('Invalid SonarQube PR poll options');
+    return explicit;
+  }
+  const value = process.env.SONAR_POLL_TIMEOUT_MS;
+  if (value === undefined) return 600_000;
+  const timeout = Number(value);
+  if (value.length < 5 || value.length > 7 || /[^0-9]/.test(value) || timeout < 10_000 || timeout > 1_800_000) {
+    throw new Error('Invalid SONAR_POLL_TIMEOUT_MS');
+  }
+  return timeout;
+}
+
+export function resolveSonarPolling(options?: Pick<SonarPrPollOptions, 'timeoutMs' | 'pollIntervalMs'>) {
+  const timeoutMs = resolveSonarPollTimeout(options?.timeoutMs);
+  const pollIntervalMs = options?.pollIntervalMs ?? 5000;
+  if (!Number.isSafeInteger(pollIntervalMs) || pollIntervalMs < 1 || pollIntervalMs > 60_000) throw new Error('Invalid SonarQube PR poll options');
+  return { timeoutMs, pollIntervalMs };
+}
+
 export async function pollSonarPullRequestGate(options: SonarPrPollOptions): Promise<SonarPrGateSnapshot> {
-  const { client, projectKey, pullRequest, expectedHeadSha, timeoutMs = 180_000, pollIntervalMs = 5000,
+  const { timeoutMs, pollIntervalMs } = resolveSonarPolling(options);
+  const { client, projectKey, pullRequest, expectedHeadSha,
     now = () => performance.now(), sleep = (ms, signal) => delay(ms, undefined, { signal }) } = options;
-  if (!projectKey.trim() || !/^[1-9][0-9]{0,15}$/.test(pullRequest) || !/^[a-f0-9]{40}$/.test(expectedHeadSha)
-    || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 1_800_000
-    || !Number.isSafeInteger(pollIntervalMs) || pollIntervalMs < 1 || pollIntervalMs > 60_000) throw new Error('Invalid SonarQube PR poll options');
+  if (!projectKey.trim() || !/^[1-9][0-9]{0,15}$/.test(pullRequest) || !/^[a-f0-9]{40}$/.test(expectedHeadSha)) {
+    throw new Error('Invalid SonarQube PR poll options');
+  }
   const signal = AbortSignal.timeout(timeoutMs);
   const deadline = now() + timeoutMs;
   let analyzedHeadSha: string | null = null;

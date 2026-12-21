@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
 import { MAX_RETRIES, parseMigrationPlan, parseProbeManifest, parseStageExperimentResult, parseTargetRepoConfig,
   parseUpgradeCandidate } from '../contracts/schemas.js';
 import type { MigrationPlan, StageExperimentResult, TargetRepoConfig, UpgradeCandidate } from '../contracts/schemas.js';
@@ -19,6 +20,7 @@ import { analystEvidenceNormalizer } from './migration-analyst.js';
 import type { BehavioralProbeResult } from './migration-analyst.js';
 import { hasTirionSonarBinding, repairRedactor, runTirionRepair } from './tirion-runner.js';
 import type { TirionExecutor } from './tirion-runner.js';
+import { installedDependencyFingerprint } from './repair-execution-inputs.js';
 
 export interface EngineeringInput {
   worktreePath: string;
@@ -32,6 +34,7 @@ export interface EngineeringInput {
   /** Bind terminal results to the entire checkout for an outer workflow. */
   bindTerminalCheckout?: boolean;
   executor?: TirionExecutor;
+  transportSleep?: (ms: number) => Promise<void>;
   /** Name of the enabled, required binding in the operator's Tirion profile. */
   sonarServerName?: string;
   timeoutMs?: number;
@@ -40,7 +43,11 @@ export interface EngineeringInput {
   redactEvidence?: (text: string) => string;
 }
 
-export interface MigrationEngineeringInput extends EngineeringInput { installer?: Installer }
+export interface MigrationEngineeringInput extends EngineeringInput {
+  installer?: Installer;
+  /** Revalidate the independently stored archive immediately before rollback. */
+  verifyRecoveryArchive?: () => Promise<void>;
+}
 export interface SonarGateRepairInput extends EngineeringInput {
   /** Exact Draft PR head on which the caller observed the failing gate. */
   draftHead: string;
@@ -61,6 +68,7 @@ export interface EngineeringResult {
   attempts: number;
   candidateTestCount?: number | null | undefined;
   checkoutBinding?: string;
+  recoveredRegressionAttempts?: number[];
   stageBResult?: StageExperimentResult | undefined;
   stageCResult?: StageExperimentResult | undefined;
   antiCheatReport?: AntiCheatReport | undefined;
@@ -85,7 +93,7 @@ export interface EngineerObservation {
 }
 export type EngineerPhase = 'stage-b' | 'regression' | 'sonar';
 export type EngineerStep = (phase: EngineerPhase, attempt: number,
-  execute: () => Promise<EngineerObservation>) => Promise<EngineerObservation>;
+  execute: (onSpawn?: (pid: number) => Promise<void>, beforeVerification?: () => Promise<void>) => Promise<EngineerObservation>) => Promise<EngineerObservation>;
 
 export class EngineerCheckpointError extends Error {
   constructor(readonly recoveryRequired = false) { super('Engineering progress could not be safely restored'); }
@@ -248,8 +256,35 @@ function verificationBoundary({ cwd, probe }: Context) {
   };
 }
 
+async function invokeRepair(context: Context, prompt: string, onInvoke: () => void, onSpawn?: (pid: number) => Promise<void>) {
+  const { input, cwd, probe } = context;
+  const before = await auditUpgrade(context);
+  if (fatalReport(before)) return { audit: before, invoked: false };
+  const fingerprint = await checkoutFingerprint(cwd, probe);
+  const dependencies = await installedDependencyFingerprint(cwd);
+  const unchanged = async () => dependencies !== undefined && await checkoutFingerprint(cwd, probe) === fingerprint &&
+    await installedDependencyFingerprint(cwd) === dependencies;
+  const sleep = input.transportSleep ?? delay;
+  onInvoke();
+  for (const pause of [5000, 15000, undefined]) {
+    const result = await runTirionRepair({ ...input, worktreePath: cwd, prompt, ...(onSpawn ? { onSpawn } : {}) });
+    const retryable = result.transportFailure !== 'permission-denied' &&
+      (result.kind === 'native-timeout' || result.kind === 'signal' || result.exitCode === 75 || result.transportFailure === 'connection-lost');
+    const transient = retryable && result.safeToReplay === true;
+    const uncertain = result.kind === 'uncertain-exit' || (retryable && !transient);
+    if (uncertain) return { audit: before, invoked: true, uncertain };
+    const audit = await auditUpgrade(context);
+    if (fatalReport(audit) || !transient) return { result, audit, invoked: true };
+    if (!await unchanged()) return { audit, invoked: true, uncertain: true };
+    if (pause === undefined) return { result, audit, invoked: true, exhausted: true };
+    await sleep(pause);
+    if (!await unchanged()) return { audit, invoked: true, uncertain: true };
+  }
+  throw new Error('Invalid transport retry state');
+}
+
 async function verifyAttempt(context: Context, prompt: string, success: EngineerStatus,
-  exhausted: EngineerStatus, last: boolean, onInvoke: () => void): Promise<EngineerObservation> {
+  exhausted: EngineerStatus, last: boolean, onInvoke: () => void, onSpawn?: (pid: number) => Promise<void>, beforeVerification?: () => Promise<void>): Promise<EngineerObservation> {
   const started = performance.now();
   let invoked = false;
   const finish = (status: EngineerObservation['status'], audit: AntiCheatReport,
@@ -257,22 +292,18 @@ async function verifyAttempt(context: Context, prompt: string, success: Engineer
     ({ status, audit, stage, failureReason, invoked, durationMs: performance.now() - started });
   const retry = last ? exhausted : 'CONTINUE';
   const failure = last ? 'BUDGET_EXHAUSTED' : undefined;
-  const { input, cwd, baseline, repo } = context;
-  const before = await auditUpgrade(context);
-  if (fatalReport(before)) return finish('CHEAT_ABORT', before);
-  invoked = true;
-  onInvoke();
-  const process = await runTirionRepair({ ...input, worktreePath: cwd, prompt });
-  const after = await auditUpgrade(context);
+  const { cwd, baseline, repo } = context;
+  const execution = await invokeRepair(context, prompt, () => { invoked = true; onInvoke(); }, onSpawn);
+  const { result: process, audit: after } = execution;
   if (fatalReport(after)) return finish('CHEAT_ABORT', after);
-  if (process.timedOut) return finish('RECOVERY_REQUIRED', after, undefined, 'MUTATION_UNCERTAIN');
-  if (process.exitCode === null || process.exitCode === 2 || process.exitCode === 3 || process.exitCode === 75) {
+  if (execution.uncertain || !process) return finish('RECOVERY_REQUIRED', after, undefined, 'MUTATION_UNCERTAIN');
+  if (execution.exhausted || process.transportFailure === 'permission-denied' || process.exitCode === null || process.exitCode === 2 || process.exitCode === 3 || process.exitCode === 75) {
     return finish('SETUP_FAILED', after, undefined, 'EXECUTION_SETUP');
   }
-  if (process.exitCode === 130) return finish('RECOVERY_REQUIRED', after, undefined, 'MUTATION_UNCERTAIN');
   if (!after.passed) return finish(retry, after, undefined, failure);
   const boundary = verificationBoundary(context);
   await boundary.pin();
+  await beforeVerification?.();
   const stage = await runStageC(cwd, repo, baseline, baseline.probeCommandArgs, boundary.check);
   const candidateTestCount = countFrom(stage);
   const report = await auditUpgrade(context, false, candidateTestCount);
@@ -317,7 +348,7 @@ async function repairLoop(context: Context, { phase, used, step, prompt }: LoopO
       let invoked = false;
       let observed: EngineerObservation | undefined;
       try {
-        observed = await step(phase, number, async () => {
+        observed = await step(phase, number, async (onSpawn, beforeVerification) => {
           if (sonar && number === used + 1) {
             const preflight = await auditUpgrade(context);
             if (fatalReport(preflight)) return { status: 'CHEAT_ABORT', audit: preflight, durationMs: 0 };
@@ -334,7 +365,7 @@ async function repairLoop(context: Context, { phase, used, step, prompt }: LoopO
             bindingChecked = true;
           }
           return verifyAttempt(context, prompt(previous, lastStageCResult), success, exhausted, number === context.input.maxRetries,
-            () => { invoked = true; });
+            () => { invoked = true; }, onSpawn, beforeVerification);
         });
       } finally {
         if (invoked || observed?.invoked) attempts++;

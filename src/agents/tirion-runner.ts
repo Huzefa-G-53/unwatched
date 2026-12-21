@@ -1,8 +1,12 @@
 import { runCommand, sanitizeChildEnv } from '../engine/process-runner.js';
 import type { CommandRunner, ProcessResult } from '../engine/process-runner.js';
-import { credentialRedactor } from './analyst-safety.js';
+import { ProcessTerminationUnconfirmed, terminateProcessTree } from '../engine/process-tree.js';
+import { credentialRedactor, object } from './analyst-safety.js';
 
-export type TirionExecutor = CommandRunner;
+export type TirionExecutor = (...args: Parameters<CommandRunner>) => Promise<ProcessResult & {
+  /** Executor certifies no writer remains and excluded execution inputs are unchanged. */
+  safeToReplay?: true;
+}>;
 
 export interface TirionRepairOptions {
   worktreePath: string;
@@ -11,6 +15,13 @@ export interface TirionRepairOptions {
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
   credentialValues?: readonly string[];
+  onSpawn?: NonNullable<Parameters<CommandRunner>[2]['onSpawn']>;
+}
+
+export interface TirionRepairResult extends ProcessResult {
+  safeToReplay?: true;
+  transportFailure?: 'connection-lost' | 'permission-denied';
+  kind: 'exit' | 'signal' | 'native-timeout' | 'uncertain-exit' | 'launch-failed';
 }
 
 export const repairOutputLimit = 32_768;
@@ -31,25 +42,62 @@ export function repairRedactor(env = process.env, extra: readonly string[] = [])
   return credentialRedactor([...extra, ...Object.keys(env).filter((key) => !Object.hasOwn(sanitized, key)).map((key) => env[key])]);
 }
 
+function structuredFailure(result: ProcessResult): TirionRepairResult['transportFailure'] {
+  if (Buffer.byteLength(result.stdout) > repairOutputLimit) return undefined;
+  try {
+    const receipt = object(JSON.parse(result.stdout));
+    if (receipt?.schema_version !== 1 || receipt.exit_code !== result.exitCode) return undefined;
+    if (receipt.exit_classification === 'permission_fail') return 'permission-denied';
+    if (receipt.exit_classification === 'connection_lost') return 'connection-lost';
+  } catch { /* A non-envelope is not evidence of a transport failure. */ }
+  return undefined;
+}
+
+function pidGone(pid: number): boolean {
+  try { process.kill(pid, 0); return false; }
+  catch (error) { return error instanceof Error && 'code' in error && error.code === 'ESRCH'; }
+}
+
+function classifyExit(result: ProcessResult): TirionRepairResult['kind'] {
+  if (result.timedOut) return 'native-timeout';
+  if (result.signal) return 'signal';
+  if (result.exitCode === null || result.exitCode === 130 || result.exitCode === 143) return 'uncertain-exit';
+  return 'exit';
+}
+
 /** The configured Tirion policy and MCP binding apply; this adapter is not an OS sandbox. */
 export async function runTirionRepair({ worktreePath, prompt, executor = runCommand, timeoutMs = 600_000,
-  env = process.env, credentialValues }: TirionRepairOptions): Promise<ProcessResult> {
+  env = process.env, credentialValues, onSpawn }: TirionRepairOptions): Promise<TirionRepairResult> {
   try {
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) throw new Error();
     const redact = repairRedactor(env, credentialValues);
-    // The CLI takes whole seconds. Subsecond requests rely on the native deadline alone.
+    // The process runner owns the deadline and tree cleanup. The CLI deadline is a later backstop.
+    const cliTimeoutSeconds = Math.ceil(timeoutMs / 1000) + 10;
+    let nativePid: number | undefined;
+    const recordSpawn = executor === runCommand ? async (pid: number) => { nativePid = pid; await onSpawn?.(pid); } : onSpawn;
     const observed = await executor('tirion', ['--mode', 'build', '--access', 'workspace', '--prompt', '-', '--format', 'result-json',
-      '--ephemeral', '--prompt-permission-mode', 'fail-on-ask', '--timeout', String(Math.max(1, Math.floor(timeoutMs / 1000) - 1))], {
-      cwd: worktreePath, timeoutMs, env: sanitizeChildEnv(env), stdin: redact(prompt), maxOutputBytes: repairOutputLimit,
+      '--ephemeral', '--prompt-permission-mode', 'fail-on-ask', '--timeout', String(cliTimeoutSeconds)], {
+      cwd: worktreePath, timeoutMs, env: sanitizeChildEnv(env), stdin: redact(prompt), maxOutputBytes: repairOutputLimit, ...(recordSpawn ? { onSpawn: recordSpawn } : {}),
     });
+    const kind = classifyExit(observed);
     const timedOut = observed.timedOut || observed.exitCode === 143;
     const excerpt = (text: string) => {
       if (timedOut || Buffer.byteLength(text) > repairOutputLimit) return '';
       const safe = redact(text);
       return Buffer.byteLength(safe) <= repairOutputLimit ? safe : '';
     };
-    return { ...observed, timedOut, stdout: excerpt(observed.stdout), stderr: excerpt(observed.stderr) };
-  } catch {
-    return { exitCode: null, timedOut: false, durationMs: 0, stdout: '', stderr: 'Unable to launch headless Tirion' };
+    const transportFailure = structuredFailure(observed);
+    const nativeTransient = nativePid !== undefined && transportFailure !== 'permission-denied' &&
+      (kind === 'native-timeout' || kind === 'signal' || observed.exitCode === 75 || transportFailure === 'connection-lost');
+    if (nativePid !== undefined && nativeTransient && kind !== 'native-timeout') {
+      const stopped = process.platform === 'win32' && pidGone(nativePid) || await terminateProcessTree(nativePid);
+      if (!stopped || !pidGone(nativePid)) throw new ProcessTerminationUnconfirmed();
+    }
+    if (nativePid !== undefined && kind === 'native-timeout' && !pidGone(nativePid)) throw new ProcessTerminationUnconfirmed();
+    return { ...observed, ...(nativeTransient ? { safeToReplay: true } : {}), kind, timedOut,
+      ...(transportFailure ? { transportFailure } : {}), stdout: excerpt(observed.stdout), stderr: excerpt(observed.stderr) };
+  } catch (error) {
+    if (error instanceof ProcessTerminationUnconfirmed) throw error;
+    return { kind: 'launch-failed', exitCode: null, timedOut: false, durationMs: 0, stdout: '', stderr: 'Unable to launch headless Tirion' };
   }
 }

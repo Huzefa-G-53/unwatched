@@ -1,10 +1,12 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { runCli } from '../src/cli.js';
 import { discoverDependencies, parseDiscoveryOutputs } from '../src/engine/discovery.js';
 import { runCommand, sanitizeChildEnv } from '../src/engine/process-runner.js';
+import { ProcessTerminationUnconfirmed } from '../src/engine/process-tree.js';
 import { upgradeKey } from '../src/engine/upgrade-identity.js';
 
 const repo = { id: 'demo', name: 'Demo', repoUrl: 'https://github.com/example/demo', localPath: '.', baseBranch: 'main', testCommand: 'npm test', sonarProjectKey: 'demo', maxOpenPrs: 3 };
@@ -116,6 +118,100 @@ describe('process runner', () => {
     expect(output).toMatchObject({ stdout: `${literal}\n`, stderr: 'missing\n', exitCode: 7, timedOut: false });
     expect(output.durationMs).toBeGreaterThan(0);
   });
+
+  it('stops a real grandchild heartbeat before returning a confirmed timeout', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'nightshift-tree-'));
+    const heartbeat = join(cwd, 'heartbeat');
+    const grandchild = `
+      const { appendFileSync } = require('node:fs');
+      const beat = () => appendFileSync(process.argv[1], '.');
+      beat();
+      setInterval(beat, 25);
+    `;
+    const child = `
+      const worker = require('node:child_process').spawn(process.execPath, ['-e', process.argv[1], process.argv[2]]);
+      process.on('SIGTERM', () => worker.kill());
+      worker.on('exit', () => process.exit());
+      setInterval(() => {}, 1000);
+    `;
+    try {
+      const result = await runCommand(process.execPath, ['-e', child, grandchild, heartbeat], { cwd, timeoutMs: 2000 });
+      expect(result).toMatchObject({ timedOut: true, exitCode: null });
+      const stopped = await readFile(heartbeat, 'utf8');
+      expect(stopped.length).toBeGreaterThan(1);
+      await delay(150);
+      expect(await readFile(heartbeat, 'utf8')).toBe(stopped);
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+  }, 15_000);
+
+  it.skipIf(process.platform !== 'win32')('rejects unconfirmed tree termination even after stopping the direct child', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'nightshift-kill-failure-'));
+    const pidFile = join(cwd, 'pid');
+    const env = { ...process.env };
+    vi.stubEnv('SystemRoot', join(cwd, 'missing-system-root'));
+    try {
+      const script = `
+        require('node:fs').writeFileSync(process.argv[1], String(process.pid));
+        setInterval(() => {}, 1000);
+      `;
+      await expect(runCommand(process.execPath, ['-e', script, pidFile], { cwd, env, timeoutMs: 2000 }))
+        .rejects.toBeInstanceOf(ProcessTerminationUnconfirmed);
+      const pid = Number(await readFile(pidFile, 'utf8'));
+      expect(pid).toBeGreaterThan(0);
+      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  it.skipIf(process.platform !== 'win32')('does not confirm tree termination when the utility exits nonzero', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'nightshift-kill-nonzero-'));
+    const system = join(cwd, 'System32');
+    const pidFile = join(cwd, 'pid');
+    const env = { ...process.env };
+    const worker = `
+      require('node:fs').writeFileSync(process.argv[1], String(process.pid));
+      setTimeout(() => {}, 60_000);
+    `;
+    const parent = `
+      require('node:child_process').spawn(process.execPath, ['-e', process.argv[1], process.argv[2]], { cwd: require('node:os').tmpdir(), detached: true, stdio: 'ignore' }).unref();
+      setTimeout(() => process.exit(0), 3000);
+    `;
+    try {
+      await mkdir(system);
+      // Node launches successfully but rejects /PID as a script and exits nonzero.
+      await copyFile(process.execPath, join(system, 'taskkill.exe'));
+      vi.stubEnv('SystemRoot', cwd);
+      await expect(runCommand(process.execPath, ['-e', parent, worker, pidFile], { cwd, env, timeoutMs: 2000 }))
+        .rejects.toBeInstanceOf(ProcessTerminationUnconfirmed);
+      const pid = Number(await readFile(pidFile, 'utf8'));
+      expect(pid).toBeGreaterThan(0);
+      expect(process.kill(pid, 0)).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      const recorded = await readFile(pidFile, 'utf8').catch(() => '');
+      const pid = Number(recorded);
+      if (Number.isSafeInteger(pid) && pid > 1) {
+        try { process.kill(pid, 'SIGKILL'); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
+      }
+      await rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  }, 20_000);
+
+  it.skipIf(process.platform === 'win32')('forces termination when the process group ignores SIGTERM', async () => {
+    const script = `
+      process.on('SIGTERM', () => {});
+      console.log(process.pid);
+      setInterval(() => {}, 1000);
+    `;
+    const result = await runCommand(process.execPath, ['-e', script], { cwd: process.cwd(), timeoutMs: 2000 });
+    expect(result).toMatchObject({ timedOut: true, exitCode: null });
+    expect(result.stdout.trim()).toMatch(/^\d+$/);
+    const pid = Number(result.stdout.trim());
+    expect(() => process.kill(-pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+  }, 10_000);
 
   it('times out a child and resolves npm without a shell', async () => {
     const cwd = process.cwd();

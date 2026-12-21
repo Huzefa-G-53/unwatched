@@ -14,7 +14,7 @@ import { buildMigrationPrBody, validateGitHubRepository } from '../integrations/
 import type { GitHubPrClient, GitHubPullRequest, GitHubRepository } from '../integrations/github-pr.js';
 import type { OmegaPromptRunner, OmegaRuntime } from '../integrations/omega-runtime.js';
 import { redactSonarQubeCredential } from '../integrations/sonarqube-client.js';
-import { pollSonarPullRequestGate } from '../integrations/sonarqube-pr-poller.js';
+import { pollSonarPullRequestGate, resolveSonarPolling } from '../integrations/sonarqube-pr-poller.js';
 import type { SonarPrGateSnapshot, SonarPrPollOptions } from '../integrations/sonarqube-pr-poller.js';
 import { cleanCheckout, commitVerifiedTree, defaultLifecycleGit, revision, stageTree } from './pr-lifecycle-git.js';
 import type { LifecycleGitOps } from './pr-lifecycle-git.js';
@@ -407,6 +407,7 @@ export async function runPrLifecycleWorkflow(input: PrLifecycleInput): Promise<P
   try { validated = validate(input); }
   catch { return result; }
   try {
+    const polling = resolveSonarPolling(input.polling);
     const { cwd } = await authorizeWorktree(input.worktreePath, input.repo, input.baseRef);
     const { target, branch } = validated;
     const local = await revision(cwd, branch);
@@ -419,10 +420,11 @@ export async function runPrLifecycleWorkflow(input: PrLifecycleInput): Promise<P
     const redactEvidence = reviewRedactor(input, input.runtime);
     const redact = (text: string) => redactEvidence(input.githubClient.redact(redactSonarQubeCredential(input.sonarClient, text)));
     if (redact(input.candidate.idempotencyKey) !== input.candidate.idempotencyKey || redact(branch) !== branch) return result;
-    const context: Context = { input, ...validated, cwd, journal, git: input.gitOps ?? defaultLifecycleGit, redact, result,
+    const context: Context = { input: { ...input, polling: { ...input.polling, ...polling } },
+      ...validated, cwd, journal, git: input.gitOps ?? defaultLifecycleGit, redact, result,
       progress: { ...local, used: input.engineering.attempts, count: input.candidateTestCount ?? null } };
     result.attemptsUsed = context.progress.used;
-    result.status = await journal.lock('lifecycle', () => lifecycle(context));
+    result.status = await journal.lock('lifecycle', () => journal.lockCheckout(cwd, () => lifecycle(context)));
   } catch { result.status = result.pullRequest ? 'RECOVERY_REQUIRED' : 'LIFECYCLE_FAILED'; }
   return result;
 }

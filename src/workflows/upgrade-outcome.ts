@@ -12,6 +12,7 @@ export const reportStatuses = ['PROMOTED_READY', 'KEPT_DRAFT_SONAR_FAILED', 'KEP
   'KEPT_DRAFT_REVIEW_REJECTED', 'CLEAN_UPGRADE', 'REPAIRED', 'DEFERRED', 'REPAIR_FAILED', 'INSTALL_FAIL', 'CHEAT_ABORT'] as const satisfies readonly UpgradeReportStatus[];
 export type UpgradePipelineStatus = UpgradeReportStatus | LifecycleStatus | 'SKIPPED_BY_MEMORY' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED';
 export interface UpgradePipelineResult {
+  recoveredRegressionAttempts?: number[];
   runId: string;
   candidate: UpgradeCandidate;
   repoName: string;
@@ -39,6 +40,7 @@ export function engineeringReceipt(result: EngineeringResult): EngineeringResult
   const { status, attempts, stageBResult, stageCResult, lastStageCResult, antiCheatReport, lastAntiCheatReport, failureReason } = result;
   const audit = antiCheatReport ?? lastAntiCheatReport;
   return { status, attempts, ...(failureReason ? { failureReason } : {}),
+    ...(result.recoveredRegressionAttempts ? { recoveredRegressionAttempts: result.recoveredRegressionAttempts } : {}),
     ...(result.candidateTestCount === undefined ? {} : { candidateTestCount: result.candidateTestCount }),
     ...(stageBResult ? { stageBResult: stageReceipt(stageBResult) } : {}),
     ...(stageCResult ? { stageCResult: stageReceipt(stageCResult) } : {}),

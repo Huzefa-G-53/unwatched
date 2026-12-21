@@ -2,12 +2,15 @@ import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { confirmChildClosure, ProcessTerminationUnconfirmed, terminateProcessTree } from './process-tree.js';
 
 export interface ProcessOptions {
   cwd: string;
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
   stdin?: string;
+  /** Persist the process identity before releasing input to the child. */
+  onSpawn?: (pid: number) => Promise<void>;
   /** Omit a stream entirely if its UTF-8 capture exceeds this limit. */
   maxOutputBytes?: number;
 }
@@ -18,6 +21,7 @@ export interface ProcessResult {
   stderr: string;
   durationMs: number;
   timedOut: boolean;
+  signal?: NodeJS.Signals;
 }
 
 export type CommandRunner = (command: string, args: readonly string[], options: ProcessOptions) => Promise<ProcessResult>;
@@ -72,7 +76,7 @@ function captureStream(stream: NodeJS.ReadableStream | null, limit = Infinity): 
 }
 
 export const runCommand: CommandRunner = async (command, args, {
-  cwd, timeoutMs = 60_000, env = process.env, stdin, maxOutputBytes,
+  cwd, timeoutMs = 60_000, env = process.env, stdin, maxOutputBytes, onSpawn,
 }) => {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
     throw new Error('timeoutMs must be a positive integer within the timer limit');
@@ -82,23 +86,61 @@ export const runCommand: CommandRunner = async (command, args, {
   const start = performance.now();
   return new Promise<ProcessResult>((resolve, reject) => {
     const stdio: ['ignore' | 'pipe', 'pipe', 'pipe'] = [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'];
-    const child = spawn(file, argv, { cwd, env: safeEnv, shell: false, windowsHide: true, stdio });
+    const child = spawn(file, argv, { cwd, env: safeEnv, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio });
     child.stdin?.on('error', () => { /* A child may exit without reading its input. */ });
-    child.stdin?.end(stdin, 'utf8');
+
     const stdout = captureStream(child.stdout, maxOutputBytes);
     const stderr = captureStream(child.stderr, maxOutputBytes);
-    const complete = (exitCode: number | null, timedOut: boolean): void => {
+    const closed = new Promise<void>(done => child.once('close', () => done()));
+    let deadlineFired = false;
+    const complete = (exitCode: number | null, timedOut: boolean, signal?: NodeJS.Signals): void => {
       clearTimeout(timer);
       resolve({ exitCode, stdout: timedOut && maxOutputBytes !== undefined ? '' : stdout(),
-        stderr: timedOut && maxOutputBytes !== undefined ? '' : stderr(), durationMs: performance.now() - start, timedOut });
+        stderr: timedOut && maxOutputBytes !== undefined ? '' : stderr(), durationMs: performance.now() - start, timedOut,
+        ...(signal ? { signal } : {}) });
     };
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL');
-      child.stdout?.destroy();
-      child.stderr?.destroy();
+    async function cleanupTimeout(reportTimeout = true): Promise<void> {
+      const pid = child.pid;
+      const [terminated, closure] = await Promise.all([
+        pid === undefined ? Promise.resolve(false) : terminateProcessTree(pid), confirmChildClosure(closed),
+      ]);
+      if (!terminated || !closure) {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill('SIGKILL');
+          if (!closure) await confirmChildClosure(closed);
+        }
+        child.stdin?.destroy();
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        child.unref();
+        throw new ProcessTerminationUnconfirmed();
+      }
+      if (!reportTimeout) throw new ProcessTerminationUnconfirmed();
       complete(null, true);
+    }
+    const timer = setTimeout(() => {
+      deadlineFired = true;
+      void cleanupTimeout().catch(reject);
     }, timeoutMs);
-    child.once('error', (error) => { clearTimeout(timer); reject(error); });
-    child.once('close', (exitCode) => complete(exitCode, false));
+    child.once('error', (error) => {
+      if (deadlineFired) return;
+      clearTimeout(timer);
+      reject(error);
+    });
+    const pid = child.pid;
+    const ready = onSpawn && pid !== undefined ? Promise.resolve().then(() => onSpawn(pid)) : Promise.resolve();
+    void ready.then(() => {
+      if (!deadlineFired) child.stdin?.end(stdin, 'utf8');
+    }, () => {
+      if (deadlineFired) return;
+      deadlineFired = true;
+      clearTimeout(timer);
+      void cleanupTimeout(false).catch(reject);
+    });
+    child.once('close', (exitCode, signal) => {
+      void ready.then(() => {
+        if (!deadlineFired) complete(exitCode, false, signal ?? undefined);
+      }, () => undefined);
+    });
   });
 };

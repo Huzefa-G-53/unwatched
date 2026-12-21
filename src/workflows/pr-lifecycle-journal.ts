@@ -5,6 +5,7 @@ import { defineWorkflow, toolStep } from '@future-agi/omega-core';
 import type { JsonObject } from '@future-agi/omega-core';
 import { inside, isMissing, object, sha256 } from '../agents/analyst-safety.js';
 import { getOmegaCheckpointFile } from '../integrations/omega-runtime.js';
+import { stateDirectory } from '../integrations/state-files.js';
 import type { OmegaRuntime } from '../integrations/omega-runtime.js';
 
 function processIsAlive(pid: number): boolean {
@@ -58,6 +59,12 @@ export async function withWorkflowLease<T>(path: string, work: () => Promise<T>)
   }
 }
 
+export async function checkoutMutationLeasePath(checkout: string): Promise<string> {
+  const identity = process.platform === 'win32' ? checkout.toLowerCase() : checkout;
+  const parent = await stateDirectory(dirname(checkout));
+  return join(parent, `.nightshift-engineer-${sha256(identity)}.lease`);
+}
+
 export async function lifecycleJournal(runtime: OmegaRuntime, roots: readonly string[], identity: string, handoff: string) {
   const file = getOmegaCheckpointFile(runtime);
   if (!file || runtime.checkpointer.durability !== 'sync') throw new Error('Checkpoint unavailable');
@@ -104,6 +111,10 @@ export async function lifecycleJournal(runtime: OmegaRuntime, roots: readonly st
     const path = join(directory, name === 'capacity' ? 'nightshift-pr-capacity.lease' : `${thread(name)}.lease`);
     return withWorkflowLease(path, work);
   }
-  return { read, write, lock };
+  async function lockCheckout<T>(checkout: string, work: () => Promise<T>) {
+    await safeLocation();
+    return withWorkflowLease(await checkoutMutationLeasePath(checkout), work);
+  }
+  return { read, write, lock, lockCheckout };
 }
 export type LifecycleJournal = Awaited<ReturnType<typeof lifecycleJournal>>;
