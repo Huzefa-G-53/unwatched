@@ -226,32 +226,37 @@ export async function removeWorktree(repo: TargetRepoConfig, worktreePath: strin
 }
 
 async function inspectOrphan(repo: TargetRepoConfig, root: string, entry: WorktreeEntry, key: string, summary: CleanupSummary): Promise<void> {
-  if (entry.locked || await leaseOwner(root, key) !== undefined) {
+  if (entry.locked || await stateEntry(join(root, `${key}.owner`)) || await leaseOwner(root, key) !== undefined) {
     summary.skipped.push(entry.path);
     return;
   }
-  // Do not force-remove dirty orphaned work. An operator can retain it or explicitly reset it.
+  // Do not follow redirected or missing checkouts, or force-remove dirty orphans.
+  await stateDirectory(entry.path);
   const result = await git(repo, ['worktree', 'remove', '--', entry.path]);
   requireSuccess(result, 'worktree remove (orphan)');
   await dropLease(root, key);
   summary.removed.push(entry.path);
 }
 
-export async function cleanupStaleWorktrees(repo: TargetRepoConfig, worktreeRoot = defaultRoot): Promise<CleanupSummary> {
+export async function cleanupStaleWorktrees(repo: TargetRepoConfig, worktreeRoot = defaultRoot, pruneMissing = true): Promise<CleanupSummary> {
   const root = await resolveRoot(worktreeRoot);
   const summary: CleanupSummary = { removed: [], skipped: [], failed: [], pruned: false };
   const [, ...linked] = await list(repo);
   for (const entry of linked) {
-    const key = managedKey(entry, root);
+    const parent = dirname(entry.path);
+    const nested = pathKey(dirname(parent)) === pathKey(root) && /^[a-f0-9]{64}$/.test(basename(parent));
+    const managedRoot = nested ? parent : root;
+    const key = managedKey(entry, managedRoot);
     if (!key) continue;
     try {
-      await inspectOrphan(repo, root, entry, key, summary);
+      await stateDirectory(managedRoot);
+      await inspectOrphan(repo, managedRoot, entry, key, summary);
     } catch (error) {
       summary.failed.push({ worktreePath: entry.path, reason: error instanceof Error ? error.message : 'Unknown cleanup error' });
     }
   }
-  await prune(repo);
-  return { ...summary, pruned: true };
+  if (pruneMissing) await prune(repo);
+  return { ...summary, pruned: pruneMissing };
 }
 
 export interface PinnedWorktreeInput {

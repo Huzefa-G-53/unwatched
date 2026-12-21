@@ -15,7 +15,12 @@ import { toUpgradeReportEntry } from './upgrade-outcome.js';
 import { entryStatus } from '../reports/report-view.js';
 import type { UpgradePipelineInput, UpgradePipelineStatus } from './upgrade-pipeline.js';
 
+import { shiftEvents } from '../runs/shift-logger.js';
+import type { ShiftEvent } from '../runs/shift-logger.js';
+
 export interface ShiftOptions {
+  admitCandidate?: () => boolean;
+  event?: ShiftEvent;
   cwd: string;
   runsRoot?: string;
   repos: readonly TargetRepoConfig[];
@@ -72,7 +77,10 @@ async function pipelineInput(options: ShiftOptions, setup: Setup, state: ShiftRu
   const binding = sha256(file);
   if ((item.status === 'IN_PROGRESS' || item.status === 'SKIPPED_WIP') && item.checkpointBinding !== binding) throw new Error('Shift checkpoint store does not match');
   item.checkpointBinding = binding;
-  return { ...dependencies, repo, candidate: item.candidate, baseRef: item.pinnedBaseRef, runId: item.pipelineRunId,
+  return { ...dependencies, afterPhase: async phase => {
+    await dependencies.afterPhase?.(phase);
+    await options.event?.(phase);
+  }, repo, candidate: item.candidate, baseRef: item.pinnedBaseRef, runId: item.pipelineRunId,
     maxRetries: state.maxRetries, wipCap: state.wipCap, publishPr: state.mode === 'publish', ignoreMemory: state.ignoreMemory,
     ...(state.mode === 'publish' ? { managedRepositories: setup.repos.map(upgradePublishingTarget),
       shiftPullRequests: state.queue.flatMap(prior => {
@@ -92,11 +100,16 @@ async function executeUpgrade(input: UpgradePipelineInput) {
 async function executeQueue(options: ShiftOptions, setup: Setup, store: Store, state: ShiftRunState) {
   for (const item of state.queue) {
     if (item.status !== 'PENDING' && item.status !== 'IN_PROGRESS' && item.status !== 'SKIPPED_WIP') continue;
+    const canStart = () => item.status === 'IN_PROGRESS' || !options.admitCandidate || options.admitCandidate();
+    if (!canStart()) return saveCutoff(setup, store, state);
     const input = await pipelineInput(options, setup, state, item);
+    if (!canStart()) return saveCutoff(setup, store, state);
     item.status = 'IN_PROGRESS';
     mark(state, setup.timestamp(), 'UPGRADE_STARTED');
     await store.write(state);
-    const outcome = await executeUpgrade(input);
+    await options.event?.('UPGRADE_STARTED', { repo: item.repoKey, pinned: item.pinnedBaseRef });
+    const outcome = await shiftEvents.run(options.event, () => executeUpgrade(input));
+    await options.event?.(outcome.status === 'WIP_LIMIT' ? 'SKIPPED_WIP' : outcome.status);
     item.outcome = outcome.status;
     if (outcome.tokenUsage) item.tokenUsage = outcome.tokenUsage;
     if (outcome.status === 'SKIPPED_BY_MEMORY' || outcome.status === 'WIP_LIMIT') {
@@ -128,6 +141,12 @@ async function executeQueue(options: ShiftOptions, setup: Setup, store: Store, s
   return complete(setup, store, state);
 }
 
+async function saveCutoff(setup: Setup, store: Store, state: ShiftRunState) {
+  mark(state, setup.timestamp(), 'CANDIDATE_CUTOFF');
+  await store.write(state);
+  return { runId: state.runId, state };
+}
+
 async function complete(setup: Setup, store: Store, state: ShiftRunState) {
   state.status = 'COMPLETED';
   state.endedAt = setup.timestamp();
@@ -136,9 +155,8 @@ async function complete(setup: Setup, store: Store, state: ShiftRunState) {
   return { runId: state.runId, state };
 }
 
-export async function runShiftPass(options: ShiftOptions) {
+export async function runShiftPass(options: ShiftOptions, runId = randomUUID()) {
   const env = await setup(options);
-  const runId = randomUUID();
   const store = await shiftStateStore(env.root, runId, env.outside, true);
   return store.lock(async () => {
     const startedAt = env.timestamp();
@@ -149,6 +167,7 @@ export async function runShiftPass(options: ShiftOptions) {
       reposScanned: discovery.reposScanned, totalPasses: 1, wipCap: env.wipCap, maxRetries: env.maxRetries, queue, crashRecoveries: [], timeline: [] };
     mark(state, env.timestamp(), discovery.failures ? 'DISCOVERY_PARTIAL' : 'DISCOVERY_COMPLETED');
     await store.write(state);
+    await options.event?.('DISCOVERY', { candidates: queue.length, repos: discovery.reposScanned, failures: discovery.failures });
     return state.mode === 'dry-run' ? complete(env, store, state) : executeQueue(options, env, store, state);
   });
 }
@@ -168,6 +187,7 @@ export async function resumeShiftRun(options: ShiftOptions & { runId: string }) 
       const resumedAt = env.timestamp();
       state.crashRecoveries.push({ stoppedAt: state.updatedAt, resumedAt, resumedFromStep: phase ?? 'NO_RECEIPT', runId: state.runId });
       mark(state, resumedAt, 'CRASH_RECOVERY');
+      await options.event?.('CRASH_RECOVERY', { phase: phase ?? 'NO_RECEIPT' });
     }
     state.ownerPid = process.pid;
     await store.write(state);

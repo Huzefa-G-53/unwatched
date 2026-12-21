@@ -2,6 +2,7 @@ import { runCommand, sanitizeChildEnv } from '../engine/process-runner.js';
 import type { CommandRunner, ProcessResult } from '../engine/process-runner.js';
 import { ProcessTerminationUnconfirmed, terminateProcessTree } from '../engine/process-tree.js';
 import { credentialRedactor, object } from './analyst-safety.js';
+import { shiftEvents } from '../runs/shift-logger.js';
 
 export type TirionExecutor = (...args: Parameters<CommandRunner>) => Promise<ProcessResult & {
   /** Executor certifies no writer remains and excluded execution inputs are unchanged. */
@@ -80,6 +81,7 @@ export async function runTirionRepair({ worktreePath, prompt, executor = runComm
       cwd: worktreePath, timeoutMs, env: sanitizeChildEnv(env), stdin: redact(prompt), maxOutputBytes: repairOutputLimit, ...(recordSpawn ? { onSpawn: recordSpawn } : {}),
     });
     const kind = classifyExit(observed);
+    await shiftEvents.getStore()?.('TIRION_ATTEMPT', { durationMs: Math.round(observed.durationMs), exitCode: observed.exitCode, kind });
     const timedOut = observed.timedOut || observed.exitCode === 143;
     const excerpt = (text: string) => {
       if (timedOut || Buffer.byteLength(text) > repairOutputLimit) return '';

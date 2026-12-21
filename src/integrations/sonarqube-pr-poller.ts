@@ -84,7 +84,15 @@ export function resolveSonarPolling(options?: Pick<SonarPrPollOptions, 'timeoutM
   return { timeoutMs, pollIntervalMs };
 }
 
+import { shiftEvents } from '../runs/shift-logger.js';
+
 export async function pollSonarPullRequestGate(options: SonarPrPollOptions): Promise<SonarPrGateSnapshot> {
+  const snapshot = await pollGate(options);
+  await shiftEvents.getStore()?.('SONAR_POLL', { status: snapshot.status, head: snapshot.analyzedHeadSha });
+  return snapshot;
+}
+
+async function pollGate(options: SonarPrPollOptions): Promise<SonarPrGateSnapshot> {
   const { timeoutMs, pollIntervalMs } = resolveSonarPolling(options);
   const { client, projectKey, pullRequest, expectedHeadSha,
     now = () => performance.now(), sleep = (ms, signal) => delay(ms, undefined, { signal }) } = options;

@@ -1,7 +1,11 @@
 import { addTokenUsage } from '../integrations/omega-runtime.js';
-import { readdir } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { readFile, readdir, unlink } from 'node:fs/promises';
+import { object } from '../agents/analyst-safety.js';
+import { canonicalTimestamp } from './upgrade-memory.js';
+import { assertShiftRunId } from './shift-state.js';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { assertStateContainsNoCredentials, stateDirectory, stateFile } from '../integrations/state-files.js';
+import { assertStateContainsNoCredentials, atomicStateWrite, stateDirectory, stateFile } from '../integrations/state-files.js';
 import { writeMorningReportArtifacts } from '../reports/morning-report.js';
 import { readShiftJournalTimeline } from '../reports/report-types.js';
 import { toUpgradeReportEntry } from './upgrade-outcome.js';
@@ -16,7 +20,7 @@ interface ShiftReportOptions {
   outputDir?: string;
 }
 
-async function loadReportState(options: ShiftReportOptions): Promise<ShiftRunState> {
+async function loadReportState(options: ShiftReportOptions): Promise<ShiftRunState | undefined> {
   const root = await stateDirectory(options.runsRoot);
   const load = async (id: string) => (await shiftStateStore(root, id, options.outside)).read();
   if (options.runId !== undefined) {
@@ -31,7 +35,6 @@ async function loadReportState(options: ShiftReportOptions): Promise<ShiftRunSta
     const state = await load(entry.name);
     if (state && (!latest || state.startedAt > latest.startedAt || (state.startedAt === latest.startedAt && state.runId > latest.runId))) latest = state;
   }
-  if (!latest) throw new Error('No saved shifts');
   return latest;
 }
 
@@ -66,20 +69,98 @@ function reportInput(state: ShiftRunState, journal: readonly ShiftTimelineEvent[
     }), timeline: [...journal, ...state.timeline.filter(event => event.category !== 'CRASH_RECOVERY')] };
 }
 
-export async function generateShiftReport(options: ShiftReportOptions) {
+async function reportData(options: ShiftReportOptions): Promise<MorningReportInput> {
+  const root = await stateDirectory(options.runsRoot);
+  if (options.runId) {
+    assertShiftRunId(options.runId);
+    const directory = await stateDirectory(join(root, options.runId));
+    const file = join(directory, 'overnight.json');
+    if (await stateFile(file)) return loadOvernightReport(options, options.runId, file);
+  }
   const state = await loadReportState(options);
-  const output = options.outputDir ?? join(options.runsRoot, state.runId);
-  for (const target of options.outside) {
+  if (!options.runId) {
+    const overnight = await latestOvernight(root);
+    if (overnight && (!state || overnight.updatedAt >= state.updatedAt)) return loadOvernightReport(options, overnight.id, overnight.file);
+  }
+  if (!state) throw new Error('No saved shifts');
+  const directory = await stateDirectory(join(root, state.runId));
+  const journal = basename(root) === 'runs' && await stateFile(join(directory, 'events.jsonl'))
+    ? await readShiftJournalTimeline(dirname(root), [state.runId]) : [];
+  return reportInput(state, journal);
+}
+
+async function latestOvernight(root: string) {
+  let latest: { id: string; file: string; updatedAt: string } | undefined;
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.isSymbolicLink() || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(entry.name)) continue;
+    const directory = await stateDirectory(join(root, entry.name));
+    const file = join(directory, 'overnight.json');
+    if (!await stateFile(file)) continue;
+    const { updatedAt } = await readOvernightManifest(entry.name, file);
+    if (!latest || updatedAt > latest.updatedAt || (updatedAt === latest.updatedAt && entry.name > latest.id)) {
+      latest = { id: entry.name, file, updatedAt };
+    }
+  }
+  return latest;
+}
+
+export async function readOvernightManifest(runId: string, file: string) {
+  const manifest = object(JSON.parse(await readFile(file, 'utf8')));
+  const startedAt = manifest?.startedAt;
+  const endedAt = manifest?.updatedAt;
+  const passes: unknown = manifest?.passes;
+  if (manifest?.version !== 1 || !canonicalTimestamp(startedAt) || !canonicalTimestamp(endedAt) ||
+    !Array.isArray(passes) || passes.length > 86_401 || new Set(passes).size !== passes.length) throw new Error('Invalid overnight state');
+  const ids = (passes as unknown[]).map(id => {
+    if (typeof id !== 'string' || id === runId) throw new Error('Invalid overnight pass');
+    assertShiftRunId(id);
+    return id;
+  });
+  const stop = manifest.stop;
+  if (stop != null && stop !== 'DEADLINE' && stop !== 'SHUTDOWN' && stop !== 'CIRCUIT_BREAKER' && stop !== 'RECOVERY_REQUIRED') {
+    throw new Error('Invalid overnight end state');
+  }
+  return { version: 1, startedAt, updatedAt: endedAt, passes: ids, stop: stop ?? null };
+}
+
+async function loadOvernightReport(options: ShiftReportOptions, runId: string, file: string): Promise<MorningReportInput> {
+  const { startedAt, updatedAt: endedAt, passes, stop } = await readOvernightManifest(runId, file);
+  const reports: MorningReportInput[] = [];
+  for (const id of passes) {
+    const state = await (await shiftStateStore(options.runsRoot, id, options.outside)).read();
+    if (state) reports.push(reportInput(state, []));
+  }
+  const sum = (key: 'upgradesAttempted' | 'upgradesCompleted' | 'candidatesDiscovered' | 'skippedByMemory' | 'skippedWip' | 'zeroChangePassesCount') =>
+    reports.reduce((total, report) => total + (report[key] ?? 0), 0);
+  return { shiftId: runId, startedAt, endedAt, durationMs: Date.parse(endedAt) - Date.parse(startedAt),
+    totalPasses: reports.length, reposScanned: Math.max(0, ...reports.map(report => report.reposScanned)), zeroChangePassesCount: sum('zeroChangePassesCount'),
+    candidatesDiscovered: sum('candidatesDiscovered'), upgradesAttempted: sum('upgradesAttempted'), upgradesCompleted: sum('upgradesCompleted'),
+    skippedByMemory: sum('skippedByMemory'), skippedWip: sum('skippedWip'), tokenUsage: reports.map(report => report.tokenUsage ?? null).reduce(addTokenUsage, null),
+    upgrades: reports.flatMap(report => report.upgrades), timeline: [
+      ...reports.flatMap(report => report.timeline), ...(stop ? [{ timestamp: endedAt, category: stop, message: stop, runId }] : []),
+    ],
+    crashRecoveries: reports.flatMap(report => report.crashRecoveries) };
+}
+
+export async function prepareReportOutput(output: string, outside: readonly string[], probeWrite = false) {
+  for (const target of outside) {
     const rel = relative(target, resolve(output));
     if (!rel || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))) throw new Error('Report directory inside target');
   }
   const outputDir = await stateDirectory(output, true);
   for (const extension of ['md', 'html', 'json']) await stateFile(join(outputDir, `morning-report.${extension}`));
-  const root = await stateDirectory(options.runsRoot);
-  const directory = await stateDirectory(join(root, state.runId));
-  const journal = basename(root) === 'runs' && await stateFile(join(directory, 'events.jsonl'))
-    ? await readShiftJournalTimeline(dirname(root), [state.runId]) : [];
-  const input = reportInput(state, journal);
+  if (probeWrite) {
+    const probe = join(outputDir, `.report-preflight-${randomUUID()}`);
+    await atomicStateWrite(probe, '');
+    await unlink(probe);
+  }
+  return outputDir;
+}
+
+export async function generateShiftReport(options: ShiftReportOptions) {
+  const input = await reportData(options);
+  const output = options.outputDir ?? join(options.runsRoot, input.shiftId);
+  const outputDir = await prepareReportOutput(output, options.outside);
   assertStateContainsNoCredentials(JSON.stringify(input));
   return writeMorningReportArtifacts({ outputDir, input });
 }

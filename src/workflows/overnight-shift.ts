@@ -1,0 +1,127 @@
+import { randomUUID } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
+import { WIP_CAP } from '../contracts/schemas.js';
+import { cleanupStaleWorktrees } from '../engine/worktree-manager.js';
+import { atomicStateWrite, stateDirectory } from '../integrations/state-files.js';
+import { createShiftLogger, pathInside, trackShiftLogFailures } from '../runs/shift-logger.js';
+import { runShiftPass } from './shift-coordinator.js';
+import type { ShiftOptions } from './shift-coordinator.js';
+import { generateShiftReport, prepareReportOutput } from './shift-report.js';
+import { shiftStateStore } from './shift-state.js';
+
+export function parseShiftDuration(value: unknown): number {
+  if (typeof value !== 'string' || !/^[1-9][0-9]{0,4}[smh]$/.test(value)) throw new Error('Invalid shift duration');
+  const unit = value.at(-1);
+  const ms = Number(value.slice(0, -1)) * (unit === 'h' ? 3_600_000 : unit === 'm' ? 60_000 : 1000);
+  if (ms > 86_400_000) throw new Error('Shift duration exceeds 24 hours');
+  return ms;
+}
+
+export interface OvernightOptions extends ShiftOptions {
+  durationMs: number;
+  intervalMs: number;
+  marginMs?: number;
+  monotonicNow?: () => number;
+  logFile?: string;
+  outputDir?: string;
+  secrets?: readonly (string | undefined)[];
+  signal?: AbortSignal;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+type Stop = 'DEADLINE' | 'SHUTDOWN' | 'CIRCUIT_BREAKER' | 'RECOVERY_REQUIRED';
+
+async function pause(ms: number, signal?: AbortSignal) {
+  try { await delay(ms, undefined, { signal }); }
+  catch (error) { if (!signal?.aborted || !(error instanceof Error) || error.name !== 'AbortError') throw error; }
+}
+
+export async function runOvernightShift(options: OvernightOptions) {
+  const { durationMs, intervalMs, now = Date.now } = options;
+  const marginMs = options.marginMs ?? 300_000;
+  if (![durationMs, intervalMs].every(ms => Number.isSafeInteger(ms) && ms >= 1000 && ms <= 86_400_000)
+    || !Number.isSafeInteger(marginMs) || marginMs < 0) throw new Error('Invalid overnight timing');
+  if (options.dryRun) throw new Error('Overnight dry runs are not supported');
+  const started = now();
+  const elapsedClock = options.monotonicNow ?? (() => performance.now());
+  const deadline = elapsedClock() + durationMs;
+  const worktreeRoot = resolve(options.cwd, '.worktrees/targets');
+  const repos = await Promise.all(options.repos.map(async repo => ({ ...repo, localPath: await realpath(resolve(options.cwd, repo.localPath)) })));
+  const outside = [...repos.map(repo => repo.localPath), worktreeRoot];
+  const requestedRoot = options.runsRoot ?? join(options.cwd, 'runs');
+  if (outside.some(root => pathInside(resolve(requestedRoot), root))) throw new Error('Shift state inside target');
+  const runsRoot = await stateDirectory(requestedRoot, true);
+  const logFile = options.logFile ?? join(runsRoot, 'night-shift.log');
+  if (pathInside(resolve(logFile), resolve(options.cwd)) && !pathInside(resolve(logFile), runsRoot)) throw new Error('Log path must be in runs or outside the config checkout');
+  const logger = await createShiftLogger(logFile, outside, options.secrets ?? [], now);
+  const runId = randomUUID();
+  const store = await shiftStateStore(runsRoot, runId, outside, true);
+  return store.lock(() => executeOvernight(options, { runId, runsRoot, outside, worktreeRoot, repos, logger, started,
+    remaining: () => deadline - elapsedClock() }));
+}
+
+type OvernightContext = { runId: string; runsRoot: string; outside: string[]; worktreeRoot: string; repos: ShiftOptions['repos'];
+  logger: Awaited<ReturnType<typeof createShiftLogger>>; started: number; remaining: () => number };
+
+async function executeOvernight(options: OvernightOptions, context: OvernightContext) {
+  const { runId, runsRoot, outside, worktreeRoot, repos, logger, started, remaining } = context;
+  const { durationMs, intervalMs, signal, now = Date.now, sleep = pause } = options;
+  const marginMs = options.marginMs ?? 300_000;
+  let recordedTime = started;
+  const timestamp = () => {
+    recordedTime = Math.max(recordedTime, now());
+    return new Date(recordedTime).toISOString();
+  };
+  const logFailures = trackShiftLogFailures();
+  const events = (pass: number) => logFailures.wrap(logger(runId, pass));
+  const log = events(0);
+  const directory = join(runsRoot, runId);
+  await prepareReportOutput(options.outputDir ?? directory, outside, true);
+  const manifest = { version: 1, startedAt: new Date(started).toISOString(), updatedAt: timestamp(), passes: [] as string[], stop: null as Stop | null };
+  const persist = async () => {
+    manifest.updatedAt = timestamp();
+    await atomicStateWrite(join(directory, 'overnight.json'), JSON.stringify(manifest));
+  };
+  await persist();
+  await log('SHIFT_STARTED', { mode: options.dryRun ? 'dry-run' : options.localOnly ? 'local-only' : 'publish',
+    durationMs, intervalMs, wipCap: options.wipCap ?? WIP_CAP });
+  for (const repo of repos) {
+    if (signal?.aborted) break;
+    try {
+      const result = await cleanupStaleWorktrees(repo, worktreeRoot, false);
+      await log('STARTUP_CLEANUP', { repo: repo.id, cleaned: result.removed.length, preserved: result.skipped.length + result.failed.length });
+    } catch { await log('STARTUP_CLEANUP_FAILED', { repo: repo.id }); }
+  }
+  let consecutive = 0;
+  let stop: Stop = 'DEADLINE';
+  while (!signal?.aborted && remaining() > 0) {
+    const passId = randomUUID();
+    await shiftStateStore(runsRoot, passId, outside, true);
+    manifest.passes.push(passId);
+    await persist();
+    const event = events(manifest.passes.length);
+    await event('PASS_STARTED', { passId });
+    const result = await runShiftPass({ ...options, repos, runsRoot, event,
+      admitCandidate: () => !signal?.aborted && remaining() >= marginMs && remaining() > 0 }, passId).catch(() => undefined);
+    const saved = result?.state ?? await (await shiftStateStore(runsRoot, passId, outside, true)).read();
+    const uncertain = saved?.queue.some(item => item.status === 'IN_PROGRESS');
+    const fatal = !result || (repos.length > 0 && saved?.reposScanned === 0);
+    consecutive = fatal ? consecutive + 1 : 0;
+    await event('PASS_COMPLETED', { fatal, consecutiveErrors: consecutive });
+    await persist();
+    if (uncertain) { stop = 'RECOVERY_REQUIRED'; break; }
+    if (consecutive >= 3) { stop = 'CIRCUIT_BREAKER'; break; }
+    if (fatal) await event('CIRCUIT_BREAKER_PAUSE', { consecutiveErrors: consecutive });
+    if (!signal?.aborted && remaining() > 0) await sleep(Math.min(intervalMs, remaining()), signal);
+  }
+  if (signal?.aborted && stop === 'DEADLINE') stop = 'SHUTDOWN';
+  manifest.stop = stop;
+  await persist();
+  await log(stop);
+  const artifacts = await generateShiftReport({ runsRoot, outside, runId, ...(options.outputDir ? { outputDir: options.outputDir } : {}) });
+  await log('REPORT_WRITTEN', { markdown: artifacts.markdown.path, html: artifacts.html.path, json: artifacts.json.path });
+  return { runId, reason: stop, artifacts, logFailures: logFailures.count() };
+}

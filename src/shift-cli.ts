@@ -8,9 +8,13 @@ import { assertStateContainsNoCredentials, stateDirectory, stateEntry, stateFile
 import { resumeShiftRun, runShiftPass } from './workflows/shift-coordinator.js';
 import type { ShiftOptions } from './workflows/shift-coordinator.js';
 import { discoverShiftQueue } from './workflows/shift-discovery.js';
-import { generateShiftReport } from './workflows/shift-report.js';
+import { atomicStateWrite } from './integrations/state-files.js';
+import { shiftStateStore } from './workflows/shift-state.js';
+import { generateShiftReport, prepareReportOutput, readOvernightManifest } from './workflows/shift-report.js';
 import { assertShiftRunId } from './workflows/shift-state.js';
 import { Journal } from './runs/journal.js';
+import { createShiftLogger, trackShiftLogFailures, withShutdownSignal } from './runs/shift-logger.js';
+import { parseShiftDuration, runOvernightShift } from './workflows/overnight-shift.js';
 
 const configFlag = { config: { type: 'string' } } as const;
 const outputFlag = { 'output-dir': { type: 'string' } } as const;
@@ -18,7 +22,8 @@ const localFlag = { 'local-only': { type: 'boolean' } } as const;
 const dryFlag = { 'dry-run': { type: 'boolean' } } as const;
 const flags = {
   discover: { ...configFlag, ...dryFlag, json: { type: 'boolean' } },
-  run: { ...configFlag, ...outputFlag, ...localFlag, ...dryFlag, 'max-candidates': { type: 'string' }, 'ignore-memory': { type: 'boolean' } },
+  run: { ...configFlag, ...outputFlag, ...localFlag, ...dryFlag, 'max-candidates': { type: 'string' }, 'ignore-memory': { type: 'boolean' },
+    duration: { type: 'string' }, interval: { type: 'string' }, 'log-file': { type: 'string' } },
   resume: { ...configFlag, ...outputFlag, ...localFlag },
   report: { ...configFlag, ...outputFlag },
 } as const;
@@ -52,7 +57,62 @@ export async function dispatchShiftCli(args: string[], cwd: string, discover = d
   if (command !== 'discover' && command !== 'run' && command !== 'resume' && command !== 'report') return undefined;
   if (command === 'discover' && !rest.includes('--config') && rest.every(arg => arg === '--dry-run')) return undefined;
   try { return await runCommand(command, rest, cwd, discover, pipelineOptions); }
-  catch { throw new Error('Could not complete shift command. Check arguments, runId, configuration, and saved run state.'); }
+  catch (error) {
+    if (error instanceof OvernightStopped) throw error;
+    throw new Error('Could not complete shift command. Check arguments, runId, configuration, and saved run state.');
+  }
+}
+
+class OvernightStopped extends Error {}
+
+async function resumeLogged(runId: string, options: ShiftOptions, outside: string[], secrets: readonly (string | undefined)[]) {
+  const logging = await resumeLog(options.runsRoot ?? join(options.cwd, 'runs'), outside, secrets, runId, 1);
+  const { event } = logging;
+  await event('RESUME_STARTED');
+  const result = await resumeShiftRun({ ...options, runId, event });
+  await event('RESUME_COMPLETED', { status: result.state.status });
+  return { ...result, logWarning: logging.warning() };
+}
+
+async function resumeLog(root: string, outside: string[], secrets: readonly (string | undefined)[], runId: string, pass: number) {
+  const logger = await createShiftLogger(join(root, 'night-shift.log'), outside, secrets).catch(() => undefined);
+  const failures = trackShiftLogFailures();
+  return { event: failures.wrap(logger?.(runId, pass)),
+    warning: () => failures.count() ? [`Shift log write failures: ${failures.count()}`] : [] };
+}
+
+async function resumeOvernight(runId: string, file: string, options: ShiftOptions, outside: string[], secrets: readonly (string | undefined)[],
+  report: (id: string) => Promise<string>) {
+  const runsRoot = options.runsRoot ?? join(options.cwd, 'runs');
+  const store = await shiftStateStore(runsRoot, runId, outside);
+  return store.lock(async () => {
+    const manifest = await readOvernightManifest(runId, file);
+    const logging = await resumeLog(runsRoot, outside, secrets, runId, manifest.passes.length);
+    const { event } = logging;
+    await event('RESUME_STARTED');
+    const last = manifest.passes.at(-1);
+    const state = last ? await (await shiftStateStore(runsRoot, last, outside)).read() : undefined;
+    let uncertain = false;
+    if (state?.status === 'RUNNING') {
+      const resumed = await resumeShiftRun({ ...options, runId: state.runId, event, admitCandidate: () => false });
+      uncertain = resumed.state.queue.some(item => item.status === 'IN_PROGRESS');
+    }
+    if (last && state?.queue.some(item => item.status === 'IN_PROGRESS')) {
+      await atomicStateWrite(file, JSON.stringify({ ...manifest, updatedAt: new Date().toISOString(), stop: uncertain ? 'RECOVERY_REQUIRED' : 'SHUTDOWN' }));
+    }
+    const status = [`Run: ${runId}`, `Status: ${uncertain ? 'RECOVERY_REQUIRED' : 'RESUMED'}`];
+    await event('RESUME_COMPLETED', { uncertain });
+    const result = await report(runId).catch(() => undefined);
+    if (result === undefined) {
+      await event('REPORT_FAILED', { resumed: true });
+      const retry = `Morning Report was not refreshed. Check the output directory or retry with report ${runId} --output-dir <writable-directory>.`;
+      const message = [...status, ...logging.warning(), retry].join('\n');
+      assertStateContainsNoCredentials(message, secrets);
+      throw new OvernightStopped(message);
+    }
+    await event('REPORT_WRITTEN', { resumed: true });
+    return [...status, ...logging.warning(), result].join('\n');
+  });
 }
 
 async function runCommand(command: Command, args: string[], cwd: string, discover: typeof discoverDependencies,
@@ -60,6 +120,10 @@ async function runCommand(command: Command, args: string[], cwd: string, discove
   const { values: parsed, positionals } = parseArgs({ args, allowPositionals: true, options: flags[command] });
   const values: Record<string, unknown> = parsed;
   const [runId] = positionals;
+  const durationMs = values.duration === undefined ? undefined : parseShiftDuration(values.duration);
+  if (durationMs === undefined && (values.interval !== undefined || values['log-file'] !== undefined)) throw new Error('Overnight flags require a duration');
+  const intervalMs = values.interval === undefined ? 900_000 : parseShiftDuration(values.interval);
+  const logFile = typeof values['log-file'] === 'string' ? resolve(cwd, rawPath(values['log-file'])) : undefined;
   if ((command === 'resume' && positionals.length !== 1) || positionals.length > (command === 'report' || command === 'resume' ? 1 : 0)) throw new Error('Invalid arguments');
   const dryRun = values['dry-run'] === true;
   const selected = await configRoot(cwd, typeof values.config === 'string' ? values.config : undefined, dryRun);
@@ -69,7 +133,7 @@ async function runCommand(command: Command, args: string[], cwd: string, discove
       Journal.open(selected.cwd, runId);
       const runDirectory = join(runsRoot, runId);
       if (await stateEntry(runDirectory)) await stateDirectory(runDirectory);
-      if (!await stateEntry(join(runDirectory, 'shift.json'))) return undefined;
+      if (!await stateEntry(join(runDirectory, 'shift.json')) && !await stateEntry(join(runDirectory, 'overnight.json'))) return undefined;
     }
     assertShiftRunId(runId);
   }
@@ -100,8 +164,24 @@ async function runCommand(command: Command, args: string[], cwd: string, discove
         ...(config.githubToken ? { githubToken: config.githubToken } : {}), ...(config.sonarToken ? { sonarToken: config.sonarToken } : {}),
         ...(config.sonarOrg ? { sonarOrganization: config.sonarOrg } : {}) };
     }) };
-  const result = runId ? await resumeShiftRun({ ...options, runId }) : await runShiftPass(options);
-  const summary = [`Run: ${result.runId}`, `Status: ${result.state.status}`, `Queue: ${result.state.queue.length}`,
+  if (durationMs !== undefined) {
+    const result = await withShutdownSignal(signal => runOvernightShift({ ...options, durationMs, intervalMs, signal, secrets,
+      ...(logFile ? { logFile } : {}), ...(output ? { outputDir: output } : {}) }));
+    const summary = checked([`Run: ${result.runId}`, `Status: ${result.reason}`,
+      ...(result.logFailures ? [`Shift log write failures: ${result.logFailures}`] : []), result.artifacts.markdown.path,
+      result.artifacts.html.path, result.artifacts.json.path].join('\n'));
+    if (result.reason === 'CIRCUIT_BREAKER' || result.reason === 'RECOVERY_REQUIRED') throw new OvernightStopped(summary);
+    return summary;
+  }
+  if (runId) {
+    const overnightFile = join(runsRoot, runId, 'overnight.json');
+    if (await stateFile(overnightFile)) {
+      await prepareReportOutput(output ?? join(runsRoot, runId), outside, true);
+      return checked(await resumeOvernight(runId, overnightFile, options, outside, secrets, report));
+    }
+  }
+  const result = runId ? await resumeLogged(runId, options, outside, secrets) : { ...await runShiftPass(options), logWarning: [] };
+  const summary = [`Run: ${result.runId}`, `Status: ${result.state.status}`, `Queue: ${result.state.queue.length}`, ...result.logWarning,
     ...result.state.crashRecoveries.map(entry => `Recovered from: ${entry.resumedFromStep}`)];
   if (output && result.state.status === 'COMPLETED') summary.push(await report(result.runId));
   return checked(summary.join('\n'));
