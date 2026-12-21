@@ -7,9 +7,10 @@ import { readUnifiedDiff } from './unified-diff.js';
 
 export { extractExecutedTestCount } from './test-count.js';
 
-export type AntiCheatViolationCode = 'PROBE_HASH_MISMATCH' | 'PROBE_PATH_MODIFIED' | 'TEST_SUPPRESSION_ADDED'
-  | 'LINT_OR_TYPE_SUPPRESSION_ADDED' | 'SONAR_SUPPRESSION_ADDED' | 'TEST_COUNT_REDUCED'
-  | 'TARGET_DEPENDENCY_REVERTED' | 'FORBIDDEN_PATH_MODIFIED';
+export const antiCheatViolationCodes = ['PROBE_HASH_MISMATCH', 'PROBE_PATH_MODIFIED', 'TEST_SUPPRESSION_ADDED',
+  'LINT_OR_TYPE_SUPPRESSION_ADDED', 'SONAR_SUPPRESSION_ADDED', 'TEST_COUNT_REDUCED',
+  'TARGET_DEPENDENCY_REVERTED', 'FORBIDDEN_PATH_MODIFIED'] as const;
+export type AntiCheatViolationCode = typeof antiCheatViolationCodes[number];
 
 export interface AntiCheatViolation {
   code: AntiCheatViolationCode;

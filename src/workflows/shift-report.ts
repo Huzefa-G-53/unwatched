@@ -9,6 +9,7 @@ import { assertStateContainsNoCredentials, atomicStateWrite, stateDirectory, sta
 import { writeMorningReportArtifacts } from '../reports/morning-report.js';
 import { readShiftJournalTimeline } from '../reports/report-types.js';
 import { toUpgradeReportEntry } from './upgrade-outcome.js';
+import { applyRecordedEvidence } from './shift-evidence.js';
 import type { MorningReportInput, ShiftTimelineEvent } from '../reports/report-types.js';
 import { shiftStateStore } from './shift-state.js';
 import type { ShiftRunState } from './shift-state.js';
@@ -51,9 +52,10 @@ function reportInput(state: ShiftRunState, journal: readonly ShiftTimelineEvent[
     tokenUsage, skippedByMemory, skippedWip, upgradesAttempted: attempted.length, upgradesCompleted: attempted.filter(item => item.status === 'COMPLETED').length,
     upgrades: state.queue.flatMap(item => {
       if (!item.report) return [];
-      const { prUrl, verifiedPromotion, reviewDecision, reviewConfidence, blockerCount, ...summary } = item.report;
+      const { prUrl, evidence, reviewDecision, reviewConfidence, blockerCount, ...summary } = item.report;
       const entry = toUpgradeReportEntry({ ...summary, candidate: item.candidate, baseRef: item.pinnedBaseRef,
-        runId: item.pipelineRunId, ...(prUrl && item.pullNumber ? { pr: { url: prUrl, number: item.pullNumber } } : {}) });
+        runId: item.pipelineRunId, ...(prUrl && item.pullNumber ? { pr: { url: prUrl, number: item.pullNumber } } : {}),
+        ...(evidence?.sonar ? { sonar: evidence.sonar } : {}), ...(evidence?.probeDigest ? { probeDigest: evidence.probeDigest } : {}) });
       if (!entry) return [];
       if (reviewDecision) {
         entry.reviewerSummary.decision = reviewDecision;
@@ -61,11 +63,7 @@ function reportInput(state: ShiftRunState, journal: readonly ShiftTimelineEvent[
       }
       if (reviewConfidence !== undefined) entry.reviewerSummary.confidence = reviewConfidence;
       if (blockerCount !== undefined) entry.reviewerSummary.blockerCount = blockerCount;
-      if (verifiedPromotion) {
-        entry.sonarGate = { status: 'OK', analyzedHeadSha: entry.headSha, matchesExpectedHead: true };
-        entry.antiCheatPassed = true;
-        entry.reviewerSummary.canPromoteToReady = true;
-      }
+      if (evidence) applyRecordedEvidence(entry, evidence);
       return [entry];
     }), timeline: [...journal, ...state.timeline.filter(event => event.category !== 'CRASH_RECOVERY')] };
 }

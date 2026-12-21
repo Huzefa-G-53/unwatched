@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadConfig } from './config/loader.js';
 import { discoverDependencies } from './engine/discovery.js';
+import { parsePackageFilter } from './engine/upgrade-identity.js';
 import { createOmegaRuntime } from './integrations/omega-runtime.js';
 import { assertStateContainsNoCredentials, stateDirectory, stateEntry, stateFile } from './integrations/state-files.js';
 import { resumeShiftRun, runShiftPass } from './workflows/shift-coordinator.js';
@@ -23,7 +24,7 @@ const dryFlag = { 'dry-run': { type: 'boolean' } } as const;
 const flags = {
   discover: { ...configFlag, ...dryFlag, json: { type: 'boolean' } },
   run: { ...configFlag, ...outputFlag, ...localFlag, ...dryFlag, 'max-candidates': { type: 'string' }, 'ignore-memory': { type: 'boolean' },
-    duration: { type: 'string' }, interval: { type: 'string' }, 'log-file': { type: 'string' } },
+    duration: { type: 'string' }, interval: { type: 'string' }, 'log-file': { type: 'string' }, only: { type: 'string' } },
   resume: { ...configFlag, ...outputFlag, ...localFlag },
   report: { ...configFlag, ...outputFlag },
 } as const;
@@ -120,6 +121,8 @@ async function runCommand(command: Command, args: string[], cwd: string, discove
   const { values: parsed, positionals } = parseArgs({ args, allowPositionals: true, options: flags[command] });
   const values: Record<string, unknown> = parsed;
   const [runId] = positionals;
+  const only = typeof values.only === 'string' ? values.only : undefined;
+  parsePackageFilter(only);
   const durationMs = values.duration === undefined ? undefined : parseShiftDuration(values.duration);
   if (durationMs === undefined && (values.interval !== undefined || values['log-file'] !== undefined)) throw new Error('Overnight flags require a duration');
   const intervalMs = values.interval === undefined ? 900_000 : parseShiftDuration(values.interval);
@@ -158,7 +161,7 @@ async function runCommand(command: Command, args: string[], cwd: string, discove
   const max = maxCandidates(values['max-candidates']);
   const options: ShiftOptions = { cwd: selected.cwd, runsRoot, repos: config.repos, discover, dryRun,
     localOnly: values['local-only'] === true, ignoreMemory: values['ignore-memory'] === true, wipCap: config.wipCap, maxRetries: config.maxRetries,
-    ...(max === undefined ? {} : { maxCandidates: max }), pipelineOptions: pipelineOptions ?? (async () => {
+    ...(max === undefined ? {} : { maxCandidates: max }), ...(only === undefined ? {} : { only }), pipelineOptions: pipelineOptions ?? (async () => {
       runtime ??= await createOmegaRuntime(config);
       return { runtime, worktreeRoot: resolve(selected.cwd, '.worktrees/targets'), credentialValues: secrets.filter((value): value is string => Boolean(value)),
         ...(config.githubToken ? { githubToken: config.githubToken } : {}), ...(config.sonarToken ? { sonarToken: config.sonarToken } : {}),

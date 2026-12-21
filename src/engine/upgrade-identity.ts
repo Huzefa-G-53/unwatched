@@ -14,6 +14,15 @@ function parseVersion(value: unknown): RegExpExecArray | null {
   return match?.[4]?.split('.').some((part) => /^0\d+$/.test(part)) ? null : match;
 }
 
+export function parsePackageFilter(value: string | undefined): { name: string; version?: string } | undefined {
+  if (value === undefined) return undefined;
+  const separator = value.indexOf('@', 1);
+  const name = separator < 0 ? value : value.slice(0, separator);
+  const version = separator < 0 ? undefined : value.slice(separator + 1);
+  if (!isPackageName(name) || (version !== undefined && !parseVersion(version))) throw new Error('Invalid package filter');
+  return { name, ...(version === undefined ? {} : { version }) };
+}
+
 function compareIdentifier(a: string, b: string): number {
   const numericA = /^\d+$/.test(a);
   const numericB = /^\d+$/.test(b);

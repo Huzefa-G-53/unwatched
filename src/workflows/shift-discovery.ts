@@ -25,7 +25,8 @@ async function verifyBase(repo: TargetRepoConfig, expected?: string): Promise<st
 }
 
 export async function discoverShiftQueue(repos: readonly TargetRepoConfig[], cwd: string,
-  discover: typeof discoverDependencies = discoverDependencies) {
+  discover: typeof discoverDependencies = discoverDependencies,
+  onFailure?: (repo: string, error: unknown) => Promise<void>) {
   const upgrades: PlannedUpgrade[] = [];
   let failures = 0;
   for (const target of repos) {
@@ -42,8 +43,9 @@ export async function discoverShiftQueue(repos: readonly TargetRepoConfig[], cwd
         return { repoKey: repo.id, candidate, pinnedBaseRef };
       });
       upgrades.push(...planned);
-    } catch {
+    } catch (error) {
       failures++;
+      await onFailure?.(target.id, error);
     }
   }
   upgrades.sort((a, b) => compareCandidates(a.candidate, b.candidate));

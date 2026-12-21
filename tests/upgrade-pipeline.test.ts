@@ -266,7 +266,7 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
   it('reconciles an existing draft after interruption and requires a fresh exact-head gate', async () => {
     const { input, github, installer, omegaRunner, sonarClient } = await fixture(root);
     sonarClient.getQualityGateDetails.mockRejectedValueOnce(new Error('temporary offline Sonar failure'));
-    expect(await runUpgradePipeline(input)).toMatchObject({ status: 'RECOVERY_REQUIRED' });
+    expect(await runUpgradePipeline(input)).toMatchObject({ status: 'LIFECYCLE_FAILED' });
     expect(github.counts).toEqual({ create: 1, promote: 0 });
     expect(await worktrees(input)).toHaveLength(2);
     expect(await runUpgradePipeline({ ...input, runtime: await runtimeAt(root) })).toMatchObject({ status: 'PROMOTED_READY' });
@@ -310,7 +310,7 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
     await engineerGit(worktree, 'commit', '--allow-empty', '-m', 'unverified intermediate commit');
     await engineerGit(worktree, 'add', 'package.json');
     await engineerGit(worktree, 'commit', '-m', 'same tested file tree');
-    expect(await runUpgradePipeline(input)).toMatchObject({ status: 'LIFECYCLE_FAILED' });
+    expect(await runUpgradePipeline(input)).toMatchObject({ status: 'RECOVERY_REQUIRED' });
     expect(gitOps.push).not.toHaveBeenCalled();
     expect(github.fetchImpl).not.toHaveBeenCalled();
     expect(await worktrees(input)).toHaveLength(2);

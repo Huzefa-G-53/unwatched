@@ -100,6 +100,7 @@ export async function runTirionRepair({ worktreePath, prompt, executor = runComm
       ...(transportFailure ? { transportFailure } : {}), stdout: excerpt(observed.stdout), stderr: excerpt(observed.stderr) };
   } catch (error) {
     if (error instanceof ProcessTerminationUnconfirmed) throw error;
+    await shiftEvents.getStore()?.('TIRION_ATTEMPT', { durationMs: 0, exitCode: null, kind: 'launch-failed' });
     return { kind: 'launch-failed', exitCode: null, timedOut: false, durationMs: 0, stdout: '', stderr: 'Unable to launch headless Tirion' };
   }
 }

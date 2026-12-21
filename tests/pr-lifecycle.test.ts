@@ -47,7 +47,8 @@ function sonarMock(head: () => Promise<string>, fail: (sha: string) => boolean =
         return response({ pullRequests: [{ key: '7', branch: 'upgrade', commitSha: sha, analysisDate: date, status: { qualityGateStatus: status } }] });
       case '/api/qualitygates/project_status':
         expect(address.searchParams.get('pullRequest')).toBe('7');
-        return response({ projectStatus: { status, conditions: status === 'ERROR' ? [condition] : [] } });
+        return response({ projectStatus: { status, conditions: status === 'ERROR' ? [condition] :
+          [{ status: 'OK', metricKey: 'new_violations', actualValue: '1' }] } });
       case '/api/issues/search':
         expect(address.searchParams.get('pullRequest')).toBe('7');
         return response({ paging: { total: 1 }, issues: [{ key: 'issue', component: 'fixture:app.mjs', rule: 'fixture:coverage', message: sonarToken }] });
@@ -161,7 +162,8 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
   it('promotes only the exact analyzed and reviewed draft, with bounded redacted metadata', async () => {
     const { input, github, initial, push, omegaRunner } = await fixture(root);
     const result = await runPrLifecycleWorkflow(input);
-    expect(result).toMatchObject({ status: 'PROMOTED_READY', headSha: initial, pullRequest: { draft: false }, attemptsUsed: 0 });
+    expect(result).toMatchObject({ status: 'PROMOTED_READY', headSha: initial, pullRequest: { draft: false }, attemptsUsed: 0,
+      sonarSnapshot: { status: 'OK', analyzedHeadSha: initial, matchesExpectedHead: true, newIssuesCount: 1 } });
     expect(push).toHaveBeenCalledTimes(1);
     expect(github.calls).toEqual({ create: 1, promote: 1, rollback: 0 });
     expect(omegaRunner).toHaveBeenCalledTimes(1);
@@ -171,6 +173,24 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
       expect(text).not.toContain(githubToken);
       expect(text).not.toContain(sonarToken);
     }
+  });
+
+  it('requires recovery when the initial push has an unknown outcome', async () => {
+    const { input, github, push } = await fixture(root);
+    const result = await runPrLifecycleWorkflow({ ...input, gitOps: { ...input.gitOps!, push: async (cwd, branch, sha) => {
+      await push(cwd, branch, sha);
+      throw new Error('Connection lost after push');
+    } } });
+    expect(result.status).toBe('RECOVERY_REQUIRED');
+    expect(github.calls).toEqual({ create: 0, promote: 0, rollback: 0 });
+  });
+
+  it('classifies a network failure after opening a draft without claiming checkout corruption', async () => {
+    const { input, github } = await fixture(root);
+    const githubClient = { ...input.githubClient, updatePullRequestBody: async () => { throw new Error(githubToken); } };
+    const result = await runPrLifecycleWorkflow({ ...input, githubClient });
+    expect(result).toMatchObject({ status: 'LIFECYCLE_FAILED', pullRequest: { draft: true, number: 7 } });
+    expect(github.calls).toEqual({ create: 1, promote: 0, rollback: 0 });
   });
 
   it('reuses a checkpointed draft without pushing or creating again, but reruns Sonar and review', async () => {
