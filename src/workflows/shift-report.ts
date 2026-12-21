@@ -43,7 +43,8 @@ function reportInput(state: ShiftRunState, journal: readonly ShiftTimelineEvent[
   const skippedByMemory = state.queue.filter(item => item.outcome === 'SKIPPED_BY_MEMORY').length;
   const skippedWip = state.queue.filter(item => item.status === 'SKIPPED_WIP').length;
   const attempted = state.queue.filter(item => item.status !== 'PENDING' && item.outcome !== 'SKIPPED_BY_MEMORY' && item.status !== 'SKIPPED_WIP');
-  const tokenUsage = state.queue.map(item => item.tokenUsage ?? item.report?.tokenUsage ?? null).reduce(addTokenUsage, null);
+  const tokenUsage = state.queue.map(item => item.tokenUsage ?? item.report?.tokenUsage ?? null)
+    .reduce((total, usage) => addTokenUsage(total, usage), null);
   return { shiftId: state.runId, startedAt: state.startedAt, endedAt, durationMs: Date.parse(endedAt) - Date.parse(state.startedAt),
     reposScanned: state.reposScanned, totalPasses: state.totalPasses, crashRecoveries: state.crashRecoveries,
     zeroChangePassesCount: state.queue.length === 0 ? 1 : 0, candidatesDiscovered: state.queue.length,
@@ -132,10 +133,12 @@ async function loadOvernightReport(options: ShiftReportOptions, runId: string, f
   }
   const sum = (key: 'upgradesAttempted' | 'upgradesCompleted' | 'candidatesDiscovered' | 'skippedByMemory' | 'skippedWip' | 'zeroChangePassesCount') =>
     reports.reduce((total, report) => total + (report[key] ?? 0), 0);
+  const tokenUsage = reports.map(report => report.tokenUsage ?? null)
+    .reduce((total, usage) => addTokenUsage(total, usage), null);
   return { shiftId: runId, startedAt, endedAt, durationMs: Date.parse(endedAt) - Date.parse(startedAt),
     totalPasses: reports.length, reposScanned: Math.max(0, ...reports.map(report => report.reposScanned)), zeroChangePassesCount: sum('zeroChangePassesCount'),
     candidatesDiscovered: sum('candidatesDiscovered'), upgradesAttempted: sum('upgradesAttempted'), upgradesCompleted: sum('upgradesCompleted'),
-    skippedByMemory: sum('skippedByMemory'), skippedWip: sum('skippedWip'), tokenUsage: reports.map(report => report.tokenUsage ?? null).reduce(addTokenUsage, null),
+    skippedByMemory: sum('skippedByMemory'), skippedWip: sum('skippedWip'), tokenUsage,
     upgrades: reports.flatMap(report => report.upgrades), timeline: [
       ...reports.flatMap(report => report.timeline), ...(stop ? [{ timestamp: endedAt, category: stop, message: stop, runId }] : []),
     ],

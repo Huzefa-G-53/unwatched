@@ -27,7 +27,9 @@ export async function upgradeReceipts(runtime: OmegaRuntime, roots: readonly str
   const thread = (phase: UpgradePhase) => `nightshift-upgrade-${id}-${phase}`;
   const usageByPhase = new Map<UpgradePhase, ReturnType<typeof parseTokenUsage>>();
   let pendingUsage: ReturnType<typeof parseTokenUsage> = null;
-  function tokenUsage() { return [...usageByPhase.values(), pendingUsage].reduce(addTokenUsage, null); }
+  function tokenUsage() {
+    return [...usageByPhase.values(), pendingUsage].reduce((total, usage) => addTokenUsage(total, usage), null);
+  }
   async function read(phase: UpgradePhase) {
     await check();
     const head = await app.getWorkflowState(thread(phase), { checkpointer });
