@@ -1,3 +1,4 @@
+import { requireSafeTls } from '../config/tls-policy.js';
 import { credentialRedactor } from '../agents/analyst-safety.js';
 import type { MigrationPlan, ProbeManifest, StageExperimentResult, UpgradeCandidate } from '../contracts/schemas.js';
 import { BRANCH_PREFIX } from '../engine/upgrade-identity.js';
@@ -64,6 +65,7 @@ function publicPr({ body: _body, sameRepository: _sameRepository, ...pr }: Locat
 export function createGitHubPrClient({ token, fetchImpl = fetch }: { token: string; fetchImpl?: typeof fetch }) {
   const redact = credentialRedactor([token]);
   async function request(path: string, method = 'GET', payload?: object): Promise<unknown> {
+    requireSafeTls();
     try {
       const response = await fetchImpl(new URL(path, endpoint), { method, redirect: 'error', signal: AbortSignal.timeout(15_000),
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',

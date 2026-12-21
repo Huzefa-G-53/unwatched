@@ -8,6 +8,7 @@ import { verifyProbeLock } from '../engine/probe-lock.js';
 import { runCommand } from '../engine/process-runner.js';
 import { assertPinnedBaseline } from './probe-worktree.js';
 import { inside, isCommit, isMissing, object, sha256 } from './analyst-safety.js';
+import { assertSafeGeneratedOutput, generatedOutputPathspecs, isGeneratedOutput, UnsafeGeneratedOutputError } from './generated-output.js';
 
 export async function engineerGit(cwd: string, ...args: string[]): Promise<string> {
   return inspectGit(cwd, args);
@@ -39,12 +40,13 @@ export async function authorizeWorktree(worktreePath: string, repo: TargetRepoCo
 }
 
 export async function untrackedFiles(cwd: string, probe?: ProbeManifest): Promise<string[]> {
-  // Generated outputs are excluded only in known output directories and only when Git ignores them.
+  // Reject redirects before Git can traverse them. Only Git-ignored paths in known directories are omitted.
+  await assertSafeGeneratedOutput(cwd);
   const [paths, generated] = await Promise.all([
     engineerGit(cwd, 'ls-files', '--others', '-z', '--', '.', ':(exclude,glob)**/node_modules/**'),
-    engineerGit(cwd, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', 'dist/', 'build/', 'coverage/'),
+    engineerGit(cwd, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ...generatedOutputPathspecs),
   ]);
-  const ignored = new Set(generated.split('\0'));
+  const ignored = new Set(generated.split('\0').filter(isGeneratedOutput));
   return paths.split('\0').filter((path) => path && path !== probe?.probeFilePath && !ignored.has(path));
 }
 
@@ -183,7 +185,14 @@ export async function probeIntact(cwd: string, probe?: ProbeManifest): Promise<b
 
 export async function auditUpgrade(context: AuditContext, raw = false, count?: number | null): Promise<AntiCheatReport> {
   const { cwd, pinned, head, candidate, probe, baselineCount } = context;
-  const untracked = await untrackedFiles(cwd, probe);
+  let untracked: string[];
+  try { untracked = await untrackedFiles(cwd, probe); }
+  catch (error) {
+    if (!(error instanceof UnsafeGeneratedOutputError)) throw error;
+    const report: AntiCheatReport = { passed: false, violations: [], checkedFiles: [] };
+    reject(report, 'FORBIDDEN_PATH_MODIFIED', error.message);
+    return report;
+  }
   if (untracked.length > 500) throw new Error('Too many additions to audit');
   const report = await runAntiCheatGate(cwd, {
     baseRef: pinned, packageName: candidate.packageName, expectedVersion: candidate.targetVersion,

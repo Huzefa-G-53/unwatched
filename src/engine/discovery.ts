@@ -1,6 +1,7 @@
 import { parseUpgradeCandidate } from '../contracts/schemas.js';
 import type { TargetRepoConfig, UpgradeCandidate } from '../contracts/schemas.js';
-import { runCommand, sanitizeChildEnv } from './process-runner.js';
+import { runCommand } from './process-runner.js';
+import { npmInspectionEnv, requireSafeNpm } from './npm-config.js';
 import type { CommandRunner, ProcessResult } from './process-runner.js';
 import { isPackageName, upgradeDifference, upgradeKey } from './upgrade-identity.js';
 
@@ -98,8 +99,9 @@ export function parseDiscoveryOutputs(repo: Pick<TargetRepoConfig, 'id'>, outdat
 }
 
 export async function discoverDependencies(repo: TargetRepoConfig, run: CommandRunner = runCommand): Promise<UpgradeCandidate[]> {
-  const options = { cwd: repo.localPath, env: sanitizeChildEnv(process.env) };
-  const outdated = await run('npm', ['outdated', '--json'], options);
-  const audit = await run('npm', ['audit', '--json'], options);
+  const options = { cwd: repo.localPath, env: npmInspectionEnv(process.env) };
+  await requireSafeNpm(options.cwd, options.env, run);
+  const outdated = await run('npm', ['outdated', '--json', '--strict-ssl=true'], options);
+  const audit = await run('npm', ['audit', '--json', '--strict-ssl=true'], options);
   return parseDiscoveryOutputs(repo, outdated, audit);
 }

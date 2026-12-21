@@ -98,13 +98,15 @@ function publication(input: UpgradePipelineInput, repo: TargetRepoConfig) {
   const repository = upgradePublishingTarget(repo);
   const managedRepositories = input.managedRepositories ?? [repository];
   managedRepositories.forEach(validateGitHubRepository);
-  return { managedRepositories, clients: () => {
+  const makeClients = () => {
     const fetchOptions = input.fetchImpl ? { fetchImpl: input.fetchImpl } : {};
     const githubClient = input.githubClient ?? createGitHubPrClient({ token: input.githubToken ?? process.env.GITHUB_TOKEN ?? '', ...fetchOptions });
     const sonarClient = input.sonarClient ?? createSonarQubeClient({ token: input.sonarToken ?? process.env.SONAR_TOKEN ?? '',
       organization: input.sonarOrganization ?? process.env.SONAR_ORG ?? '', ...fetchOptions });
     return { githubClient, sonarClient };
-  } };
+  };
+  let clients: ReturnType<typeof makeClients> | undefined;
+  return { managedRepositories, clients: () => clients ??= makeClients() };
 }
 
 interface Context {
@@ -189,12 +191,13 @@ function localReleaseFetch(fetchImpl: typeof fetch | undefined): typeof fetch {
 function analystOptions(ctx: Context, entry: ManagedWorktree): MigrationAnalystWorkflowOptions {
   const { input, pinned, credentials } = ctx;
   const githubToken = input.githubToken ?? process.env.GITHUB_TOKEN;
-  const sonarClient = input.sonarClient;
+  const { sonarClient, githubClient } = ctx.publishing?.clients() ?? {};
   return { runtime: input.runtime, repo: pinned.repo, candidate: pinned.candidate, worktreePath: entry.worktreePath,
     baselineCommit: pinned.baseRef, digestBaseline: true, credentialValues: credentials,
     ...(input.omegaRunner ? { runner: input.omegaRunner } : {}),
-    redactEvidence: text => redactSonarQubeCredential(sonarClient, input.githubClient?.redact(text) ?? text),
-    ...(input.publishPr !== false && hasAnalystMethods(sonarClient) ? { sonarClient } : {}),
+    redactEvidence: text => redactSonarQubeCredential(sonarClient ?? input.sonarClient, (githubClient ?? input.githubClient)?.redact(text) ?? text),
+    ...(hasAnalystMethods(sonarClient) ? { sonarClient } : {}),
+    ...(input.publishPr === false ? { sonarDisabled: true } : {}),
     releaseOptions: { ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}), ...(githubToken && input.publishPr !== false ? { githubToken } : {}),
       ...(input.publishPr === false ? { fetchImpl: localReleaseFetch(input.fetchImpl) } : {}) } };
 }
@@ -394,9 +397,8 @@ function recreateForEngineering(ctx: Context, entry: ManagedWorktree, options: M
     const { cwd } = await authorizeWorktree(entry.worktreePath, pinned.repo, pinned.baseRef);
     const target = upgradePublishingTarget(pinned.repo);
     const git = input.gitOps ?? defaultLifecycleGit;
-    const github = input.githubClient ?? createGitHubPrClient({ token: input.githubToken ?? process.env.GITHUB_TOKEN ?? '',
-      ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}) });
-    if (await git.remoteHead(cwd, branch, target) !== null || await github.hasPullRequestByHead({ ...target, headBranch: branch })) {
+    const github = ctx.publishing?.clients().githubClient;
+    if (!github || await git.remoteHead(cwd, branch, target) !== null || await github.hasPullRequestByHead({ ...target, headBranch: branch })) {
       throw new UpgradeRecoveryRequired();
     }
     await verifyAnalysis(options, probe);

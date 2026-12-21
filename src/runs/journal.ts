@@ -17,7 +17,10 @@ export interface RunEvent {
   repoCount: number;
 }
 
-const parseRunId = matches(/^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[a-f0-9]{8}$/, 'a generated run ID');
+const legacyRunId = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[a-f0-9]{8}$/;
+const parseRunId = matches(legacyRunId, 'a generated run ID');
+
+export function isLegacyRunId(id: string): boolean { return legacyRunId.test(id); }
 const parseEvent = record<RunEvent>({
   timestamp,
   runId: parseRunId,
@@ -45,8 +48,7 @@ export class Journal {
   static async create(cwd: string): Promise<Journal> {
     const stamp = new Date().toISOString().replaceAll(':', '-');
     const runId = `${stamp}-${randomUUID().slice(0, 8)}`;
-    const root = join(cwd, 'runs');
-    await mkdir(root, { recursive: true });
+    const root = await stateDirectory(join(cwd, 'runs'), true);
     const directory = join(root, runId);
     await mkdir(directory);
     return new Journal(runId, directory);
@@ -59,7 +61,9 @@ export class Journal {
 
   async append(command: RunEvent['command'], type: RunEvent['type'], repoCount: number): Promise<void> {
     const event: RunEvent = { timestamp: new Date().toISOString(), runId: this.runId, command, type, repoCount };
-    await appendFile(join(this.directory, EVENTS_FILE), `${JSON.stringify(event)}\n`, 'utf8');
+    const file = join(await stateDirectory(this.directory), EVENTS_FILE);
+    await stateFile(file);
+    await appendFile(file, `${JSON.stringify(event)}\n`, 'utf8');
   }
 
   /** Upgrade receipts are separate from the frozen CLI/report event stream. */
@@ -79,7 +83,9 @@ export class Journal {
   async read(): Promise<RunEvent[]> {
     let contents: string;
     try {
-      contents = await readFile(join(this.directory, EVENTS_FILE), 'utf8');
+      const file = join(await stateDirectory(this.directory), EVENTS_FILE);
+      if (!await stateFile(file)) throw new Error('Legacy journal is missing');
+      contents = await readFile(file, 'utf8');
     } catch (error) {
       throw new Error(`Could not read events for run ${this.runId}`, { cause: error });
     }
@@ -92,6 +98,8 @@ export class Journal {
   }
 
   async writeReport(contents: string): Promise<void> {
-    await writeFile(join(this.directory, 'morning-report.md'), contents, 'utf8');
+    const file = join(await stateDirectory(this.directory), 'morning-report.md');
+    await stateFile(file);
+    await writeFile(file, contents, 'utf8');
   }
 }

@@ -1,9 +1,11 @@
 import { lstat, open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TargetRepoConfig } from '../contracts/schemas.js';
-import { parseTestCommand } from '../engine/stage-command.js';
+import { localTestRunners, npmDisablesWorkspaces, npmScriptName, parseTestCommand, testRunnerForCommand } from '../engine/stage-command.js';
+import type { TestRunner } from '../engine/stage-command.js';
 import { isPackageName } from '../engine/upgrade-identity.js';
-import { redactSonarQubeCredential } from '../integrations/sonarqube-client.js';
+import { npmRootContext } from '../engine/npm-config.js';
+import { redactSonarQubeCredential, SonarResourceUnavailable } from '../integrations/sonarqube-client.js';
 import type { createSonarQubeClient, SonarMeasure } from '../integrations/sonarqube-client.js';
 import { cap, credentialRedactor, isSafeRelativePath, object } from './analyst-safety.js';
 import { packageReferences } from './call-site-lexer.js';
@@ -11,7 +13,7 @@ import { packageReferences } from './call-site-lexer.js';
 export { fetchReleaseContext } from './release-context.js';
 export type { ReleaseContext, ReleaseContextOptions } from './release-context.js';
 
-export type TestRunner = 'vitest' | 'jest' | 'mocha' | 'node-test' | 'unknown';
+export type { TestRunner } from '../engine/stage-command.js';
 export interface CallSite { path: string; line: number; snippet: string }
 export interface CallSiteEvidence {
   affectedFiles: string[];
@@ -28,10 +30,10 @@ export interface ScanOptions {
   maxTotalChars?: number;
   redact?: (text: string) => string;
   trackedFiles?: ReadonlySet<string>;
+  testCommand?: string;
 }
 
 const excluded = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', '.worktrees', '.nightshift', '.omega', 'runs']);
-const runnerNames = ['vitest', 'jest', 'mocha'] as const;
 const sourceFile = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
 const testFile = /(?:[.-](?:test|spec)\.[cm]?[jt]sx?$|^(?:test|spec)\.[cm]?[jt]sx?$)/i;
 
@@ -49,26 +51,37 @@ async function readBounded(path: string, maxBytes: number): Promise<string | und
 }
 
 function scriptRunner(script: string): TestRunner {
-  try {
-    const [first, ...rest] = parseTestCommand(script);
-    const argv = first === 'npx' ? rest : first === 'npm' && rest[0] === 'exec' ? rest.slice(1).filter((part) => part !== '--') : [first, ...rest];
-    const command = argv[0];
-    if (command === 'node' && argv.includes('--test')) return 'node-test';
-    return runnerNames.find((name) => name === command) ?? 'unknown';
-  } catch { return 'unknown'; }
+  try { return testRunnerForCommand(parseTestCommand(script)); }
+  catch { return 'unknown'; }
 }
 
-async function detectRunner(root: string): Promise<TestRunner> {
+export async function detectTestRunner(root: string,
+  options: Pick<ScanOptions, 'testCommand' | 'trackedFiles'> & { verifyNpmRoot?: typeof npmRootContext } = {},
+): Promise<TestRunner> {
   try {
-    const manifest = object(JSON.parse(await readBounded(join(root, 'package.json'), 262_144) ?? 'null'));
-    const script = object(manifest?.scripts)?.test;
-    if (typeof script === 'string') {
-      const segments = script.split(/&&|\|\||[;|]/);
-      const detected = new Set(segments.map(scriptRunner).filter((runner) => runner !== 'unknown'));
-      if (detected.size) return detected.size === 1 ? [...detected][0] ?? 'unknown' : 'unknown';
+    let scriptName = 'test';
+    if (options.testCommand !== undefined) {
+      const argv = parseTestCommand(options.testCommand);
+      const configured = testRunnerForCommand(argv);
+      if (configured !== 'unknown') return configured;
+      const selected = npmScriptName(argv);
+      if (!selected || (options.trackedFiles && !options.trackedFiles.has('package.json')) ||
+        !await (options.verifyNpmRoot ?? npmRootContext)(root, argv[0], npmDisablesWorkspaces(argv))) return 'unknown';
+      scriptName = selected;
     }
+    if (options.trackedFiles && !options.trackedFiles.has('package.json')) return 'unknown';
+    const manifest = object(JSON.parse(await readBounded(join(root, 'package.json'), 262_144) ?? 'null'));
+    const scripts = object(manifest?.scripts);
+    const script = scripts && Object.hasOwn(scripts, scriptName) ? scripts[scriptName] : undefined;
+    if (typeof script === 'string') {
+      // Keep quoted operators inside arguments instead of treating them as another test command.
+      const segments = script.match(/(?:"[^"]*"|'[^']*'|[^"';|&])+/g) ?? [];
+      const detected = new Set(segments.map(scriptRunner).filter((runner) => runner !== 'unknown'));
+      return detected.size === 1 ? [...detected][0] ?? 'unknown' : 'unknown';
+    }
+    if (scriptName !== 'test') return 'unknown';
     const dependencies = { ...object(manifest?.dependencies), ...object(manifest?.devDependencies) };
-    const declared = runnerNames.filter((name) => Object.hasOwn(dependencies, name));
+    const declared = localTestRunners.filter((name) => Object.hasOwn(dependencies, name));
     return declared.length === 1 ? declared[0] ?? 'unknown' : 'unknown';
   } catch { return 'unknown'; }
 }
@@ -96,7 +109,7 @@ export async function scanPackageCallSites(worktreePath: string, packageName: st
   let remaining = cap(options.maxTotalChars, 12_000, 40_000);
   const redactEnvironment = credentialRedactor();
   const redact = (text: string) => redactEnvironment(options.redact?.(text) ?? text);
-  const testRunner = !options.trackedFiles || options.trackedFiles.has('package.json') ? await detectRunner(worktreePath) : 'unknown';
+  const testRunner = await detectTestRunner(worktreePath, options);
   const result: CallSiteEvidence = { affectedFiles: [], callSites: [], testFiles: [], testRunner, truncated: false };
   let scanned = 0;
   try {
@@ -128,12 +141,12 @@ export type AnalystSonarClient = Pick<ReturnType<typeof createSonarQubeClient>, 
 const metrics = ['bugs', 'vulnerabilities', 'security_hotspots', 'complexity'];
 
 function metricNotes(measures: SonarMeasure[]): string[] {
-  const values = new Map(measures.map(({ metric, value }) => [metric, value]));
-  if (!metrics.some((metric) => values.get(metric) !== undefined)) return ['SonarQube baseline measures are unavailable.'];
-  return metrics.map((metric) => {
-    const value = values.get(metric);
-    return `SonarQube project ${metric}: ${value !== undefined && /^\d{1,16}(?:\.\d{1,8})?$/.test(value) ? value : 'unavailable'}.`;
-  });
+  const values = new Map<string, string>();
+  for (const { metric, value } of measures) {
+    if (value !== undefined && /^\d{1,16}(?:\.\d{1,8})?$/.test(value)) values.set(metric, value);
+  }
+  return metrics.some(metric => values.has(metric))
+    ? metrics.map(metric => `SonarQube project ${metric}: ${values.get(metric) ?? 'unavailable'}.`) : [];
 }
 
 export async function collectSonarRiskNotes(repo: TargetRepoConfig, affectedFiles: string[], sonarClient?: AnalystSonarClient,
@@ -143,9 +156,14 @@ export async function collectSonarRiskNotes(repo: TargetRepoConfig, affectedFile
   const redact = (text: string) => redactEnvironment(redactSonarQubeCredential(sonarClient, redactInput?.(text) ?? text));
   const files = [...new Set(affectedFiles.filter(isSafeRelativePath))].sort((a, b) => a.localeCompare(b, 'en')).slice(0, 50);
   const notes: string[] = [];
+  let hasBaseline = false;
   try {
-    notes.push(...metricNotes(await sonarClient.getProjectMeasures(repo.sonarProjectKey, { branch: repo.baseBranch, metrics: [...metrics] })));
-  } catch { notes.push('SonarQube baseline measures are unavailable.'); }
+    const measures = metricNotes(await sonarClient.getProjectMeasures(repo.sonarProjectKey, { branch: repo.baseBranch, metrics: [...metrics] }));
+    hasBaseline = measures.length > 0;
+    notes.push(...(hasBaseline ? measures : ['SonarQube baseline measures are unavailable.']));
+  } catch (error) {
+    notes.push(error instanceof SonarResourceUnavailable ? 'SonarQube baseline analysis is unavailable.' : 'SonarQube baseline measures request failed.');
+  }
   if (!files.length) return notes;
   try {
     const issues = await sonarClient.getProjectIssues(repo.sonarProjectKey, { branch: repo.baseBranch, filePaths: files, maxItems: 25 });
@@ -153,7 +171,11 @@ export async function collectSonarRiskNotes(repo: TargetRepoConfig, affectedFile
     const findings = issues.filter(({ component }) => paths.has(component)).map(({ component, line, rule, severity, message }) =>
       redact(`SonarQube file finding ${component.slice(repo.sonarProjectKey.length + 1)}:${line ?? '?'} ${severity ?? 'unrated'} ${rule}: ${message}`).slice(0, 450));
     notes.push(...findings.sort((a, b) => a.localeCompare(b, 'en')).slice(0, 25));
-    if (!findings.length) notes.push('SonarQube returned no open findings for the selected files.');
-  } catch { notes.push('SonarQube file findings are unavailable.'); }
+    if (!findings.length) notes.push(hasBaseline && !issues.length
+      ? 'SonarQube returned no open findings for the selected files.'
+      : 'No matching file findings could be verified; this does not establish zero risk.');
+  } catch (error) {
+    notes.push(error instanceof SonarResourceUnavailable ? 'SonarQube file analysis is unavailable.' : 'SonarQube file findings request failed.');
+  }
   return notes;
 }

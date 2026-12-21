@@ -34,14 +34,20 @@ Set `NIGHTSHIFT_LLM_BASE_URL`, `NIGHTSHIFT_LLM_MODEL`, and `NIGHTSHIFT_LLM_API_K
 
 | Command | What it does |
 | --- | --- |
-| `npm start -- doctor` | Validate local prerequisites. |
-| `npm start -- doctor --live` | Run configured remote prerequisite checks. |
+| `npm start -- doctor` | Check local prerequisites without contacting remote services. |
+| `npm start -- doctor --live` | Also check SonarQube authentication and configured project access. |
 | `npm start -- discover --json` | List discovered candidates as JSON. |
 | `npm start -- run` | Run one discovery and upgrade pass. |
 | `npm start -- run --local-only` | Run a pass without publishing PRs. |
 | `npm start -- run --duration 6h --interval 15m` | Run successive passes for up to six hours. |
 | `npm start -- resume <runId>` | Reconcile an interrupted pass, or the last pass of an overnight run. |
 | `npm start -- report [<runId>]` | Write Markdown, HTML, and JSON reports. Omit the ID for the latest shift, or supply an overnight ID to regenerate that aggregate report. |
+
+Doctor marks checks it cannot prove as `UNVERIFIED`. A readable lockfile does not prove a clean `npm ci`; a matching Git remote does not prove push access. Doctor does not run target tests or send a repair or model request. Publishing runs require `GITHUB_TOKEN`, `SONAR_TOKEN`, and `SONAR_ORG` before discovery. Local-only and dry-run commands do not require those settings.
+
+NightShift verifies npm test scripts only when npm resolves the checkout’s root package. Workspace-selected or ambiguous commands are reported as `UNVERIFIED` in doctor and are not run by the stage verifier. `workspaces=false` disables the all-workspaces setting; it does not cancel a separate workspace selector. Pass test-runner flags after npm’s `--` separator.
+
+Keep TLS certificate verification enabled for live operations. Remove a `NODE_TLS_REJECT_UNAUTHORIZED=0` override from the environment that launches NightShift and reopen that session. If doctor reports that npm TLS is disabled, remove the effective `strict-ssl=false` or `npm_config_strict_ssl=false` override, or set it to `true` in the affected scope. Offline doctor remains available.
 
 Use a single-pass `--dry-run` to inspect the queue without starting upgrades; `--duration` cannot be combined with `--dry-run`. Overnight durations accept whole seconds, minutes, or hours (`90s`, `30m`, `6h`), up to `24h`. The interval defaults to `15m`, and waits are capped at the remaining shift time. NightShift stops admitting new upgrades with less than five minutes left, but lets the current candidate reach a safe boundary. Ctrl+C requests the same graceful stop. Three consecutive infrastructure failures at the pass level stop the shift and produce a report with a nonzero exit status. An uncertain checkout stops scheduling immediately and remains available for recovery.
 

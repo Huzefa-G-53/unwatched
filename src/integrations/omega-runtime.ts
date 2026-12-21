@@ -6,6 +6,7 @@ import { ChatCompletionsCompatibleProvider, createWorkflowCheckpointer } from '@
 import { FileMemoryStore } from '@future-agi/omega-memory';
 import { createOmega, runAgent } from '@future-agi/omega-sdk';
 import type { AppConfig } from '../config/loader.js';
+import { requireSafeTls } from '../config/tls-policy.js';
 import { httpUrl } from '../contracts/validation.js';
 import { AtomicOmegaToolJournal } from './omega-tool-journal.js';
 import { CheckedOmegaRunStore } from './omega-checkpoints.js';
@@ -18,7 +19,10 @@ const PROVIDER_ID = 'nightshift-llm';
 const LIVE_TIMEOUT_MS = 20_000;
 const LIVE_PROMPT = 'Reply with exactly: OK';
 
-const noRedirectFetch: typeof fetch = (input, init) => fetch(input, { ...init, redirect: 'error' });
+const noRedirectFetch: typeof fetch = async (input, init) => {
+  requireSafeTls();
+  return fetch(input, { ...init, redirect: 'error' });
+};
 
 async function ensureWritable(directory: string): Promise<void> {
   await stateDirectory(directory, true);

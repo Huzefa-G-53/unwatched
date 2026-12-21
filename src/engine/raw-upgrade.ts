@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { UpgradeCandidate } from '../contracts/schemas.js';
 import type { ProcessResult } from './process-runner.js';
 import { runCommand } from './process-runner.js';
+import { npmInspectionEnv, requireSafeNpm } from './npm-config.js';
 import { isPackageName, upgradeDifference } from './upgrade-identity.js';
 
 type JsonObject = Record<string, unknown>;
@@ -45,9 +46,13 @@ function formatManifest(manifest: JsonObject, source: string): string {
   return source.endsWith('\n') ? result + newline : result;
 }
 
-export const installRawDependencies: Installer = (cwd, onSpawn) => runCommand('npm', ['install', '--ignore-scripts'], {
-  cwd, timeoutMs: 300_000, ...(onSpawn ? { onSpawn } : {}),
-});
+export const installRawDependencies: Installer = async (cwd, onSpawn) => {
+  const env = npmInspectionEnv(process.env);
+  await requireSafeNpm(cwd, env);
+  return runCommand('npm', ['install', '--ignore-scripts', '--strict-ssl=true'], {
+    cwd, env, timeoutMs: 300_000, ...(onSpawn ? { onSpawn } : {}),
+  });
+};
 
 export async function applyRawUpgrade(worktreePath: string, candidate: UpgradeCandidate, installer: Installer = installRawDependencies): Promise<ProcessResult> {
   const { packageName, currentVersion, targetVersion } = candidate;

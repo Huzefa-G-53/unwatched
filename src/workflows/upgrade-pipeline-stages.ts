@@ -3,7 +3,9 @@ import { isCommit, object } from '../agents/analyst-safety.js';
 import { checkoutFingerprint } from '../agents/engineer-audit.js';
 import { analystEvidenceNormalizer, analystRedactor, baselineEvidenceNormalizer, MigrationAnalystError } from '../agents/migration-analyst.js';
 import type { EngineeringResult } from '../agents/migration-engineer.js';
+import { isMochaProbeCommand } from '../engine/mocha-probe.js';
 import { extractExecutedTestCount } from '../engine/test-count.js';
+import type { CommandArgs } from '../engine/stage-command.js';
 import { baselineExecutionIncomplete, readStageAOutput, runStageA } from '../engine/stage-runner.js';
 import type { BaselineExperiment } from '../engine/stage-runner.js';
 import { parseMigrationPlan, parseProbeManifest } from '../contracts/schemas.js';
@@ -60,10 +62,12 @@ export async function restoreAnalyst(data: Record<string, unknown>, options: Mig
   if (probe && (probe.idempotencyKey !== plan.idempotencyKey || !Array.isArray(args) || !args.every(arg => typeof arg === 'string') ||
     typeof args[0] !== 'string' || args.at(-1) !== probe.probeFilePath)) throw new UpgradeRecoveryRequired();
   const count = baseline.existingTestCount;
+  const argv: CommandArgs | undefined = probe && Array.isArray(args) && typeof args[0] === 'string' ? [args[0], ...args.slice(1)] : undefined;
   return { status: 'BASELINE_PASS', plan, baseline: { result, testCommand: options.repo.testCommand, normalizedOutput: baseline.normalizedOutput,
     normalizeEvidence: baselineEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken), true),
     normalizeDiagnosticEvidence: analystEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken)),
-    ...(probe && Array.isArray(args) && typeof args[0] === 'string' ? { probeCommandArgs: [args[0], ...args.slice(1)] } : {}),
+    ...(argv ? { probeCommandArgs: argv } : {}),
+    ...(probe && isMochaProbeCommand(argv) ? { probeTestCaseNames: probe.testCaseNames } : {}),
     ...(typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? { existingTestCount: count } : {}) }, ...(probe ? { probe } : {}) };
 }
 

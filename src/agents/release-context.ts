@@ -1,3 +1,4 @@
+import { requireSafeTls } from '../config/tls-policy.js';
 import { upgradeDifference, isPackageName } from '../engine/upgrade-identity.js';
 import { cap, credentialRedactor, isCommit, object } from './analyst-safety.js';
 
@@ -50,6 +51,7 @@ async function boundedBody(response: Response, limit: number): Promise<string> {
 
 function createRequest({ fetchImpl = fetch, githubToken, timeoutMs }: ReleaseContextOptions): Request {
   return async (url, accept = 'application/json', limit = 2_000_000) => {
+    requireSafeTls();
     if (![registry, githubApi].includes(url.origin) || url.username || url.password) throw new Error(unavailable);
     const headers = new Headers({ Accept: accept });
     if (githubToken && url.origin === githubApi) headers.set('Authorization', `Bearer ${githubToken}`);

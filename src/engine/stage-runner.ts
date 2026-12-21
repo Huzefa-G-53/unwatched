@@ -2,12 +2,13 @@ import { performance } from 'node:perf_hooks';
 import { stripVTControlCharacters } from 'node:util';
 import { parseStageExperimentResult } from '../contracts/schemas.js';
 import type { StageExperimentResult, TargetRepoConfig, UpgradeCandidate } from '../contracts/schemas.js';
+import { isMochaProbeCommand, isMochaProbeLauncher, mochaProbePassed, stableMochaProbeOutput } from './mocha-probe.js';
 import { computeNormalizedDiff, normalizeOutput } from './normalizer.js';
 import type { ProcessResult } from './process-runner.js';
 import { ProcessTerminationUnconfirmed } from './process-tree.js';
 import { applyRawUpgrade, hasBuildScript } from './raw-upgrade.js';
 import type { Installer } from './raw-upgrade.js';
-import { parseTestCommand, passed, runStageCommand } from './stage-command.js';
+import { parseTestCommand, passed, runStageCommand, UnsupportedNpmContext } from './stage-command.js';
 import type { CommandArgs } from './stage-command.js';
 
 export { applyRawUpgrade, parseTestCommand };
@@ -18,6 +19,8 @@ export interface BaselineExperiment {
   testCommand: string;
   existingTestCount?: number | null;
   probeCommandArgs?: CommandArgs;
+  /** Required named cases for an isolated Mocha probe, derived from the locked manifest on restore. */
+  probeTestCaseNames?: readonly string[];
   /** Use the same raw-output policy for this baseline and subsequent comparisons. */
   normalizeEvidence?: (output: string, worktreePath: string) => string;
   /** Optional model-facing normalization, held only with the in-process observation. */
@@ -34,7 +37,7 @@ export function baselineExecutionIncomplete(experiment: BaselineExperiment): boo
 export function readStageAOutput(experiment: BaselineExperiment, cwd: string, normalize: NonNullable<BaselineExperiment['normalizeEvidence']>) {
   const [existing, probe] = baselineChecks.get(experiment) ?? [];
   if (!existing) return undefined;
-  const normalizedProbe = probe ? normalizedCapture('probe', probe, cwd, normalize) : '';
+  const normalizedProbe = probe ? normalizedProbeCapture(probe, cwd, experiment.probeCommandArgs, normalize) : '';
   const normalizedSuite = normalizedCapture('existing tests', existing, cwd, normalize);
   return { suiteStdout: existing.stdout, suiteStderr: existing.stderr, probeStdout: probe?.stdout ?? '', normalizedProbe,
     normalizedOutput: probe ? `${normalizedSuite}\n${normalizedProbe}` : normalizedSuite };
@@ -81,7 +84,8 @@ async function capture(cwd: string, argv: CommandArgs): Promise<ProcessResult> {
     return await runStageCommand(cwd, argv);
   } catch (error) {
     if (error instanceof ProcessTerminationUnconfirmed) throw error;
-    return { stdout: '', stderr: 'Unable to launch command', exitCode: null, timedOut: false, durationMs: performance.now() - start };
+    return { stdout: '', stderr: error instanceof UnsupportedNpmContext ? error.message : 'Unable to launch command',
+      exitCode: null, timedOut: false, durationMs: performance.now() - start };
   }
 }
 
@@ -90,8 +94,14 @@ function normalizedCapture(label: string, result: ProcessResult, cwd: string,
   return normalize(`[${label}: stdout]\n${result.stdout}\n[${label}: stderr]\n${result.stderr}`, cwd);
 }
 
+function normalizedProbeCapture(result: ProcessResult, cwd: string, probe: CommandArgs | undefined,
+  normalize?: BaselineExperiment['normalizeEvidence']): string {
+  const observed = isMochaProbeCommand(probe) ? { ...result, stdout: stableMochaProbeOutput(result.stdout, cwd) } : result;
+  return normalizedCapture('probe', observed, cwd, normalize);
+}
+
 async function testEvidence(cwd: string, tests: CommandArgs, probe?: CommandArgs, normalize?: BaselineExperiment['normalizeEvidence'],
-  verifyBoundary?: VerifyBoundary): Promise<TestEvidence> {
+  verifyBoundary?: VerifyBoundary, probeTestCaseNames?: readonly string[]): Promise<TestEvidence> {
   const existing = await capture(cwd, tests);
   const normalized = normalizedCapture('existing tests', existing, cwd, normalize);
   if (!probe) {
@@ -103,8 +113,10 @@ async function testEvidence(cwd: string, tests: CommandArgs, probe?: CommandArgs
   }
   const observed = await capture(cwd, probe);
   return {
-    checks: [existing, observed], existingTestsPassed: passed(existing), probeTestsPassed: passed(observed),
-    normalizedOutput: `${normalized}\n${normalizedCapture('probe', observed, cwd, normalize)}`,
+    checks: [existing, observed], existingTestsPassed: passed(existing), probeTestsPassed: passed(observed)
+      && (!isMochaProbeCommand(probe) || (isMochaProbeLauncher(probe)
+        && mochaProbePassed(observed.stdout, cwd, probe.at(-1) ?? '', probeTestCaseNames ?? []))),
+    normalizedOutput: `${normalized}\n${normalizedProbeCapture(observed, cwd, probe, normalize)}`,
   };
 }
 
@@ -114,16 +126,19 @@ function result(stage: StageExperimentResult['stage'], classification: Classific
     normalizedDiffSummary: summary, durationMs: performance.now() - start });
 }
 
-export async function runStageA(worktreePath: string, repo: TargetRepoConfig, probeCommandArgs?: CommandArgs): Promise<BaselineExperiment> {
+export async function runStageA(worktreePath: string, repo: TargetRepoConfig, probeCommandArgs?: CommandArgs,
+  probeTestCaseNames?: readonly string[]): Promise<BaselineExperiment> {
   const start = performance.now();
   const probe: CommandArgs | undefined = probeCommandArgs && [...probeCommandArgs];
-  const evidence = await testEvidence(worktreePath, parseTestCommand(repo.testCommand), probe);
+  const names = probeTestCaseNames && [...probeTestCaseNames];
+  const evidence = await testEvidence(worktreePath, parseTestCommand(repo.testCommand), probe, undefined, undefined, names);
   const success = evidence.existingTestsPassed && evidence.probeTestsPassed;
   const experiment: BaselineExperiment = {
     result: result('ORIGINAL', success ? 'BASELINE_PASS' : 'BASELINE_FAIL', start, 'Baseline captured',
       evidence.existingTestsPassed, evidence.probeTestsPassed),
     normalizedOutput: evidence.normalizedOutput, testCommand: repo.testCommand,
     ...(probe ? { probeCommandArgs: probe } : {}),
+    ...(names ? { probeTestCaseNames: names } : {}),
   };
   baselineChecks.set(experiment, evidence.checks);
   return experiment;
@@ -146,7 +161,7 @@ function classify(evidence: TestEvidence, identical: boolean): Classification {
     || output.some((text) => matchesDiagnostic(text, runtimeError, runtimeErrorPrefix))) {
     return 'RUNTIME_CRASH';
   }
-  return failed.length || !identical ? 'BEHAVIORAL_REGRESSION' : 'CLEAN_UPGRADE';
+  return failed.length || !evidence.probeTestsPassed || !identical ? 'BEHAVIORAL_REGRESSION' : 'CLEAN_UPGRADE';
 }
 
 async function checkUpgrade(stage: UpgradeStage, cwd: string, repo: TargetRepoConfig, baseline: BaselineExperiment,
@@ -170,13 +185,14 @@ async function checkUpgrade(stage: UpgradeStage, cwd: string, repo: TargetRepoCo
   if (build && verifyBoundary && !await verifyBoundary()) {
     return result(stage, 'RUNTIME_CRASH', start, 'Checkout changed after build verification');
   }
-  const evidence = await testEvidence(cwd, parseTestCommand(repo.testCommand), probe, baseline.normalizeEvidence, verifyBoundary);
+  const evidence = await testEvidence(cwd, parseTestCommand(repo.testCommand), probe, baseline.normalizeEvidence, verifyBoundary, baseline.probeTestCaseNames);
   if (evidence.boundaryChanged) return result(stage, 'RUNTIME_CRASH', start, 'Checkout changed after existing-suite verification');
   const diff = computeNormalizedDiff(baseline.normalizedOutput, evidence.normalizedOutput);
   const observed = result(stage, classify(evidence, diff.identical), start, diff.summary,
     evidence.existingTestsPassed, evidence.probeTestsPassed);
   const diagnostics = baseline.normalizeDiagnosticEvidence
-    ? evidence.checks.map((check, index) => normalizedCapture(index === 0 ? 'existing tests' : 'probe', check, cwd, baseline.normalizeDiagnosticEvidence)).join('\n')
+    ? evidence.checks.map((check, index) => index === 0 ? normalizedCapture('existing tests', check, cwd, baseline.normalizeDiagnosticEvidence)
+      : normalizedProbeCapture(check, cwd, probe, baseline.normalizeDiagnosticEvidence)).join('\n')
     : evidence.normalizedOutput;
   upgradeEvidence.set(observed, { suiteStdout: evidence.checks[0]?.stdout, suiteStderr: evidence.checks[0]?.stderr,
     normalizedOutput: diagnostics, executionIncomplete: evidence.checks.some(({ exitCode, timedOut }) => exitCode === null || timedOut) });

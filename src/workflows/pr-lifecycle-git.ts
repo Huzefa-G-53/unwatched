@@ -17,9 +17,10 @@ function validateRemote(value: string, target: GitHubRepository) {
   if (url?.origin !== 'https://github.com' || url.username || url.password || url.search || url.hash
     || ![expected, `${expected}.git`].includes(url.pathname.toLowerCase())) throw new Error('Unapproved GitHub origin');
 }
-async function origin(cwd: string, target: GitHubRepository) {
-  const fetch = (await engineerGit(cwd, 'remote', 'get-url', '--all', 'origin')).trim();
-  const push = (await engineerGit(cwd, 'remote', 'get-url', '--push', '--all', 'origin')).trim();
+/** Inspect the configured fetch and push URLs without contacting origin. */
+export async function assertPublishingOrigin(cwd: string, target: GitHubRepository, readGit = engineerGit): Promise<void> {
+  const fetch = (await readGit(cwd, 'remote', 'get-url', '--all', 'origin')).trim();
+  const push = (await readGit(cwd, 'remote', 'get-url', '--push', '--all', 'origin')).trim();
   if (fetch.includes('\n') || push.includes('\n')) throw new Error('Ambiguous GitHub origin');
   validateRemote(fetch, target);
   validateRemote(push, target);
@@ -33,9 +34,9 @@ export async function readRemoteHead(cwd: string, branch: string): Promise<strin
   return head;
 }
 export const defaultLifecycleGit: LifecycleGitOps = {
-  async remoteHead(cwd, branch, target) { await origin(cwd, target); return readRemoteHead(cwd, branch); },
+  async remoteHead(cwd, branch, target) { await assertPublishingOrigin(cwd, target); return readRemoteHead(cwd, branch); },
   async push(cwd, branch, head, target) {
-    await origin(cwd, target);
+    await assertPublishingOrigin(cwd, target);
     await engineerGit(cwd, '-c', 'http.followRedirects=false', '-c', 'core.hooksPath=/dev/null', 'push', 'origin', `${head}:refs/heads/${branch}`);
   },
   async commit(cwd) {

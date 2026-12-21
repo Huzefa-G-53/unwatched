@@ -2,26 +2,26 @@ import { lstat, mkdir, open, readdir, realpath } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { resolveSafeProbePath } from '../engine/probe-lock.js';
 import { runCommand, sanitizeChildEnv } from '../engine/process-runner.js';
+import { localRunnerEntry } from '../engine/stage-command.js';
 import type { CommandArgs } from '../engine/stage-command.js';
+import { mochaProbeProgram } from '../engine/mocha-probe.js';
 import type { TestRunner } from './analyst-context.js';
 import { MigrationAnalystError } from './analyst-errors.js';
-import { inside, isCommit, isMissing, sha256 } from './analyst-safety.js';
+import { isCommit, isMissing, sha256 } from './analyst-safety.js';
+
+export { localRunnerEntry } from '../engine/stage-command.js';
 
 const probeDirectory = '.nightshift/probes';
 const localRunners = {
-  vitest: ['node_modules/vitest/vitest.mjs', 'run'],
-  jest: ['node_modules/jest/bin/jest.js', '--runInBand', '--runTestsByPath'],
-  mocha: ['node_modules/mocha/bin/mocha.js', '--reporter', 'spec'],
+  vitest: ['run'],
+  jest: ['--runInBand', '--runTestsByPath'],
 } as const;
 
 export async function probeCommand(root: string, runner: Exclude<TestRunner, 'unknown'>, path: string): Promise<CommandArgs> {
   if (runner === 'node-test') return [process.execPath, '--test', '--test-reporter=tap', path];
-  const [entry, ...flags] = localRunners[runner];
   try {
-    const real = await realpath(join(root, entry));
-    const modules = join(await realpath(root), 'node_modules');
-    if (!inside(modules, real) || !(await lstat(real)).isFile()) throw new Error();
-    return [process.execPath, entry, ...flags, path];
+    if (runner === 'mocha') return [process.execPath, '-e', mochaProbeProgram, await localRunnerEntry(root, 'mocha-probe'), path];
+    return [process.execPath, await localRunnerEntry(root, runner), ...localRunners[runner], path];
   } catch { throw new MigrationAnalystError('PROBE_SETUP'); }
 }
 

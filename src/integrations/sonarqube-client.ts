@@ -1,3 +1,4 @@
+import { requireSafeTls } from '../config/tls-policy.js';
 import { readBoundedJson } from './bounded-json.js';
 
 export interface SonarQubeClientOptions {
@@ -151,8 +152,11 @@ function requestError(signal: AbortSignal, error: unknown): Error {
     ? 'SonarQube request timed out' : 'SonarQube request failed');
 }
 
+export class SonarResourceUnavailable extends Error {}
+
 function requestJson(base: URL, token: string | undefined, fetchImpl: typeof fetch) {
   return async (endpoint: string, params = new URLSearchParams(), parent?: AbortSignal): Promise<unknown> => {
+    requireSafeTls();
     const url = new URL(endpoint.slice(1), base);
     url.search = params.toString();
     const headers = new Headers({ Accept: 'application/json' });
@@ -166,6 +170,7 @@ function requestJson(base: URL, token: string | undefined, fetchImpl: typeof fet
       throw requestError(signal, error);
     }
     if (response.status === 401 || response.status === 403) throw new Error('SonarQube authentication or authorization failed');
+    if (response.status === 404) throw new SonarResourceUnavailable('SonarQube request failed (HTTP 404)');
     if (!response.ok) throw new Error(`SonarQube request failed (HTTP ${response.status})`);
     try {
       return await readBoundedJson(response);

@@ -27,6 +27,11 @@ export interface AppConfig extends GuardianConfig {
   omegaStateDir: string;
 }
 
+export function missingPublishingSettings(config: Pick<AppConfig, 'githubToken' | 'sonarToken' | 'sonarOrg'>): string[] {
+  const settings = { GITHUB_TOKEN: config.githubToken, SONAR_TOKEN: config.sonarToken, SONAR_ORG: config.sonarOrg };
+  return Object.entries(settings).filter(([, value]) => !value?.trim()).map(([key]) => key);
+}
+
 export interface LoadConfigOptions {
   cwd?: string;
   dryRun?: boolean;

@@ -4,6 +4,7 @@ import { dirname, join, relative } from 'node:path';
 import { defineWorkflow, toolStep } from '@future-agi/omega-core';
 import type { JsonObject, ToolDefinition } from '@future-agi/omega-core';
 import { parseMigrationPlan, parseProbeManifest, parseStageExperimentResult } from '../contracts/schemas.js';
+import { isMochaProbeCommand } from '../engine/mocha-probe.js';
 import { resolveSafeProbePath, verifyProbeLock } from '../engine/probe-lock.js';
 import { getOmegaCheckpointFile, measureOmegaUsage, omegaUsageObserver, parseTokenUsage } from '../integrations/omega-runtime.js';
 import { baselineEvidenceNormalizer, analystRedactor, generateBehavioralProbe, MigrationAnalystError, runMigrationAnalysis, validateAnalystInputs } from '../agents/migration-analyst.js';
@@ -137,6 +138,7 @@ async function restoreProbe(options: MigrationAnalystWorkflowOptions, archive: s
   const argv = [args[0], ...args.slice(1)] as const;
   return { status: 'passed', probeManifest: manifest, stageAResult: result, probeCommandArgs: argv,
     baseline: { result, normalizedOutput: probe.normalizedOutput, testCommand: probe.testCommand, probeCommandArgs: argv,
+      ...(isMochaProbeCommand(argv) ? { probeTestCaseNames: manifest.testCaseNames } : {}),
       normalizeEvidence: baselineEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken), options.digestBaseline),
       ...(typeof probe.existingTestCount === 'number' && Number.isSafeInteger(probe.existingTestCount) && probe.existingTestCount >= 0
         ? { existingTestCount: probe.existingTestCount } : {}) } };

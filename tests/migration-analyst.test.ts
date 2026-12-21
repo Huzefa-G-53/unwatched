@@ -282,6 +282,10 @@ describe('MigrationAnalyst 1B with native Stage A', () => {
     const other = { ...candidate, idempotencyKey: 'setup-probe-key' };
     const configured = { ...options, candidate: other, plan: { ...plan, idempotencyKey: other.idempotencyKey }, runner };
     await expect(generateBehavioralProbe({ ...configured, repo: { ...options.repo, testCommand: 'nonexistent-nightshift-fixture-executable' } }))
+      .resolves.toMatchObject({ status: 'skipped', reason: 'unsupported-runner' });
+    expect(runner).toHaveBeenCalledOnce();
+    const missingNode = join(options.worktreePath, 'nonexistent', process.platform === 'win32' ? 'node.exe' : 'node');
+    await expect(generateBehavioralProbe({ ...configured, repo: { ...options.repo, testCommand: `"${missingNode}" --test` } }))
       .rejects.toMatchObject({ code: 'PROBE_SETUP' });
     await put('source.mjs', 'unexpected tracked change', options.worktreePath);
     await expect(generateBehavioralProbe(configured)).rejects.toMatchObject({ code: 'BASELINE_CHANGED' });

@@ -1,3 +1,4 @@
+import { requireSafeTls, UnsafeTlsConfiguration } from '../config/tls-policy.js';
 import { runCommand, sanitizeChildEnv } from '../engine/process-runner.js';
 import type { CommandRunner, ProcessResult } from '../engine/process-runner.js';
 import { ProcessTerminationUnconfirmed, terminateProcessTree } from '../engine/process-tree.js';
@@ -70,6 +71,7 @@ function classifyExit(result: ProcessResult): TirionRepairResult['kind'] {
 export async function runTirionRepair({ worktreePath, prompt, executor = runCommand, timeoutMs = 600_000,
   env = process.env, credentialValues, onSpawn }: TirionRepairOptions): Promise<TirionRepairResult> {
   try {
+    requireSafeTls(env);
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) throw new Error();
     const redact = repairRedactor(env, credentialValues);
     // The process runner owns the deadline and tree cleanup. The CLI deadline is a later backstop.
@@ -103,6 +105,6 @@ export async function runTirionRepair({ worktreePath, prompt, executor = runComm
   } catch (error) {
     if (error instanceof ProcessTerminationUnconfirmed) throw error;
     await shiftEvents.getStore()?.('TIRION_ATTEMPT', { durationMs: 0, exitCode: null, kind: 'launch-failed' });
-    return { kind: 'launch-failed', exitCode: null, timedOut: false, durationMs: 0, stdout: '', stderr: 'Unable to launch headless Tirion' };
+    return { kind: 'launch-failed', exitCode: null, timedOut: false, durationMs: 0, stdout: '', stderr: error instanceof UnsafeTlsConfiguration ? error.message : 'Unable to launch headless Tirion' };
   }
 }
