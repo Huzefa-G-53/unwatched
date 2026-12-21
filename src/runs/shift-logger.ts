@@ -45,7 +45,7 @@ export async function createShiftLogger(path: string, outside: readonly string[]
   if (outside.some(root => pathInside(file, root))) throw new Error('Shift log inside managed repository');
   await stateDirectory(dirname(file), true);
   await stateFile(file);
-  const credentials = [...new Set([...secrets, process.env.GITHUB_TOKEN, process.env.SONAR_TOKEN, process.env.OMNIROUTE_API_KEY])]
+  const credentials = [...new Set([...secrets, process.env.GITHUB_TOKEN, process.env.SONAR_TOKEN, process.env.NIGHTSHIFT_LLM_API_KEY, process.env.OPENAI_API_KEY, process.env.OMNIROUTE_API_KEY])]
     .filter((secret): secret is string => Boolean(secret))
     .map(secret => ({ secret, prefixes: matchingPrefixes(secret) }));
   let tail = Promise.resolve();

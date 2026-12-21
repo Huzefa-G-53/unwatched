@@ -27,7 +27,8 @@ export interface ProcessResult {
 export type CommandRunner = (command: string, args: readonly string[], options: ProcessOptions) => Promise<ProcessResult>;
 
 export function sanitizeChildEnv(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(baseEnv).filter(([name]) => !/(?:_SECRET|_TOKEN|_API_KEY)$/i.test(name)));
+  return Object.fromEntries(Object.entries(baseEnv).filter(([name]) => !(/^(?:NIGHTSHIFT_LLM_|OPENAI_|OMNIROUTE_)/i.test(name) ||
+    /(?:_SECRET|_TOKEN|_API_KEY)$/i.test(name))));
 }
 
 function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {

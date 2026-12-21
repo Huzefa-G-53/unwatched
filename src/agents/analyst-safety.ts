@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, relative, sep } from 'node:path';
 
-const credentialNames = new Set(['GITHUB_TOKEN', 'SONAR_TOKEN', 'OMNIROUTE_API_KEY']);
+const credentialNames = new Set(['GITHUB_TOKEN', 'SONAR_TOKEN', 'NIGHTSHIFT_LLM_API_KEY', 'OPENAI_API_KEY', 'OMNIROUTE_API_KEY']);
 
 export function credentialRedactor(extra: readonly (string | undefined)[] = []): (text: string) => string {
   const secrets = [...new Set([...extra, ...Object.entries(process.env)

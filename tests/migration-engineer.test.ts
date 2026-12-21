@@ -85,8 +85,8 @@ async function fix(input: MigrationEngineeringInput, text = '// fixed') {
 }
 
 function runtimeAt(root: string) {
-  return createOmegaRuntime({ omegaStateDir: join(root, 'omega'), omnirouteApiKey: secret,
-    omnirouteModel: undefined, omnirouteBaseUrl: undefined });
+  return createOmegaRuntime({ omegaStateDir: join(root, 'omega'), nightshiftLlmApiKey: secret,
+    nightshiftLlmModel: undefined, nightshiftLlmBaseUrl: undefined });
 }
 
 describe('Stage 3B offline fixture worktrees', () => {
@@ -339,7 +339,12 @@ describe('Stage 3B offline fixture worktrees', () => {
     expect(await runMigrationEngineerWorkflow(interruptedInput, await runtimeAt(root))).toMatchObject({ status: 'RECOVERY_REQUIRED' });
     expect(await readFile(join(input.worktreePath, 'app.mjs'), 'utf8')).toContain('half-written');
     await writeFile(marker, JSON.stringify({ ...old, ownerPid }));
+    if (process.platform === 'win32') {
+      expect(await runMigrationEngineerWorkflow(interruptedInput, await runtimeAt(root))).toMatchObject({ status: 'RECOVERY_REQUIRED' });
+      expect(await readFile(join(input.worktreePath, 'app.mjs'), 'utf8')).toContain('half-written');
+    }
     const resume = { ...interruptedInput, executor: recovered.options.executor,
+      confirmWriterTreeStopped: async (owner: number, child: number) => owner === ownerPid && child === childPid,
       installer: async () => { throw stop; } };
     expect(await runMigrationEngineerWorkflow(resume, await runtimeAt(root)))
       .toMatchObject({ status: 'REPAIRED', attempts: 1, recoveredRegressionAttempts: [1] });
@@ -428,13 +433,13 @@ it('checks for a saved Sonar binding without probing or exposing configuration o
 });
 
 it('uses shell-free argv, filtered env and stdin with a native child; drops overflow and bounds runtime', async () => {
-  const env = { ...process.env, GITHUB_TOKEN: secret, SONAR_TOKEN: secret, OMNIROUTE_API_KEY: secret,
+  const env = { ...process.env, GITHUB_TOKEN: secret, SONAR_TOKEN: secret, NIGHTSHIFT_LLM_API_KEY: secret,
     CUSTOM_SECRET: secret, TIRION_HOME: 'fixture-home' };
   const literal = 'literal && echo must-not-run';
   const child = `
     const fs = require('node:fs');
     console.log(JSON.stringify({ input: fs.readFileSync(0, 'utf8'), argument: process.argv[1], home: process.env.TIRION_HOME,
-      credential: process.env.GITHUB_TOKEN ?? process.env.SONAR_TOKEN ?? process.env.OMNIROUTE_API_KEY ?? process.env.CUSTOM_SECRET }));
+      credential: process.env.GITHUB_TOKEN ?? process.env.SONAR_TOKEN ?? process.env.NIGHTSHIFT_LLM_API_KEY ?? process.env.CUSTOM_SECRET }));
   `;
   const adapter: TirionExecutor = async (command, args, options) => {
     expect(command).toBe('tirion');

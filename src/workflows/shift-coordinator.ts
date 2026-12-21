@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { getOmegaCheckpointFile } from '../integrations/omega-runtime.js';
+import { captureProcessIdentity, processLiveness } from '../engine/process-identity.js';
 import { parsePackageFilter } from '../engine/upgrade-identity.js';
 import { stateDirectory } from '../integrations/state-files.js';
 import { withWorkflowLease } from './pr-lifecycle-journal.js';
@@ -64,11 +65,6 @@ async function setup(options: ShiftOptions) {
 function mark(state: ShiftRunState, timestamp: string, category: string): void {
   state.updatedAt = timestamp;
   state.timeline.push({ timestamp, runId: state.runId, category, message: category });
-}
-
-function ownerAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; }
-  catch (error) { return !(error instanceof Error && 'code' in error && error.code === 'ESRCH'); }
 }
 
 async function pipelineInput(options: ShiftOptions, setup: Setup, state: ShiftRunState, item: ShiftQueueItem, event?: ShiftEvent): Promise<UpgradePipelineInput> {
@@ -178,7 +174,7 @@ export async function runShiftPass(options: ShiftOptions, runId = randomUUID()) 
       (!only || (candidate.packageName === only.name && (only.version === undefined || candidate.targetVersion === only.version))));
     const queue: ShiftQueueItem[] = selection.slice(0, env.max).map((item, index) => ({ ...item, pipelineRunId: `${runId}-${index + 1}`, status: 'PENDING' }));
     const state: ShiftRunState = { version: 1, configBinding: env.configBinding, ignoreMemory: options.ignoreMemory ?? false,
-      runId, status: 'RUNNING', ownerPid: process.pid, startedAt, updatedAt: startedAt, mode: options.dryRun ? 'dry-run' : options.localOnly ? 'local-only' : 'publish',
+      runId, status: 'RUNNING', ownerPid: process.pid, ...await captureProcessIdentity(), startedAt, updatedAt: startedAt, mode: options.dryRun ? 'dry-run' : options.localOnly ? 'local-only' : 'publish',
       reposScanned: discovery.reposScanned, totalPasses: 1, wipCap: env.wipCap, maxRetries: env.maxRetries, queue, crashRecoveries: [], timeline: [] };
     mark(state, env.timestamp(), discovery.failures ? 'DISCOVERY_PARTIAL' : 'DISCOVERY_COMPLETED');
     await store.write(state);
@@ -194,7 +190,7 @@ export async function resumeShiftRun(options: ShiftOptions & { runId: string }) 
     const state = await store.read();
     if (!state || state.configBinding !== env.configBinding || (options.localOnly && state.mode !== 'local-only')) throw new Error('Shift configuration does not match');
     if (state.status === 'COMPLETED') return { runId: state.runId, state };
-    if (ownerAlive(state.ownerPid)) throw new Error('Shift owner is still alive');
+    if (await processLiveness(state.ownerPid, state) === 'alive') throw new Error('Shift owner is still alive');
     const item = state.queue.find(entry => entry.status === 'IN_PROGRESS');
     if (item) {
       const input = await pipelineInput(options, env, state, item);
@@ -204,7 +200,7 @@ export async function resumeShiftRun(options: ShiftOptions & { runId: string }) 
       mark(state, resumedAt, 'CRASH_RECOVERY');
       await options.event?.('CRASH_RECOVERY', { phase: phase ?? 'NO_RECEIPT' });
     }
-    state.ownerPid = process.pid;
+    Object.assign(state, { ownerPid: process.pid, ...await captureProcessIdentity() });
     await store.write(state);
     return state.mode === 'dry-run' ? complete(env, store, state) : executeQueue(options, env, store, state);
   });

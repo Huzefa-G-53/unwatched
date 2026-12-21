@@ -19,6 +19,8 @@ import type { SonarPrPollOptions } from '../integrations/sonarqube-pr-poller.js'
 import { assertStateContainsNoCredentials, stateDirectory } from '../integrations/state-files.js';
 import type { Journal } from '../runs/journal.js';
 import { runIndependentDiagnosisWorkflow, runIndependentReviewWorkflow } from './independent-reviewer.js';
+import { shiftEvents } from '../runs/shift-logger.js';
+import { restoreArchivedProbe } from './migration-analyst.js';
 import type { MigrationAnalystWorkflowOptions } from './migration-analyst.js';
 import { runMigrationEngineerWorkflow } from './migration-engineer.js';
 import { runPrLifecycleWorkflow } from './pr-lifecycle.js';
@@ -51,6 +53,7 @@ export interface UpgradePipelineInput extends Pick<PrLifecycleInput, 'runtime' |
   journal?: Journal;
   installer?: MigrationEngineeringInput['installer'];
   baselineInstaller?: MigrationEngineeringInput['installer'];
+  confirmWriterTreeStopped?: MigrationEngineeringInput['confirmWriterTreeStopped'];
   fetchImpl?: typeof fetch;
   githubClient?: PrLifecycleInput['githubClient'];
   sonarClient?: PrLifecycleInput['sonarClient'] & Partial<Pick<ReturnType<typeof createSonarQubeClient>, 'getProjectMeasures'>>;
@@ -141,7 +144,7 @@ async function context(input: UpgradePipelineInput): Promise<Context> {
   const base: UpgradePipelineResult = { runId: input.runId, candidate, repoName: repo.name, baseRef: input.baseRef, recordedAt,
     status: 'RECOVERY_REQUIRED', attemptsUsed: 0, headSha: null };
   const credentials = [...input.credentialValues ?? [], input.githubToken, input.sonarToken,
-    process.env.GITHUB_TOKEN, process.env.SONAR_TOKEN, process.env.OMNIROUTE_API_KEY].filter((v): v is string => Boolean(v));
+    process.env.GITHUB_TOKEN, process.env.SONAR_TOKEN, process.env.NIGHTSHIFT_LLM_API_KEY, process.env.OPENAI_API_KEY, process.env.OMNIROUTE_API_KEY].filter((v): v is string => Boolean(v));
   assertStateContainsNoCredentials(JSON.stringify(base), credentials);
   const receipts = await upgradeReceipts(input.runtime, [checkout, targetPath], id, binding, credentials, async phase => {
     if (phase !== 'PUBLICATION_STARTED' && phase !== 'ENGINEERING_STARTED' && phase !== 'BASELINE_PREPARED') await input.journal?.appendUpgradeMilestone(phase, [checkout, targetPath]);
@@ -383,6 +386,35 @@ async function execute(ctx: Context): Promise<UpgradePipelineResult> {
   return result.durationMs === undefined ? timed(ctx, result) : result;
 }
 
+function recreateForEngineering(ctx: Context, entry: ManagedWorktree, options: MigrationAnalystWorkflowOptions,
+  probe: MigrationEngineeringInput['probeManifest']): NonNullable<MigrationEngineeringInput['recreateInterruptedCheckout']> {
+  return async (restore, consumeRecovery) => {
+    const { pinned, input } = ctx;
+    const branch = entry.branchName;
+    const { cwd } = await authorizeWorktree(entry.worktreePath, pinned.repo, pinned.baseRef);
+    const target = upgradePublishingTarget(pinned.repo);
+    const git = input.gitOps ?? defaultLifecycleGit;
+    const github = input.githubClient ?? createGitHubPrClient({ token: input.githubToken ?? process.env.GITHUB_TOKEN ?? '',
+      ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}) });
+    if (await git.remoteHead(cwd, branch, target) !== null || await github.hasPullRequestByHead({ ...target, headBranch: branch })) {
+      throw new UpgradeRecoveryRequired();
+    }
+    await verifyAnalysis(options, probe);
+    await removePinnedWorktree(pinned, pinned.baseRef, async path => {
+      const authorized = await authorizeWorktree(path, pinned.repo, pinned.baseRef);
+      if (authorized.cwd !== cwd || (await revision(cwd, branch)).head !== pinned.baseRef ||
+        await git.remoteHead(cwd, branch, target) !== null) return false;
+      await consumeRecovery();
+      return true;
+    });
+    const fresh = await acquirePinnedWorktree(pinned);
+    if (fresh.worktreePath !== cwd || fresh.branchName !== branch) throw new UpgradeRecoveryRequired();
+    if (probe) await restoreArchivedProbe(options, probe);
+    await restore(cwd);
+    await shiftEvents.getStore()?.('WORKTREE_RECREATED');
+  };
+}
+
 type Followup = { phase: 'review' | 'diagnosis' | 'finalize'; run: () => Promise<() => Promise<UpgradePipelineResult>> };
 
 async function executeEngineering(ctx: Context, entry: ManagedWorktree,
@@ -398,7 +430,9 @@ async function executeEngineering(ctx: Context, entry: ManagedWorktree,
   const redact = reviewRedactor({ ...options, migrationPlan: plan }, input.runtime);
   const engineeringInput: MigrationEngineeringInput = { ...options, migrationPlan: plan, baseline, baseRef: pinned.baseRef,
     maxRetries: input.maxRetries, bindTerminalCheckout: true,
+    recreateInterruptedCheckout: recreateForEngineering(ctx, entry, options, probe),
     verifyRecoveryArchive: () => verifyAnalysis(options, probe), ...(probe ? { probeManifest: probe } : {}),
+    ...(input.confirmWriterTreeStopped ? { confirmWriterTreeStopped: input.confirmWriterTreeStopped } : {}),
     ...(input.tirionExecutor ? { executor: input.tirionExecutor } : {}), ...(input.installer ? { installer: input.installer } : {}),
     ...(input.sonarServerName ? { sonarServerName: input.sonarServerName } : {}),
     redactEvidence: text => {

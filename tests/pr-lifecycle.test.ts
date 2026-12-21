@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sha256 } from '../src/agents/analyst-safety.js';
 import { runCommand } from '../src/engine/process-runner.js';
+import { ProcessTerminationUnconfirmed } from '../src/engine/process-tree.js';
 import { engineerGit } from '../src/agents/engineer-audit.js';
 import { runStageA } from '../src/engine/stage-runner.js';
 import { BRANCH_PREFIX, upgradeKey } from '../src/engine/upgrade-identity.js';
@@ -130,8 +131,8 @@ async function fixture(root: string) {
   const baseline = await runStageA(worktreePath, repo);
   await writeFile(join(worktreePath, 'package.json'), install('2.0.0'));
   const initial = await commit(worktreePath);
-  const runtime = await createOmegaRuntime({ omegaStateDir: join(root, 'state'), omnirouteApiKey: 'fixture-omega-token',
-    omnirouteBaseUrl: 'https://example.invalid/v1', omnirouteModel: 'offline' });
+  const runtime = await createOmegaRuntime({ omegaStateDir: join(root, 'state'), nightshiftLlmApiKey: 'fixture-omega-token',
+    nightshiftLlmBaseUrl: 'https://example.invalid/v1', nightshiftLlmModel: 'offline' });
   const head = async () => await readRemoteHead(worktreePath, branch) ?? initial;
   const github = githubMock(head, branch);
   const sonar = sonarMock(head);
@@ -213,8 +214,8 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
   });
 
   it('excludes a competing checkout writer across checkpoint directories', async () => {
-    const runtimeAt = (name: string) => createOmegaRuntime({ omegaStateDir: join(root, name), omnirouteApiKey: undefined,
-      omnirouteBaseUrl: undefined, omnirouteModel: undefined });
+    const runtimeAt = (name: string) => createOmegaRuntime({ omegaStateDir: join(root, name), nightshiftLlmApiKey: undefined,
+      nightshiftLlmBaseUrl: undefined, nightshiftLlmModel: undefined });
     const first = await lifecycleJournal(await runtimeAt('first-state'), [], 'first', 'handoff');
     const second = await lifecycleJournal(await runtimeAt('second-state'), [], 'second', 'handoff');
     const checkout = join(root, 'checkout');
@@ -229,8 +230,8 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
   });
 
   it('excludes a second capacity owner while the first owner is live', async () => {
-    const runtime = await createOmegaRuntime({ omegaStateDir: join(root, 'state'), omnirouteApiKey: undefined,
-      omnirouteBaseUrl: undefined, omnirouteModel: undefined });
+    const runtime = await createOmegaRuntime({ omegaStateDir: join(root, 'state'), nightshiftLlmApiKey: undefined,
+      nightshiftLlmBaseUrl: undefined, nightshiftLlmModel: undefined });
     const first = await lifecycleJournal(runtime, [], 'first', 'handoff');
     const second = await lifecycleJournal(runtime, [], 'second', 'handoff');
     let release!: () => void;
@@ -290,6 +291,20 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
     expect(push).toHaveBeenCalledTimes(fixes ? 2 : 1);
     expect(run).toHaveBeenCalledTimes(1);
     if (fixes) expect(result.headSha).not.toBe(initial);
+  });
+
+  it('preserves a clean Draft checkout when a previous Sonar repair has no confirmed outcome', async () => {
+    const { input, head, github } = await fixture(root);
+    const sonar = sonarMock(head, () => true);
+    const executor = vi.fn(async () => { throw new ProcessTerminationUnconfirmed(); });
+    expect(await runPrLifecycleWorkflow({ ...input, sonarClient: sonar.client, tirionExecutor: executor }))
+      .toMatchObject({ status: 'RECOVERY_REQUIRED' });
+    const nextGate = vi.fn(async () => null);
+    expect(await runPrLifecycleWorkflow({ ...input, tirionExecutor: executor,
+      sonarClient: { ...sonar.client, getPullRequestAnalysis: nextGate } })).toMatchObject({ status: 'RECOVERY_REQUIRED' });
+    expect(nextGate).not.toHaveBeenCalled();
+    expect(executor).toHaveBeenCalledOnce();
+    expect(github.calls).toEqual({ create: 1, promote: 0, rollback: 0 });
   });
 
   it('enforces WIP and refuses non-HTTPS host Git remotes', async () => {

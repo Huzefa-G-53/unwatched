@@ -18,6 +18,8 @@ Reserve a global WIP slot before opening a migration PR; the ceiling is three op
 | `MigrationEngineer` | Invoke headless Tirion in the isolated worktree with the preconfigured SonarQube MCP. The installed JSON-mode spelling is `tirion --prompt - --format result-json` (prompt via stdin), not a bare `--json` switch. Perform the dependency upgrade and repair only authorized app code. Do not auto-approve permissions, grant access to unrelated paths, or let the engineer publish. |
 | `IndependentReviewer` | Use a fresh context with zero engineer chat history. Read the diff, normalized experiment outputs, and migration docs. Return `REGRESSION_FIXABLE`, `INTENTIONAL_UPSTREAM_CHANGE`, `NOISE_FALSE_POSITIVE`, or `SHORTCUT_DETECTED` with evidence and confidence. Pass the verdict, not the engineer conversation, to the orchestrator. |
 
+Omega uses an OpenAI-compatible LLM endpoint configured with `NIGHTSHIFT_LLM_BASE_URL`, `NIGHTSHIFT_LLM_MODEL`, and `NIGHTSHIFT_LLM_API_KEY`. These settings do not fall back to OpenAI CLI environment variables and are stripped from target command environments.
+
 The orchestrator runs deterministic shell, install, test, Git, and PR helpers directly. Do not create wrapper agents for those operations. Use approved repositories and package registries only. Keep credentials out of agent prompts and records.
 
 ## Required three-stage experiment

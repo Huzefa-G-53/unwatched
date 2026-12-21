@@ -39,8 +39,8 @@ function checkRow(check: string, status: Check['status'], detail: string): Check
 
 function configChecks(config: AppConfig, live: boolean): Check[] {
   const requiredForLive = {
-    OMNIROUTE_BASE_URL: config.omnirouteBaseUrl, OMNIROUTE_MODEL: config.omnirouteModel,
-    OMNIROUTE_API_KEY: config.omnirouteApiKey, SONAR_TOKEN: config.sonarToken, SONAR_ORG: config.sonarOrg,
+    NIGHTSHIFT_LLM_BASE_URL: config.nightshiftLlmBaseUrl, NIGHTSHIFT_LLM_MODEL: config.nightshiftLlmModel,
+    NIGHTSHIFT_LLM_API_KEY: config.nightshiftLlmApiKey, SONAR_TOKEN: config.sonarToken, SONAR_ORG: config.sonarOrg,
   };
   const missing = Object.entries(requiredForLive).filter(([, value]) => !value?.trim()).map(([key]) => key);
   const checks = [checkRow('Configuration', 'pass', `Loaded ${config.repoSource}`)];

@@ -10,7 +10,8 @@
   "scripts": {
     "build": "tsc --noEmit",
     "test": "vitest run",
-    "start": "tsx src/cli.ts"
+    "start": "tsx src/cli.ts",
+    "demo:pull-the-plug": "tsx scripts/demo-pull-the-plug.ts"
   },
   "license": "MIT",
   "dependencies": {

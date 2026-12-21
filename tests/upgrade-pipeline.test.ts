@@ -27,7 +27,7 @@ const ok = { exitCode: 0, stdout: '', stderr: '', durationMs: 1, timedOut: false
 const delay = { timeoutMs: 15_000, pollIntervalMs: 5000 };
 
 function runtimeAt(root: string) {
-  return createOmegaRuntime({ omegaStateDir: join(root, 'state'), omnirouteBaseUrl: 'https://offline.invalid/v1', omnirouteModel: 'offline', omnirouteApiKey: secrets[2] });
+  return createOmegaRuntime({ omegaStateDir: join(root, 'state'), nightshiftLlmBaseUrl: 'https://offline.invalid/v1', nightshiftLlmModel: 'offline', nightshiftLlmApiKey: secrets[2] });
 }
 
 function githubFixture(head: () => Promise<string>) {
@@ -147,7 +147,7 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
     root = await mkdtemp(join(tmpdir(), 'nightshift stage 4b '));
     vi.stubEnv('GITHUB_TOKEN', secrets[0]);
     vi.stubEnv('SONAR_TOKEN', secrets[1]);
-    vi.stubEnv('OMNIROUTE_API_KEY', secrets[2]);
+    vi.stubEnv('NIGHTSHIFT_LLM_API_KEY', secrets[2]);
   });
   afterEach(async () => {
     vi.unstubAllEnvs();
@@ -362,8 +362,8 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
     await expect(runtimeAt(root)).rejects.toThrow('Could not initialize Omega runtime');
     await mkdir(join(root, 'destination'));
     await symlink(join(root, 'destination'), join(root, 'alias'), process.platform === 'win32' ? 'junction' : 'dir');
-    await expect(createOmegaRuntime({ omegaStateDir: join(root, 'alias'), omnirouteApiKey: undefined,
-      omnirouteBaseUrl: undefined, omnirouteModel: undefined })).rejects.toThrow();
+    await expect(createOmegaRuntime({ omegaStateDir: join(root, 'alias'), nightshiftLlmApiKey: undefined,
+      nightshiftLlmBaseUrl: undefined, nightshiftLlmModel: undefined })).rejects.toThrow();
     expect(runtime.checkpointer.durability).toBe('sync');
     expect(await readFile(external, 'utf8')).toBe('outside');
   });

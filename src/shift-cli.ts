@@ -143,7 +143,7 @@ async function runCommand(command: Command, args: string[], cwd: string, discove
   for (const file of ['.env', 'repos.json', 'repos.example.json']) await stateFile(join(selected.cwd, file));
   const config = await loadConfig({ cwd: selected.cwd, dryRun });
   if (selected.file && selected.file !== config.repoSource) throw new Error('Conflicting config file');
-  const secrets = [config.githubToken, config.sonarToken, config.omnirouteApiKey];
+  const secrets = [config.githubToken, config.sonarToken, config.nightshiftLlmApiKey];
   const checked = (text: string) => { assertStateContainsNoCredentials(text, secrets); return text; };
   if (command === 'discover') {
     const result = dryRun ? { queue: [], reposScanned: 0, failures: 0 } : await discoverShiftQueue(config.repos, selected.cwd, discover);

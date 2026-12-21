@@ -55,7 +55,7 @@ export async function atomicStateWrite(path: string, content: string): Promise<v
 }
 
 export function assertStateContainsNoCredentials(text: string, extra: readonly (string | undefined)[] = []): void {
-  for (const secret of [...extra, process.env.GITHUB_TOKEN, process.env.SONAR_TOKEN, process.env.OMNIROUTE_API_KEY]) {
+  for (const secret of [...extra, process.env.GITHUB_TOKEN, process.env.SONAR_TOKEN, process.env.NIGHTSHIFT_LLM_API_KEY, process.env.OPENAI_API_KEY, process.env.OMNIROUTE_API_KEY]) {
     if (secret && text.includes(JSON.stringify(secret).slice(1, -1))) throw new Error('Unsafe state payload');
   }
 }

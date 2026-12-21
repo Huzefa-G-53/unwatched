@@ -41,8 +41,8 @@ function clock() {
 it('runs multiple passes, skips a cached candidate, and writes aggregate artifacts', () => fixture(async cwd => {
   const repo = await repository(cwd);
   const time = clock();
-  const runtime = await createOmegaRuntime({ omegaStateDir: join(cwd, 'omega'), omnirouteApiKey: undefined,
-    omnirouteBaseUrl: undefined, omnirouteModel: undefined });
+  const runtime = await createOmegaRuntime({ omegaStateDir: join(cwd, 'omega'), nightshiftLlmApiKey: undefined,
+    nightshiftLlmBaseUrl: undefined, nightshiftLlmModel: undefined });
   const candidate = { packageName: 'example-dep', repoId: repo.id, currentVersion: '1.0.0', targetVersion: '2.0.0',
     semverDiff: 'major' as const, priorityScore: 1, advisoryCount: 0, idempotencyKey: upgradeKey(repo.id, 'example-dep', '2.0.0') };
   const worktreeRoot = join(cwd, '.worktrees', 'targets');
@@ -96,8 +96,8 @@ it('trips after three consecutive discovery failures and still reports', () => f
 it.each([false, true])('distinguishes quarantined outcomes from unsafe recovery (unsafe=%s)', unsafe => fixture(async cwd => {
   const repo = await repository(cwd);
   const time = clock();
-  const runtime = await createOmegaRuntime({ omegaStateDir: join(cwd, 'omega'), omnirouteApiKey: undefined,
-    omnirouteBaseUrl: undefined, omnirouteModel: undefined });
+  const runtime = await createOmegaRuntime({ omegaStateDir: join(cwd, 'omega'), nightshiftLlmApiKey: undefined,
+    nightshiftLlmBaseUrl: undefined, nightshiftLlmModel: undefined });
   const statuses = ['LIFECYCLE_FAILED', 'PROMOTION_STATE_UNCERTAIN', 'INVALID_HANDOFF', 'KEPT_DRAFT_HEAD_DRIFT',
     unsafe ? 'RECOVERY_REQUIRED' : 'DEFERRED', 'DEFERRED'] as const;
   const candidates = statuses.map((_, index) => {

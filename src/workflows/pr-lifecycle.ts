@@ -9,6 +9,7 @@ import { reviewRedactor, reviewSnapshotMatches } from '../agents/reviewer-contex
 import type { ReviewSnapshot, ReviewerGateInput } from '../agents/reviewer-context.js';
 import { MAX_RETRIES, REVIEW_OUTCOMES, WIP_CAP, parseStageExperimentResult } from '../contracts/schemas.js';
 import type { StageExperimentResult } from '../contracts/schemas.js';
+import { captureProcessIdentity } from '../engine/process-identity.js';
 import { BRANCH_PREFIX, upgradeKey } from '../engine/upgrade-identity.js';
 import { buildMigrationPrBody, validateGitHubRepository } from '../integrations/github-pr.js';
 import type { GitHubPrClient, GitHubPullRequest, GitHubRepository } from '../integrations/github-pr.js';
@@ -217,6 +218,8 @@ async function recoverProgress(context: Context): Promise<boolean> {
     const prepared = !saved && used > minimum ? await journal.read(`REPAIR_COMMITTED-${used}`) : undefined;
     const evidence = saved ?? prepared;
     if (!evidence) continue;
+    // Only a newer verified commit can supersede a pending repair on the saved head.
+    if (await journal.read(`REPAIR_STARTED-${used}`)) return false;
     const local = await revision(cwd, branch);
     if (evidence.head !== local.head || evidence.tree !== local.tree || evidence.attemptsUsed !== used
       || !await cleanCheckout(cwd, local.head, input.probeManifest)) return false;
@@ -241,6 +244,7 @@ async function recoverProgress(context: Context): Promise<boolean> {
     context.result.attemptsUsed = used;
     return true;
   }
+  if (await journal.read(`REPAIR_STARTED-${minimum}`)) return false;
   const raw = input.engineering.status === 'CLEAN_UPGRADE';
   if (input.stageBinding.kind === 'commit') {
     if (context.progress.head !== input.stageBinding.sha || context.progress.head === input.baseRef
@@ -284,10 +288,12 @@ async function repair(context: Context, pr: GitHubPullRequest, sonar: SonarPrGat
   if (!conditions.length || !latest.draft || !samePr(context, pr, latest)) {
     return 'KEPT_DRAFT_SONAR_FAILED';
   }
-  await journal.write(phase, receipt(context));
+  await journal.write(phase, { ...receipt(context), ownerPid: process.pid, ...await captureProcessIdentity() });
   let fingerprint: string | undefined;
   const step: EngineerStep = async (_phase, attempt, execute) => {
-    const observed = await execute();
+    const observed = await execute(async childPid => {
+      await journal.write(`REPAIR_CHILD-${attempt}`, { ...receipt(context), childPid, ...await captureProcessIdentity(childPid) }, true);
+    });
     if (observed.status === 'SONAR_REPAIRED') {
       fingerprint = await checkoutFingerprint(cwd, input.probeManifest);
       progress.count = observed.candidateTestCount ?? null;

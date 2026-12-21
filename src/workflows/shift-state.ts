@@ -5,6 +5,7 @@ import { MAX_RETRIES, REVIEW_OUTCOMES, WIP_CAP, parseUpgradeCandidate } from '..
 import { upgradeKey } from '../engine/upgrade-identity.js';
 import { assertStateContainsNoCredentials, atomicStateWrite, stateDirectory, stateFile } from '../integrations/state-files.js';
 import type { CrashRecovery, ShiftTimelineEvent } from '../reports/report-types.js';
+import { validProcessIdentity } from '../engine/process-identity.js';
 import { withWorkflowLease } from './pr-lifecycle-journal.js';
 import type { PlannedUpgrade } from './shift-discovery.js';
 import { quarantineReason, reportStatuses } from './upgrade-outcome.js';
@@ -36,6 +37,8 @@ export interface ShiftRunState {
   runId: string;
   status: typeof states[number];
   ownerPid: number;
+  recordedUptimeSec?: number;
+  processStartTime?: string | null;
   startedAt: string;
   updatedAt: string;
   endedAt?: string;
@@ -143,12 +146,12 @@ function recovery(value: unknown, id: string): CrashRecovery {
 
 function decode(value: unknown, id: string): ShiftRunState {
   const row = object(value);
-  exact(row, ['version', 'configBinding', 'ignoreMemory', 'runId', 'status', 'ownerPid', 'startedAt', 'updatedAt', 'endedAt', 'mode', 'reposScanned', 'totalPasses',
+  exact(row, ['version', 'configBinding', 'ignoreMemory', 'runId', 'status', 'ownerPid', 'recordedUptimeSec', 'processStartTime', 'startedAt', 'updatedAt', 'endedAt', 'mode', 'reposScanned', 'totalPasses',
     'wipCap', 'maxRetries', 'queue', 'crashRecoveries', 'timeline']);
   if (row.version !== 1 || typeof row.configBinding !== 'string' || !/^[a-f0-9]{64}$/.test(row.configBinding) ||
     typeof row.ignoreMemory !== 'boolean' || row.runId !== id || !states.some(status => status === row.status) || !modes.some(mode => mode === row.mode) ||
     !canonicalTimestamp(row.startedAt) || !canonicalTimestamp(row.updatedAt) || (row.endedAt !== undefined && !canonicalTimestamp(row.endedAt)) ||
-    !integer(row.ownerPid, 1) || !integer(row.reposScanned) || !integer(row.totalPasses, 1, 1) || !integer(row.wipCap, 1, WIP_CAP) ||
+    !integer(row.ownerPid, 1) || !validProcessIdentity(row) || !integer(row.reposScanned) || !integer(row.totalPasses, 1, 1) || !integer(row.wipCap, 1, WIP_CAP) ||
     !integer(row.maxRetries, 0, MAX_RETRIES) || !Array.isArray(row.queue) || !Array.isArray(row.crashRecoveries) || !Array.isArray(row.timeline)) {
     throw new Error('Invalid shift manifest');
   }

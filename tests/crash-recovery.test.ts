@@ -10,6 +10,27 @@ import { upgradeKey, BRANCH_PREFIX } from '../src/engine/upgrade-identity.js';
 import { acquirePinnedWorktree, removePinnedWorktree } from '../src/engine/worktree-manager.js';
 import { readRemoteHead } from '../src/workflows/pr-lifecycle-git.js';
 import { withWorkflowLease } from '../src/workflows/pr-lifecycle-journal.js';
+import { linuxStartTime, processLiveness } from '../src/engine/process-identity.js';
+import { runMidTirionScenario } from './fixtures/mid-tirion-scenario.js';
+
+it('distinguishes a reboot, PID reuse, and a live matching or unavailable identity', async () => {
+  let probes = 0;
+  const identity = { recordedUptimeSec: 100, processStartTime: '123' };
+  const dependencies = { uptime: () => 120, exists: () => { probes++; return true; }, lookup: async () => '123' };
+  expect(await processLiveness(42, identity, { ...dependencies, uptime: () => 10 })).toBe('rebooted');
+  expect(probes).toBe(0);
+  expect(await processLiveness(42, identity, { ...dependencies, lookup: async () => '456' })).toBe('reused');
+  expect(await processLiveness(42, identity, dependencies)).toBe('alive');
+  expect(await processLiveness(42, identity, { ...dependencies, lookup: async () => undefined })).toBe('alive');
+  expect(await processLiveness(42, {}, { ...dependencies, exists: () => false })).toBe('missing');
+  expect(linuxStartTime(`42 (name) with a parenthesis) S ${Array.from({ length: 18 }, () => '0').join(' ')} 123 0`)).toBe('123');
+});
+
+it('recreates a mid-Tirion checkout only after remote absence is confirmed and persists no sentinel credentials', async () => {
+  const result = await runMidTirionScenario({ checkRemoteFailure: true });
+  expect(result.log).toContain('[WORKTREE_RECREATED]');
+  expect(result.markdown).toContain('Ready for review');
+}, 360_000);
 
 it('reclaims a real process lease after hard-kill without executing child cleanup', async () => {
   const root = await mkdtemp(join(tmpdir(), 'nightshift-dead-owner-'));

@@ -1,4 +1,7 @@
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { runCommand } from '../../src/engine/process-runner.js';
 import { engineerGit } from '../../src/agents/engineer-audit.js';
 import { upgradeKey, BRANCH_PREFIX } from '../../src/engine/upgrade-identity.js';
 import { createGitHubPrClient } from '../../src/integrations/github-pr.js';
@@ -8,7 +11,9 @@ import { dispatchShiftCli } from '../../src/shift-cli.js';
 import { readRemoteHead } from '../../src/workflows/pr-lifecycle-git.js';
 
 async function main() {
-  const [root, endpoint, ...args] = process.argv.slice(2);
+  const [root, endpoint, ...argv] = process.argv.slice(2);
+  const midTirion = argv[0] === 'mid-tirion';
+  const args = midTirion ? argv.slice(1) : argv;
   if (!root || !endpoint || new URL(endpoint).hostname !== '127.0.0.1') throw new Error('Invalid fixture');
   const repoId = 'fixture';
   const idempotencyKey = upgradeKey(repoId, 'widget', '2.0.0');
@@ -16,8 +21,9 @@ async function main() {
   const target = join(root, 'target');
   const candidate = { repoId, packageName: 'widget', currentVersion: '1.0.0', targetVersion: '2.0.0',
     semverDiff: 'major' as const, advisoryCount: 0, priorityScore: 3, idempotencyKey };
-  const runtime = await createOmegaRuntime({ omegaStateDir: join(root, 'omega'), omnirouteApiKey: 'fixture-private-omega',
-    omnirouteBaseUrl: endpoint, omnirouteModel: 'fixture' });
+  const runtime = await createOmegaRuntime({ omegaStateDir: join(root, midTirion ? '.omega' : 'omega'),
+    nightshiftLlmApiKey: process.env.NIGHTSHIFT_LLM_API_KEY ?? 'fixture-private-omega',
+    nightshiftLlmBaseUrl: endpoint, nightshiftLlmModel: 'fixture' });
   const ok = { exitCode: 0, stdout: '', stderr: '', durationMs: 1, timedOut: false };
   const transport: typeof fetch = (resource, init) => {
     const url = new URL(String(resource));
@@ -25,9 +31,27 @@ async function main() {
   };
   const candidates = [candidate, ...['widget-deferred', 'widget-failed'].map((packageName, index) => ({ ...candidate,
     packageName, priorityScore: 2 - index, idempotencyKey: upgradeKey(repoId, packageName, candidate.targetVersion) }))];
-  const result = await dispatchShiftCli(args, root, async () => candidates, async (state, item) => ({
+  const result = await dispatchShiftCli(args, root, async () => midTirion ? candidates.filter(entry => entry.packageName !== 'widget-deferred') : candidates,
+    async (state, item) => ({
     runtime, polling: { timeoutMs: 15_000, pollIntervalMs: 1000 }, baselineInstaller: async () => ok, installer: async () => item.candidate.packageName === 'widget-failed' ? { ...ok, exitCode: 17 } : ok,
-    githubClient: createGitHubPrClient({ token: 'fixture-private-github', fetchImpl: transport }),
+    githubClient: createGitHubPrClient({ token: process.env.GITHUB_TOKEN ?? 'fixture-private-github', fetchImpl: transport }),
+    ...(midTirion ? { confirmWriterTreeStopped: async (ownerPid: number, childPid: number) =>
+      await readFile(join(root, 'fixture-tree-stopped'), 'utf8') === JSON.stringify([ownerPid, childPid]),
+    tirionExecutor: async (_command, _args, options) => {
+      const launcher = fileURLToPath(new URL('./fake-tirion.mjs', import.meta.url));
+      const paused = args[0] === 'run';
+      const admin = (await engineerGit(options.cwd, 'rev-parse', '--absolute-git-dir')).trimEnd();
+      if (!paused) {
+        const previous = JSON.parse(await readFile(join(root, 'barrier'), 'utf8')) as { admin: string };
+        if (resolve(admin) === resolve(previous.admin)) {
+          // Git may reuse the administrative pathname, but not its stale lock or directory identity.
+          const identity = (await readFile(join(root, 'old-admin-id'), 'utf8')).trim();
+          const { birthtimeNs, ino } = await (await import('node:fs/promises')).lstat(admin, { bigint: true });
+          if (`${birthtimeNs}:${ino}` === identity) throw new Error('Fixture checkout was not recreated');
+        }
+      }
+      return runCommand(process.execPath, [launcher, paused ? 'pause' : 'repair', root, state.runId, admin], options);
+    } } satisfies Pick<import('../../src/workflows/upgrade-pipeline.js').UpgradePipelineInput, 'tirionExecutor' | 'confirmWriterTreeStopped'> : {}),
     fetchImpl: async () => Response.json({}),
     sonarClient: {
       async getPullRequestAnalysis() {
@@ -50,7 +74,7 @@ async function main() {
       return { content: await response.text() };
     },
     async afterPhase(phase) {
-      if (args[0] !== 'run' || phase !== 'ANALYST_COMPLETED') return;
+      if (midTirion || args[0] !== 'run' || phase !== 'ANALYST_COMPLETED') return;
       await atomicStateWrite(join(root, 'barrier'), state.runId);
       process.stdout.write('READY\n');
       await new Promise(() => { setInterval(() => undefined, 1000); });

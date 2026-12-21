@@ -65,7 +65,7 @@ describe('config and stub CLI', () => {
   afterEach(async () => { await rm(cwd, { recursive: true, force: true }); });
 
   it('reads dotenv, uses process overrides, and prefers the real config', async () => {
-    await writeFile(join(cwd, '.env'), 'WIP_CAP=2\nMAX_RETRIES=1\nOMNIROUTE_MODEL="test model"\n');
+    await writeFile(join(cwd, '.env'), 'WIP_CAP=2\nMAX_RETRIES=1\nNIGHTSHIFT_LLM_MODEL="test model"\n');
     await writeFile(join(cwd, 'repos.json'), JSON.stringify([repo]));
     await writeFile(join(cwd, 'repos.example.json'), 'not JSON');
     const result = await loadConfig({ cwd, dryRun: true, env: { WIP_CAP: '1' } });

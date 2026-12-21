@@ -209,7 +209,7 @@ describe('Stage 5 executive morning report', () => {
 
   it('redacts credentials and replaces each artifact with reproducible, checksummed bytes', async () => {
     const secrets = ['synthetic-gh', 'sonar with spaces', 'key-with-quote', 'other,key', 'some-token', 'secret-bytes'];
-    const diagnostic = `export GITHUB_TOKEN=${secrets[0]} $env:SONAR_TOKEN = '${secrets[1]}' "OMNIROUTE_API_KEY": "${secrets[2]}\\\"hidden" OTHER_API_KEY=${secrets[3]} SOME_TOKEN=${secrets[4]}; APP_SECRET=${secrets[5]}`;
+    const diagnostic = `export GITHUB_TOKEN=${secrets[0]} $env:SONAR_TOKEN = '${secrets[1]}' "NIGHTSHIFT_LLM_API_KEY": "${secrets[2]}\\\"hidden" OTHER_API_KEY=${secrets[3]} SOME_TOKEN=${secrets[4]}; APP_SECRET=${secrets[5]}`;
     const input: MorningReportInput = { ...shift([deferral(firstSeenAt), { ...deferral(firstSeenAt), diagnosis: diagnostic }]),
       timeline: [{ timestamp: firstSeenAt, category: 'diagnostics', message: diagnostic }] };
     const names = ['morning-report.html', 'morning-report.json', 'morning-report.md'];

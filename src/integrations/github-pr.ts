@@ -102,6 +102,13 @@ export function createGitHubPrClient({ token, fetchImpl = fetch }: { token: stri
     return publicPr(pr);
   }
   return {
+    async hasPullRequestByHead(input: GitHubRepository & { headBranch: string }): Promise<boolean> {
+      const head = `${input.owner}:${validateBranch(input.headBranch)}`;
+      const params = new URLSearchParams({ state: 'all', head, per_page: '1', page: '1' });
+      const found = await request(`${repoPath(input)}?${params}`);
+      if (!Array.isArray(found) || found.length > 1) invalid();
+      return found.length > 0;
+    },
     async findOpenPullRequestByHead(input: FindInput): Promise<GitHubPullRequest | null> {
       const match = marker(input.idempotencyKey);
       if (redact(match) !== match) invalid();

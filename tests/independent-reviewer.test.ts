@@ -24,7 +24,7 @@ async function commit(cwd: string) {
 }
 
 function runtimeAt(path: string) {
-  return createOmegaRuntime({ omegaStateDir: path, omnirouteApiKey: secret, omnirouteBaseUrl: 'https://example.invalid/v1', omnirouteModel: 'fixture-model' });
+  return createOmegaRuntime({ omegaStateDir: path, nightshiftLlmApiKey: secret, nightshiftLlmBaseUrl: 'https://example.invalid/v1', nightshiftLlmModel: 'fixture-model' });
 }
 
 async function fixture(root: string, raw = false): Promise<IndependentReviewInput> {

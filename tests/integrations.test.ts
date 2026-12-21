@@ -14,11 +14,11 @@ import { createSonarQubeClient } from '../src/integrations/sonarqube-client.js';
 import { Journal } from '../src/runs/journal.js';
 
 const env = {
-  OMNIROUTE_BASE_URL: 'https://example.invalid/v1', OMNIROUTE_MODEL: 'fixture/model',
-  OMNIROUTE_API_KEY: 'fixture-omega-key', SONAR_TOKEN: 'fixture-sonar-token',
+  NIGHTSHIFT_LLM_BASE_URL: 'https://example.invalid/v1', NIGHTSHIFT_LLM_MODEL: 'fixture/model',
+  NIGHTSHIFT_LLM_API_KEY: 'fixture-omega-key', SONAR_TOKEN: 'fixture-sonar-token',
   SONAR_ORG: 'fixture-org', GITHUB_TOKEN: 'fixture-github-token', SONAR_PROJECT_KEY: 'fixture_project',
 };
-const credentials = [env.OMNIROUTE_API_KEY, env.SONAR_TOKEN, env.GITHUB_TOKEN];
+const credentials = [env.NIGHTSHIFT_LLM_API_KEY, env.SONAR_TOKEN, env.GITHUB_TOKEN];
 const leaked = `Authorization: Bearer ${credentials.join(' ')}`;
 const repo = {
   id: 'fixture', name: 'Fixture', repoUrl: 'https://example.invalid/fixture', localPath: '.',
@@ -47,30 +47,40 @@ async function setRepos(repos = [repo], file = 'repos.json'): Promise<void> {
 }
 
 const omegaSettings = () => ({
-  omegaStateDir: join(cwd, '.omega'), omnirouteBaseUrl: env.OMNIROUTE_BASE_URL,
-  omnirouteModel: env.OMNIROUTE_MODEL, omnirouteApiKey: env.OMNIROUTE_API_KEY,
+  omegaStateDir: join(cwd, '.omega'), nightshiftLlmBaseUrl: env.NIGHTSHIFT_LLM_BASE_URL,
+  nightshiftLlmModel: env.NIGHTSHIFT_LLM_MODEL, nightshiftLlmApiKey: env.NIGHTSHIFT_LLM_API_KEY,
 });
 
 describe('integration configuration and Omega', () => {
   it('uses .env with process overrides and preserves the original model aliases', async () => {
     await setRepos();
     await writeFile(join(cwd, '.env'), [
-      'OMNIROUTE_MODEL=from-file', `OMNIROUTE_BASE_URL=${env.OMNIROUTE_BASE_URL}`,
-      `OMNIROUTE_API_KEY=${env.OMNIROUTE_API_KEY}`, 'SONAR_PROJECT_KEY=additional-project',
+      'NIGHTSHIFT_LLM_MODEL=from-file', `NIGHTSHIFT_LLM_BASE_URL=${env.NIGHTSHIFT_LLM_BASE_URL}`,
+      `NIGHTSHIFT_LLM_API_KEY=${env.NIGHTSHIFT_LLM_API_KEY}`, 'SONAR_PROJECT_KEY=additional-project',
     ].join('\n'));
-    const config = await loadConfig({ cwd, env: { OMNIROUTE_MODEL: 'from-env', OMEGA_STATE_DIR: 'state' } });
-    expect(config.omnirouteBaseUrl).toBe(config.llmEndpoint);
-    expect(config.omnirouteModel).toBe(config.llmModel);
-    expect(config.omnirouteApiKey).toBe(config.llmApiKey);
-    expect(config).toMatchObject({ omnirouteModel: 'from-env', omegaStateDir: join(cwd, 'state'), sonarProjectKey: 'additional-project' });
+    const config = await loadConfig({ cwd, env: { NIGHTSHIFT_LLM_MODEL: 'from-env', OMEGA_STATE_DIR: 'state' } });
+    expect(config.nightshiftLlmBaseUrl).toBe(config.llmEndpoint);
+    expect(config.nightshiftLlmModel).toBe(config.llmModel);
+    expect(config.nightshiftLlmApiKey).toBe(config.llmApiKey);
+    expect(config).toMatchObject({ nightshiftLlmModel: 'from-env', omegaStateDir: join(cwd, 'state'), sonarProjectKey: 'additional-project' });
     expect((await loadConfig({ cwd, env: {} })).omegaStateDir).toBe(join(cwd, '.omega'));
   });
 
-  it.each(['ftp://example.invalid', 'not-a-url', `https://user:${env.OMNIROUTE_API_KEY}@example.invalid`])(
-    'rejects an unsafe OmniRoute URL without echoing it', async (url) => {
+  it('does not select inherited OpenAI CLI settings for NightShift', async () => {
+    await setRepos();
+    const config = await loadConfig({ cwd, env: {
+      OPENAI_BASE_URL: 'not-a-url', OPENAI_MODEL: 'unrelated-cli-model', OPENAI_API_KEY: 'unrelated-cli-key',
+    } });
+    expect(config.nightshiftLlmBaseUrl).toBeUndefined();
+    expect(config.nightshiftLlmModel).toBeUndefined();
+    expect(config.nightshiftLlmApiKey).toBeUndefined();
+  });
+
+  it.each(['ftp://example.invalid', 'not-a-url', `https://user:${env.NIGHTSHIFT_LLM_API_KEY}@example.invalid`])(
+    'rejects an unsafe OpenAI-compatible LLM endpoint URL without echoing it', async (url) => {
       await setRepos();
-      await expect(loadConfig({ cwd, env: { OMNIROUTE_BASE_URL: url } })).rejects.toThrow(
-        /^OMNIROUTE_BASE_URL: expected an HTTP\(S\) URL without embedded credentials$/,
+      await expect(loadConfig({ cwd, env: { NIGHTSHIFT_LLM_BASE_URL: url } })).rejects.toThrow(
+        /^NIGHTSHIFT_LLM_BASE_URL: expected an HTTP\(S\) URL without embedded credentials$/,
       );
     },
   );
@@ -96,8 +106,8 @@ describe('integration configuration and Omega', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const call = fetchImpl.mock.calls[0];
     expect(String(call?.[0])).toBe('https://example.invalid/v1/chat/completions');
-    expect(new Headers(call?.[1]?.headers).get('authorization')).toBe(`Bearer ${env.OMNIROUTE_API_KEY}`);
-    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ model: env.OMNIROUTE_MODEL });
+    expect(new Headers(call?.[1]?.headers).get('authorization')).toBe(`Bearer ${env.NIGHTSHIFT_LLM_API_KEY}`);
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ model: env.NIGHTSHIFT_LLM_MODEL });
     expect(call?.[1]?.redirect).toBe('error');
   });
 
@@ -131,7 +141,7 @@ describe('integration configuration and Omega', () => {
   });
 
   it('distinguishes missing settings from blocked local storage', async () => {
-    const config = { ...omegaSettings(), omnirouteApiKey: undefined };
+    const config = { ...omegaSettings(), nightshiftLlmApiKey: undefined };
     await expect(checkOmegaHealth(config)).resolves.toMatchObject({ status: 'warn' });
     await expect(checkOmegaHealth(config, { live: true })).resolves.toMatchObject({ status: 'fail' });
     await writeFile(join(config.omegaStateDir, 'memory', 'file'), 'fixture');
@@ -233,7 +243,7 @@ describe('doctor CLI', () => {
     const commandRunner = vi.fn<CommandRunner>().mockResolvedValue(processResult());
     const output = await runCli(['doctor', '--dry-run'], cwd, undefined, { env: {}, fetchImpl, omegaRunner, commandRunner });
     expect(output).toContain('WARN');
-    expect(output).toContain('Missing: OMNIROUTE_BASE_URL');
+    expect(output).toContain('Missing: NIGHTSHIFT_LLM_BASE_URL');
     expect(output).toContain('Missing: GITHUB_TOKEN');
     expect(output).toContain('Example checkout is not present');
     expect(output).not.toContain('FAIL');
@@ -266,7 +276,7 @@ describe('doctor CLI', () => {
     }).catch((reason: unknown) => reason);
     expect(error).toBeInstanceOf(Error);
     const output = (error as Error).message;
-    expect(output).toContain('OmniRoute request failed');
+    expect(output).toContain('OpenAI-compatible LLM endpoint request failed');
     expect(output).toContain('main has no quality gate analysis');
     expect(output).toContain('Could not read the main quality gate');
     noLeaks(output);

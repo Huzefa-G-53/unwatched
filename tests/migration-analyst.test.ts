@@ -44,8 +44,8 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
 }
 
 async function runtime() {
-  return createOmegaRuntime({ omegaStateDir: join(root, 'state'), omnirouteBaseUrl: 'https://example.invalid/v1',
-    omnirouteApiKey: secret, omnirouteModel: 'fixture' });
+  return createOmegaRuntime({ omegaStateDir: join(root, 'state'), nightshiftLlmBaseUrl: 'https://example.invalid/v1',
+    nightshiftLlmApiKey: secret, nightshiftLlmModel: 'fixture' });
 }
 
 async function fixture(suitePasses = true): Promise<BehavioralProbeOptions & MigrationAnalysisOptions> {

@@ -13,8 +13,8 @@ import { checkStoreFiles, stateDirectory } from './state-files.js';
 
 export { FileMemoryStore };
 
-type OmegaConfig = Pick<AppConfig, 'omegaStateDir' | 'omnirouteBaseUrl' | 'omnirouteModel' | 'omnirouteApiKey'>;
-const PROVIDER_ID = 'omniroute';
+type OmegaConfig = Pick<AppConfig, 'omegaStateDir' | 'nightshiftLlmBaseUrl' | 'nightshiftLlmModel' | 'nightshiftLlmApiKey'>;
+const PROVIDER_ID = 'nightshift-llm';
 const LIVE_TIMEOUT_MS = 20_000;
 const LIVE_PROMPT = 'Reply with exactly: OK';
 
@@ -26,11 +26,11 @@ async function ensureWritable(directory: string): Promise<void> {
   await rmdir(probe);
 }
 
-function configureProvider({ omnirouteBaseUrl, omnirouteModel, omnirouteApiKey }: OmegaConfig) {
-  if (!omnirouteBaseUrl || !omnirouteModel?.trim() || !omnirouteApiKey?.trim()) return undefined;
+function configureProvider({ nightshiftLlmBaseUrl, nightshiftLlmModel, nightshiftLlmApiKey }: OmegaConfig) {
+  if (!nightshiftLlmBaseUrl || !nightshiftLlmModel?.trim() || !nightshiftLlmApiKey?.trim()) return undefined;
   return new ChatCompletionsCompatibleProvider({
-    id: PROVIDER_ID, model: omnirouteModel, baseUrl: httpUrl(omnirouteBaseUrl, 'OMNIROUTE_BASE_URL'),
-    apiKey: omnirouteApiKey, fetch: noRedirectFetch, thinkingOnlyReask: false,
+    id: PROVIDER_ID, model: nightshiftLlmModel, baseUrl: httpUrl(nightshiftLlmBaseUrl, 'NIGHTSHIFT_LLM_BASE_URL'),
+    apiKey: nightshiftLlmApiKey, fetch: noRedirectFetch, thinkingOnlyReask: false,
   });
 }
 
@@ -49,13 +49,13 @@ export async function createOmegaRuntime(config: OmegaConfig) {
     await checkStoreFiles(memoryFile, [`${memoryFile}.${process.pid}.tmp`, `${memoryFile}.reads.jsonl`, `${memoryFile}.key`]);
     await checkStoreFiles(journalFile);
     const memory = new FileMemoryStore(memoryFile);
-    const store = new CheckedOmegaRunStore(checkpointFile, config.omnirouteApiKey);
+    const store = new CheckedOmegaRunStore(checkpointFile, config.nightshiftLlmApiKey);
     await store.check();
     const checkpointer = createWorkflowCheckpointer({ store, durability: 'sync' });
     const provider = configureProvider(config);
     const app = createOmega({ memory, providers: provider ? [provider] : [], askAgents: false,
-      journal: { store: new AtomicOmegaToolJournal(journalFile, config.omnirouteApiKey), runId: 'nightshift-workflows' } });
-    runtimeDetails.set(checkpointer, { checkpointFile, apiKey: config.omnirouteApiKey });
+      journal: { store: new AtomicOmegaToolJournal(journalFile, config.nightshiftLlmApiKey), runId: 'nightshift-workflows' } });
+    runtimeDetails.set(checkpointer, { checkpointFile, apiKey: config.nightshiftLlmApiKey });
     return { app, provider, memory, checkpointer };
   } catch {
     throw new Error('Could not initialize Omega runtime or write its state directories');
@@ -124,7 +124,7 @@ async function untilAborted<T>(signal: AbortSignal, work: () => Promise<T>): Pro
 export async function runOmegaPrompt(options: OmegaPromptOptions): Promise<string> {
   const { runtime, name, instructions, prompt, maxTurns, signal, runner = runAgent } = options;
   const { provider } = runtime;
-  if (!provider) throw new Error('OmniRoute is not configured');
+  if (!provider) throw new Error('OpenAI-compatible LLM endpoint is not configured');
   const work = () => runner({ name, instructions, model: provider.id, memory: false }, prompt, {
     providers: [provider], askAgents: false,
     ...(maxTurns === undefined ? {} : { maxTurns, maxModelCalls: maxTurns, onTurnLimit: 'error' }),
@@ -158,7 +158,7 @@ export async function checkOmegaHealth(config: OmegaConfig, { live = false, runn
     return { status: 'fail', detail: 'Omega runtime or state directories could not be initialized' };
   }
   if (!runtime.provider) {
-    return { status: live ? 'fail' : 'warn', detail: 'State directories are writable; OmniRoute settings are incomplete' };
+    return { status: live ? 'fail' : 'warn', detail: 'State directories are writable; OpenAI-compatible LLM endpoint settings are incomplete' };
   }
   if (!live) return { status: 'pass', detail: 'Runtime initialized and state directories are writable; no request sent' };
   const signal = AbortSignal.timeout(LIVE_TIMEOUT_MS);
@@ -168,9 +168,9 @@ export async function checkOmegaHealth(config: OmegaConfig, { live = false, runn
       maxTurns: 1, signal, ...(runner ? { runner } : {}),
     });
     return reply.trim() === 'OK'
-      ? { status: 'pass', detail: 'OmniRoute replied OK' }
-      : { status: 'fail', detail: 'OmniRoute did not return the expected reply' };
+      ? { status: 'pass', detail: 'OpenAI-compatible LLM endpoint replied OK' }
+      : { status: 'fail', detail: 'OpenAI-compatible LLM endpoint did not return the expected reply' };
   } catch {
-    return { status: 'fail', detail: signal.aborted ? 'OmniRoute request timed out' : 'OmniRoute request failed' };
+    return { status: 'fail', detail: signal.aborted ? 'OpenAI-compatible LLM endpoint request timed out' : 'OpenAI-compatible LLM endpoint request failed' };
   }
 }

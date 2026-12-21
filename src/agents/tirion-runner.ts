@@ -92,8 +92,10 @@ export async function runTirionRepair({ worktreePath, prompt, executor = runComm
     const nativeTransient = nativePid !== undefined && transportFailure !== 'permission-denied' &&
       (kind === 'native-timeout' || kind === 'signal' || observed.exitCode === 75 || transportFailure === 'connection-lost');
     if (nativePid !== undefined && nativeTransient && kind !== 'native-timeout') {
-      const stopped = process.platform === 'win32' && pidGone(nativePid) || await terminateProcessTree(nativePid);
-      if (!stopped || !pidGone(nativePid)) throw new ProcessTerminationUnconfirmed();
+      // A Windows launcher that already exited cannot establish tree termination via taskkill.
+      if (process.platform === 'win32' || !await terminateProcessTree(nativePid) || !pidGone(nativePid)) {
+        throw new ProcessTerminationUnconfirmed();
+      }
     }
     if (nativePid !== undefined && kind === 'native-timeout' && !pidGone(nativePid)) throw new ProcessTerminationUnconfirmed();
     return { ...observed, ...(nativeTransient ? { safeToReplay: true } : {}), kind, timedOut,

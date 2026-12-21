@@ -8,7 +8,8 @@ import { resolveSafeProbePath, verifyProbeLock } from '../engine/probe-lock.js';
 import { getOmegaCheckpointFile, measureOmegaUsage, omegaUsageObserver, parseTokenUsage } from '../integrations/omega-runtime.js';
 import { baselineEvidenceNormalizer, analystRedactor, generateBehavioralProbe, MigrationAnalystError, runMigrationAnalysis, validateAnalystInputs } from '../agents/migration-analyst.js';
 import type { BehavioralProbeOptions, BehavioralProbeResult, MigrationAnalysisOptions } from '../agents/migration-analyst.js';
-import { inside, isMissing, object, sha256 } from '../agents/analyst-safety.js';
+import { inside, isMissing, isSafeRelativePath, object, sha256 } from '../agents/analyst-safety.js';
+import { stateDirectory } from '../integrations/state-files.js';
 import { assertPinnedBaseline } from '../agents/probe-worktree.js';
 
 export interface MigrationAnalystWorkflowOptions extends MigrationAnalysisOptions, Pick<BehavioralProbeOptions, 'baselineCommit' | 'stageAExecutor' | 'digestBaseline'> {
@@ -41,6 +42,18 @@ async function archiveDirectory(options: MigrationAnalystWorkflowOptions): Promi
 export async function verifyArchivedProbe(options: MigrationAnalystWorkflowOptions, manifest: ReturnType<typeof parseProbeManifest>, verifyLive = true): Promise<void> {
   await readExact(join(await archiveDirectory(options), manifest.probeSha256), manifest.probeSha256);
   if (verifyLive && !(await verifyProbeLock(options.worktreePath, manifest)).valid) throw new Error('Locked probe cannot be verified');
+}
+
+export async function restoreArchivedProbe(options: MigrationAnalystWorkflowOptions, manifest: ReturnType<typeof parseProbeManifest>) {
+  const probe = parseProbeManifest(manifest, 'archived probe');
+  if (!probe.probeFilePath.startsWith('.nightshift/probes/') || !isSafeRelativePath(probe.probeFilePath)) throw new Error('Invalid archived probe path');
+  const bytes = await readExact(join(await archiveDirectory(options), probe.probeSha256), probe.probeSha256);
+  const destination = join(options.worktreePath, probe.probeFilePath);
+  await stateDirectory(dirname(destination), true);
+  const handle = await open(destination, 'wx', 0o600);
+  try { await handle.writeFile(bytes); await handle.sync(); }
+  finally { await handle.close(); }
+  await verifyArchivedProbe(options, probe);
 }
 
 async function readExact(path: string, digest: string): Promise<Buffer> {

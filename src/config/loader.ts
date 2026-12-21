@@ -20,9 +20,9 @@ export interface GuardianConfig {
 }
 
 export interface AppConfig extends GuardianConfig {
-  omnirouteBaseUrl: string | undefined;
-  omnirouteModel: string | undefined;
-  omnirouteApiKey: string | undefined;
+  nightshiftLlmBaseUrl: string | undefined;
+  nightshiftLlmModel: string | undefined;
+  nightshiftLlmApiKey: string | undefined;
   sonarProjectKey: string | undefined;
   omegaStateDir: string;
 }
@@ -85,14 +85,14 @@ export async function loadConfig({ cwd = process.cwd(), dryRun = false, env = pr
   }
   if (contents === undefined) throw new Error(`${repoSource} not found; see repos.example.json or use --dry-run`);
 
-  const endpoint = settings.OMNIROUTE_BASE_URL?.trim();
-  const omnirouteBaseUrl = endpoint ? httpUrl(endpoint, 'OMNIROUTE_BASE_URL') : undefined;
-  const omnirouteModel = settings.OMNIROUTE_MODEL?.trim() || undefined;
-  const omnirouteApiKey = settings.OMNIROUTE_API_KEY || undefined;
+  const endpoint = settings.NIGHTSHIFT_LLM_BASE_URL?.trim();
+  const nightshiftLlmBaseUrl = endpoint ? httpUrl(endpoint, 'NIGHTSHIFT_LLM_BASE_URL') : undefined;
+  const nightshiftLlmModel = settings.NIGHTSHIFT_LLM_MODEL?.trim() || undefined;
+  const nightshiftLlmApiKey = settings.NIGHTSHIFT_LLM_API_KEY || undefined;
   return {
     repos: parseRepos(contents, repoSource), repoSource, dryRun,
-    omnirouteBaseUrl, omnirouteModel, omnirouteApiKey,
-    llmEndpoint: omnirouteBaseUrl, llmModel: omnirouteModel, llmApiKey: omnirouteApiKey,
+    nightshiftLlmBaseUrl, nightshiftLlmModel, nightshiftLlmApiKey,
+    llmEndpoint: nightshiftLlmBaseUrl, llmModel: nightshiftLlmModel, llmApiKey: nightshiftLlmApiKey,
     githubToken: settings.GITHUB_TOKEN || undefined,
     sonarToken: settings.SONAR_TOKEN || undefined,
     sonarOrg: settings.SONAR_ORG?.trim() || undefined,

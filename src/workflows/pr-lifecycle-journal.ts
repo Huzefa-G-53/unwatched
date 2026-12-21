@@ -1,18 +1,13 @@
-import { lstat, mkdir, open, readdir, realpath, rename, rmdir, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, readdir, realpath, rename, rmdir, unlink } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { defineWorkflow, toolStep } from '@future-agi/omega-core';
 import type { JsonObject } from '@future-agi/omega-core';
 import { inside, isMissing, object, sha256 } from '../agents/analyst-safety.js';
 import { getOmegaCheckpointFile } from '../integrations/omega-runtime.js';
-import { stateDirectory } from '../integrations/state-files.js';
+import { stateDirectory, stateFile } from '../integrations/state-files.js';
+import { captureProcessIdentity, parseProcessIdentity, processLiveness } from '../engine/process-identity.js';
 import type { OmegaRuntime } from '../integrations/omega-runtime.js';
-
-function processIsAlive(pid: number): boolean {
-  if (!Number.isSafeInteger(pid) || pid < 1) return true;
-  try { process.kill(pid, 0); return true; }
-  catch (error) { return !(error instanceof Error && 'code' in error && error.code === 'ESRCH'); }
-}
 
 async function removeEmptyDirectory(path: string): Promise<void> {
   try { await rmdir(path); }
@@ -30,7 +25,15 @@ async function clearDeadOwner(path: string): Promise<void> {
   const owner = owners[0];
   if (owner) {
     const match = /^owner-([1-9][0-9]{0,9})-[a-f0-9-]{36}$/.exec(owner);
-    if (!match || processIsAlive(Number(match[1]))) throw new Error('PR lifecycle lease is already held');
+    if (!match) throw new Error('Unsafe PR lifecycle lease');
+    const file = join(path, owner);
+    if (!await stateFile(file)) throw new Error('PR lifecycle lease changed');
+    const text = await readFile(file, 'utf8');
+    const data = text ? object(JSON.parse(text)) : undefined;
+    if (text && (!data || data.ownerPid !== Number(match[1]))) throw new Error('Invalid PR lifecycle lease owner');
+    if (await processLiveness(Number(match[1]), parseProcessIdentity(data ?? {})) === 'alive') {
+      throw new Error('PR lifecycle lease is already held');
+    }
     // The owner filename is unique. Only this exact dead owner may be unlinked;
     // removing the directory without recursion cannot evict a successor's owner.
     await unlink(join(path, owner)).catch((error: unknown) => { if (!isMissing(error)) throw error; });
@@ -47,7 +50,10 @@ export async function withWorkflowLease<T>(path: string, work: () => Promise<T>)
   let acquired = false;
   try {
     const handle = await open(join(staging, owner), 'wx', 0o600);
-    await handle.close();
+    try {
+      await handle.writeFile(JSON.stringify({ ownerPid: process.pid, ...await captureProcessIdentity() }));
+      await handle.sync();
+    } finally { await handle.close(); }
     await clearDeadOwner(path);
     await rename(staging, path);
     acquired = true;

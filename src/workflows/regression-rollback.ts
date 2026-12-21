@@ -4,24 +4,30 @@ import { isCommit, isSafeRelativePath } from '../agents/analyst-safety.js';
 import { checkoutFingerprint, engineerGit, probeIntact, untrackedFiles } from '../agents/engineer-audit.js';
 import { EngineerCheckpointError } from '../agents/migration-engineer.js';
 import type { EngineeringInput } from '../agents/migration-engineer.js';
-import { terminateProcessTree } from '../engine/process-tree.js';
+import { parseProcessIdentity, processLiveness, recordedPid } from '../engine/process-identity.js';
 import { previewTree } from './pr-lifecycle-git.js';
 
-export function recordedPid(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 1 && value <= 0x7fffffff;
-}
-
-function alive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; }
-  catch (error) { return !(error instanceof Error && 'code' in error && error.code === 'ESRCH'); }
-}
-
-export async function stopInterruptedWriter(owner: unknown, child: unknown): Promise<void> {
-  if (!recordedPid(owner) || !recordedPid(child) || owner === child || child === process.pid || alive(owner)) {
+export async function assertInterruptedWriterGone(marker: Record<string, unknown>,
+  confirmWriterTreeStopped?: (ownerPid: number, childPid: number) => Promise<boolean>): Promise<void> {
+  const { ownerPid, childPid } = marker;
+  if (!recordedPid(ownerPid) || !recordedPid(childPid) || ownerPid === childPid ||
+    await processLiveness(ownerPid, parseProcessIdentity(marker)) === 'alive') throw new EngineerCheckpointError(true);
+  const child = await processLiveness(childPid, parseProcessIdentity({
+    recordedUptimeSec: marker.childRecordedUptimeSec, processStartTime: marker.childProcessStartTime,
+  }));
+  if (child === 'rebooted') return;
+  if (child === 'alive') throw new EngineerCheckpointError(true);
+  if (process.platform === 'win32' || child === 'reused') {
+    // A dead launcher is not proof that descendants stopped. Never signal a reused PID.
+    if (await confirmWriterTreeStopped?.(ownerPid, childPid) === true) return;
     throw new EngineerCheckpointError(true);
   }
-  if ((process.platform !== 'win32' || alive(child)) && !await terminateProcessTree(child)) throw new EngineerCheckpointError(true);
-  if (alive(child)) throw new EngineerCheckpointError(true);
+  // A missing POSIX group leader may still have children.
+  try { process.kill(-childPid, 0); }
+  catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return;
+  }
+  throw new EngineerCheckpointError(true);
 }
 
 async function restoreFiles(cwd: string, tree: string, paths: readonly string[], input: EngineeringInput) {

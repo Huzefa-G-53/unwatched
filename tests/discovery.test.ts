@@ -68,12 +68,12 @@ describe('discovery', () => {
 
   it('uses separate npm argument arrays and passes only sanitized environment values', async () => {
     const run = vi.fn().mockResolvedValueOnce(outdated).mockResolvedValueOnce(emptyAudit);
-    vi.stubEnv('OMNIROUTE_API_KEY', 'synthetic');
+    vi.stubEnv('NIGHTSHIFT_LLM_API_KEY', 'synthetic');
     try {
       await expect(discoverDependencies(repo, run)).resolves.toHaveLength(4);
       expect(run.mock.calls.map(([file, args]) => [file, args])).toEqual([['npm', ['outdated', '--json']], ['npm', ['audit', '--json']]]);
       expect(run.mock.calls[0]?.[2]).toMatchObject({ cwd: '.' });
-      expect(run.mock.calls[0]?.[2]?.env).not.toHaveProperty('OMNIROUTE_API_KEY');
+      expect(run.mock.calls[0]?.[2]?.env).not.toHaveProperty('NIGHTSHIFT_LLM_API_KEY');
     } finally {
       vi.unstubAllEnvs();
     }
@@ -106,7 +106,8 @@ describe('discovery', () => {
 describe('process runner', () => {
   it('strips configured secrets case-insensitively without mutating the caller', () => {
     const source = { GITHUB_TOKEN: 'x', SONAR_TOKEN: 'x', OPENAI_API_KEY: 'x', ANTHROPIC_API_KEY: 'x', GEMINI_API_KEY: 'x',
-      OMNIROUTE_API_KEY: 'x', custom_secret: 'x', custom_token: 'x', custom_api_key: 'x', PATH: 'unchanged' };
+      NIGHTSHIFT_LLM_API_KEY: 'x', NIGHTSHIFT_LLM_MODEL: 'x', nightshift_llm_base_url: 'x', OPENAI_BASE_URL: 'x',
+      OpenAI_Model: 'x', custom_secret: 'x', custom_token: 'x', custom_api_key: 'x', PATH: 'unchanged' };
     expect(sanitizeChildEnv(source)).toEqual({ PATH: 'unchanged' });
     expect(source.GITHUB_TOKEN).toBe('x');
   });

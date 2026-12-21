@@ -6,6 +6,7 @@ import type { MigrationPlan, StageExperimentResult, TargetRepoConfig, UpgradeCan
 import { extractExecutedTestCount } from '../engine/anti-cheat.js';
 import { normalizeOutput } from '../engine/normalizer.js';
 import type { AntiCheatReport, AntiCheatViolationCode } from '../engine/anti-cheat.js';
+import { installRawDependencies } from '../engine/raw-upgrade.js';
 import type { Installer } from '../engine/raw-upgrade.js';
 import { baselineExecutionIncomplete, readStageAOutput, readUpgradeEvidence, runStageB, runStageC } from '../engine/stage-runner.js';
 import type { BaselineExperiment } from '../engine/stage-runner.js';
@@ -47,6 +48,9 @@ export interface MigrationEngineeringInput extends EngineeringInput {
   installer?: Installer;
   /** Revalidate the independently stored archive immediately before rollback. */
   verifyRecoveryArchive?: () => Promise<void>;
+  /** Trusted supervisor evidence, not a launcher PID check or a setting from the target repository. */
+  confirmWriterTreeStopped?: (ownerPid: number, childPid: number) => Promise<boolean>;
+  recreateInterruptedCheckout?: (restore: (cwd: string) => Promise<void>, consumeRecovery: () => Promise<void>) => Promise<void>;
 }
 export interface SonarGateRepairInput extends EngineeringInput {
   /** Exact Draft PR head on which the caller observed the failing gate. */
@@ -93,7 +97,8 @@ export interface EngineerObservation {
 }
 export type EngineerPhase = 'stage-b' | 'regression' | 'sonar';
 export type EngineerStep = (phase: EngineerPhase, attempt: number,
-  execute: (onSpawn?: (pid: number) => Promise<void>, beforeVerification?: () => Promise<void>) => Promise<EngineerObservation>) => Promise<EngineerObservation>;
+  execute: (onSpawn?: (pid: number) => Promise<void>, beforeVerification?: () => Promise<void>,
+    beforeSpawn?: () => Promise<void>) => Promise<EngineerObservation>) => Promise<EngineerObservation>;
 
 export class EngineerCheckpointError extends Error {
   constructor(readonly recoveryRequired = false) { super('Engineering progress could not be safely restored'); }
@@ -256,7 +261,8 @@ function verificationBoundary({ cwd, probe }: Context) {
   };
 }
 
-async function invokeRepair(context: Context, prompt: string, onInvoke: () => void, onSpawn?: (pid: number) => Promise<void>) {
+async function invokeRepair(context: Context, prompt: string, onInvoke: () => void, onSpawn?: (pid: number) => Promise<void>,
+  beforeSpawn?: () => Promise<void>) {
   const { input, cwd, probe } = context;
   const before = await auditUpgrade(context);
   if (fatalReport(before)) return { audit: before, invoked: false };
@@ -267,6 +273,7 @@ async function invokeRepair(context: Context, prompt: string, onInvoke: () => vo
   const sleep = input.transportSleep ?? delay;
   onInvoke();
   for (const pause of [5000, 15000, undefined]) {
+    await beforeSpawn?.();
     const result = await runTirionRepair({ ...input, worktreePath: cwd, prompt, ...(onSpawn ? { onSpawn } : {}) });
     const retryable = result.transportFailure !== 'permission-denied' &&
       (result.kind === 'native-timeout' || result.kind === 'signal' || result.exitCode === 75 || result.transportFailure === 'connection-lost');
@@ -284,7 +291,8 @@ async function invokeRepair(context: Context, prompt: string, onInvoke: () => vo
 }
 
 async function verifyAttempt(context: Context, prompt: string, success: EngineerStatus,
-  exhausted: EngineerStatus, last: boolean, onInvoke: () => void, onSpawn?: (pid: number) => Promise<void>, beforeVerification?: () => Promise<void>): Promise<EngineerObservation> {
+  exhausted: EngineerStatus, last: boolean, onInvoke: () => void, onSpawn?: (pid: number) => Promise<void>, beforeVerification?: () => Promise<void>,
+  beforeSpawn?: () => Promise<void>): Promise<EngineerObservation> {
   const started = performance.now();
   let invoked = false;
   const finish = (status: EngineerObservation['status'], audit: AntiCheatReport,
@@ -293,7 +301,7 @@ async function verifyAttempt(context: Context, prompt: string, success: Engineer
   const retry = last ? exhausted : 'CONTINUE';
   const failure = last ? 'BUDGET_EXHAUSTED' : undefined;
   const { cwd, baseline, repo } = context;
-  const execution = await invokeRepair(context, prompt, () => { invoked = true; onInvoke(); }, onSpawn);
+  const execution = await invokeRepair(context, prompt, () => { invoked = true; onInvoke(); }, onSpawn, beforeSpawn);
   const { result: process, audit: after } = execution;
   if (fatalReport(after)) return finish('CHEAT_ABORT', after);
   if (execution.uncertain || !process) return finish('RECOVERY_REQUIRED', after, undefined, 'MUTATION_UNCERTAIN');
@@ -348,7 +356,7 @@ async function repairLoop(context: Context, { phase, used, step, prompt }: LoopO
       let invoked = false;
       let observed: EngineerObservation | undefined;
       try {
-        observed = await step(phase, number, async (onSpawn, beforeVerification) => {
+        observed = await step(phase, number, async (onSpawn, beforeVerification, beforeSpawn) => {
           if (sonar && number === used + 1) {
             const preflight = await auditUpgrade(context);
             if (fatalReport(preflight)) return { status: 'CHEAT_ABORT', audit: preflight, durationMs: 0 };
@@ -365,7 +373,7 @@ async function repairLoop(context: Context, { phase, used, step, prompt }: LoopO
             bindingChecked = true;
           }
           return verifyAttempt(context, prompt(previous, lastStageCResult), success, exhausted, number === context.input.maxRetries,
-            () => { invoked = true; }, onSpawn, beforeVerification);
+            () => { invoked = true; }, onSpawn, beforeVerification, beforeSpawn);
         });
       } finally {
         if (invoked || observed?.invoked) attempts++;
@@ -392,7 +400,15 @@ export async function runMigrationEngineering(input: MigrationEngineeringInput, 
   try {
     const context = await prepare(input, validated);
     let diagnostics = '';
-    const raw = await step('stage-b', 0, () => { mutated = true; return rawUpgrade(context, input.installer, (text) => { diagnostics = text; }); });
+    const raw = await step('stage-b', 0, (onSpawn, beforeVerification) => {
+      mutated = true;
+      const install: Installer = async path => {
+        const result = await (input.installer ?? installRawDependencies)(path, onSpawn);
+        await beforeVerification?.();
+        return result;
+      };
+      return rawUpgrade(context, install, text => { diagnostics = text; });
+    });
     const stageBResult = raw.stage;
     if (raw.status !== 'CONTINUE') return { status: raw.status, attempts: 0, stageBResult,
       antiCheatReport: raw.audit, lastAntiCheatReport: raw.audit, failureReason: raw.failureReason, candidateTestCount: raw.candidateTestCount,

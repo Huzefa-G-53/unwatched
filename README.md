@@ -1,5 +1,9 @@
 # NightShift Dependency Guardian
 
+[![SonarQube Cloud Quality Gate on main](https://sonarcloud.io/api/project_badges/measure?project=Huzefa-G-53_unwatched&metric=alert_status)](https://sonarcloud.io/dashboard?id=Huzefa-G-53_unwatched&branch=main)
+
+SonarQube Cloud Automatic Analysis checks `main` directly. This badge is separate from the exact-head PR gate NightShift requires on each target fork.
+
 NightShift checks configured JavaScript and TypeScript repositories for dependency upgrades. It tests each upgrade in an isolated Git worktree pinned to the original commit. Publishing runs leave a Draft PR unless automated verification and independent review both pass.
 
 ## How an upgrade works
@@ -24,7 +28,7 @@ Copy-Item repos.example.json repos.json
 
 Edit `repos.json` to point at your clean local checkouts. Keep each repository's `id`, `name`, `repoUrl`, `localPath`, `baseBranch`, `testCommand`, `sonarProjectKey`, and `maxOpenPrs` fields. Use the GitHub fork URL as `repoUrl` for publication and set `baseBranch` to `main` for that workflow. `repos.example.json` contains two complete examples. Keep the NightShift `runs` and `.worktrees/targets` directories outside target checkouts.
 
-Fill in `OMNIROUTE_BASE_URL`, `OMNIROUTE_MODEL`, and `OMNIROUTE_API_KEY` for Omega prompts; `GITHUB_TOKEN` for publishing; and `SONAR_TOKEN` and `SONAR_ORG` for SonarQube Cloud. Keep credentials in local configuration, not in Git. Set `WIP_CAP` and `MAX_RETRIES` in `.env` to lower the defaults of three. `OMEGA_STATE_DIR` selects the checkpoint location. To override the ten-minute SonarQube polling deadline, set `$env:SONAR_POLL_TIMEOUT_MS` in the launching shell to a decimal millisecond value from `10000` to `1800000`.
+Set `NIGHTSHIFT_LLM_BASE_URL`, `NIGHTSHIFT_LLM_MODEL`, and `NIGHTSHIFT_LLM_API_KEY` for the OpenAI-compatible LLM endpoint used by Omega. NightShift does not fall back to the OpenAI CLI's environment. Set `GITHUB_TOKEN` for publishing and `SONAR_TOKEN` and `SONAR_ORG` for SonarQube Cloud. Keep credentials in local configuration, not in Git. Set `WIP_CAP` and `MAX_RETRIES` in `.env` to lower the defaults of three. `OMEGA_STATE_DIR` selects the checkpoint location. To override the ten-minute SonarQube polling deadline, set `$env:SONAR_POLL_TIMEOUT_MS` in the launching shell to a decimal millisecond value from `10000` to `1800000`.
 
 ## Commands
 
@@ -49,6 +53,10 @@ Overnight runs write `runs/night-shift.log` and three report files under `runs/<
 
 Start with a local-only run against a disposable target. Record the run ID, then stop the process while an upgrade is active. For an overnight run, `PASS_STARTED` in the log records the pass ID. After the old process exits, run `npm start -- resume <runId>` and then `npm start -- report <runId>`. An overnight resume reconciles the last interrupted pass; it does not start a new six-hour window. If the result is `RECOVERY_REQUIRED`, keep the worktree and saved state for inspection. Do not force-remove the checkout or delete the receipts to make the run continue.
 
+Run `npm run demo:pull-the-plug` for a credential-free demonstration. It uses a temporary Git repository and loopback HTTP fixtures, kills a Node repair process tree midway through a real regression repair, resumes once, and prints the chronological shift log and Morning Report. It does not contact external services or create a real PR.
+
+NightShift will not recreate a checkout if it cannot verify that the recorded writer stopped or that the remote branch and PR are absent. On Windows, a missing launcher PID alone does not prove that its children stopped. The demo verifies the tree kill from its parent process; a normal same-boot CLI resume without that evidence keeps the checkout for inspection. Windows Fast Startup can preserve kernel uptime across Shutdown; use Restart for a full reboot. A live PID with no verifiable identity is left alone.
+
 Offline verification:
 
 ```powershell
@@ -59,4 +67,4 @@ git diff --check
 
 ## AI Tools & Models Disclosure
 
-NightShift uses Tirion CLI for headless repairs and Tirion Desktop for development and review. Omega (`@future-agi/omega-*`) provides the agent and workflow runtime. SonarQube Cloud and its MCP server provide quality-gate and issue evidence; they do not replace the deterministic checks. OmniRoute routes Omega prompts to the model configured by the operator. OpenAI Codex and AI assistants invoked through Tirion helped design, implement, test, and review this repository. The routed runtime model is not fixed by the project.
+NightShift uses Tirion CLI for headless repairs and Tirion Desktop for development and review. Omega (`@future-agi/omega-*`) provides the agent and workflow runtime. SonarQube Cloud and its MCP server provide quality-gate and issue evidence; they do not replace the deterministic checks. Omega sends prompts to the operator's configured OpenAI-compatible LLM endpoint and model. OpenAI Codex and AI assistants invoked through Tirion helped design, implement, test, and review this repository. The routed runtime model is not fixed by the project.

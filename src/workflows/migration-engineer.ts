@@ -3,11 +3,13 @@ import { dirname, join, relative } from 'node:path';
 import { defineWorkflow, toolStep } from '@future-agi/omega-core';
 import type { JsonObject } from '@future-agi/omega-core';
 import { parseStageExperimentResult } from '../contracts/schemas.js';
-import { checkoutFingerprint, engineerGit } from '../agents/engineer-audit.js';
+import { authorizeWorktree, checkoutFingerprint, effectiveLockfile, engineerGit } from '../agents/engineer-audit.js';
 import { inside, isCommit, isMissing, object, sha256 } from '../agents/analyst-safety.js';
 import { previewTree } from './pr-lifecycle-git.js';
 import { installedDependencyFingerprint } from '../agents/repair-execution-inputs.js';
-import { restoreRegressionSnapshot, stopInterruptedWriter } from './regression-rollback.js';
+import { assertInterruptedWriterGone, restoreRegressionSnapshot } from './regression-rollback.js';
+import { passed, runStageCommand } from '../engine/stage-command.js';
+import { captureProcessIdentity } from '../engine/process-identity.js';
 import { EngineerCheckpointError, runMigrationEngineering, runSonarGateRepairLoop, validateEngineerInput } from '../agents/migration-engineer.js';
 import type { EngineerObservation, EngineerPhase, EngineerStep, EngineeringInput, EngineeringResult,
   MigrationEngineeringInput, SonarGateRepairInput } from '../agents/migration-engineer.js';
@@ -67,17 +69,17 @@ async function stateDirectory(input: EngineeringInput, runtime: OmegaRuntime): P
   return directory;
 }
 
-async function reserve(directory: string, thread: string, regression?: JsonObject): Promise<((pid: number) => Promise<void>) | undefined> {
+async function reserve(directory: string, thread: string, snapshot?: JsonObject): Promise<((pid: number) => Promise<void>) | undefined> {
   const path = join(directory, `${thread}.started`);
-  if (regression) {
+  if (snapshot) {
     // The checkout mutation lease serializes this existence check and atomic write.
     if (await stateEntry(path)) throw new EngineerCheckpointError(true);
-    const marker = { version: 1, generation: 0, ownerPid: process.pid, ...regression };
+    const marker = { version: 1, generation: 0, ownerPid: process.pid, ...await captureProcessIdentity(), ...snapshot };
     const snapshotSeal = `${path}.snapshot`;
     if (await stateEntry(snapshotSeal)) throw new EngineerCheckpointError(true);
     await atomicStateWrite(snapshotSeal, snapshotDigest(marker));
     await atomicStateWrite(path, JSON.stringify(marker));
-    return async (childPid: number) => atomicStateWrite(path, JSON.stringify({ ...marker, childPid }));
+    return (childPid: number) => recordChild(path, marker, childPid);
   }
   try {
     const handle = await open(path, 'wx', 0o600);
@@ -87,6 +89,12 @@ async function reserve(directory: string, thread: string, regression?: JsonObjec
     const exists = error instanceof Error && 'code' in error && error.code === 'EEXIST';
     throw new EngineerCheckpointError(exists);
   }
+}
+
+async function recordChild(path: string, marker: Record<string, unknown>, childPid: number) {
+  const { recordedUptimeSec, processStartTime } = await captureProcessIdentity(childPid);
+  await atomicStateWrite(path, JSON.stringify({ ...marker, childPid, childRecordedUptimeSec: recordedUptimeSec,
+    childProcessStartTime: processStartTime }));
 }
 
 async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
@@ -128,31 +136,36 @@ async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
       let mutationStarted = false;
       try {
         const logical = thread(phase, attempt);
-        const regressionInput = phase === 'regression' && !binding ? input as MigrationEngineeringInput : undefined;
+        const migration = !binding ? input as MigrationEngineeringInput : undefined;
+        const resumable = phase === 'regression' || (phase === 'stage-b' && migration?.recreateInterruptedCheckout !== undefined);
         const path = join(directory, `${logical}.started`);
-        const marker = regressionInput ? await readRegressionMarker(path) : undefined;
+        const marker = resumable ? await readRegressionMarker(path) : undefined;
         const physical = marker?.generation === 1 ? `${logical}-recovery-1` : logical;
         const prior = await completed(phase, attempt, binding, physical, marker?.generation === 0);
         if (prior) {
-          if (physical !== logical) recoveredRegressionAttempts.add(attempt);
+          if (phase === 'regression' && physical !== logical) recoveredRegressionAttempts.add(attempt);
           expected = prior.fingerprint;
           if (expected && prior.observed.status !== 'CONTINUE') await assertFingerprint(expected, fullBinding(prior.observed.status));
           return { ...prior.observed, ...(expected && fullBinding(prior.observed.status) ? { checkoutBinding: expected } : {}) };
         }
         const metadata = { handoff, baselineCommit: input.baseRef, phase, attempt, binding };
         let threadId = physical;
-        if (marker && regressionInput && expected) {
-          await recoverRegression(path, marker, metadata, cwd, directory, regressionInput, expected);
+        let restarted: Record<string, unknown> | undefined;
+        if (marker && migration) {
+          const previous = phase === 'stage-b' ? marker.fingerprint : expected;
+          if (typeof previous !== 'string') throw new EngineerCheckpointError(true);
+          restarted = await recoverMutation(path, marker, metadata, cwd, directory, migration, previous);
+          expected = previous;
           threadId = `${logical}-recovery-1`;
-          recoveredRegressionAttempts.add(attempt);
+          if (phase === 'regression') recoveredRegressionAttempts.add(attempt);
         }
         if (expected) await assertFingerprint(expected);
         if (phase === 'regression' && !binding && !expected) throw new EngineerCheckpointError(true);
-        const regression = phase === 'regression' && !binding && expected
-          ? { ...metadata, ...await regressionSnapshot(cwd, directory, input, expected) } : undefined;
-        const onSpawn = marker && regression
-          ? async (childPid: number) => atomicStateWrite(path, JSON.stringify({ version: 1, generation: 1, ownerPid: process.pid, ...regression, childPid, recovery: 'REGRESSION_ROLLED_BACK' }))
-          : await reserve(directory, threadId, regression);
+        const snapshot = resumable && !restarted
+          ? { ...metadata, ...await regressionSnapshot(cwd, directory, input, expected ?? await checkoutFingerprint(cwd, input.probeManifest)) }
+          : undefined;
+        const onSpawn = restarted ? (childPid: number) => recordChild(path, restarted, childPid)
+          : await reserve(directory, threadId, snapshot);
         let observed: EngineerObservation | undefined;
         const workflow = defineWorkflow({ id: 'nightshift-migration-engineer', name: 'NightShift MigrationEngineer', steps: [
           toolStep('mutation', { name: 'nightshift_engineer_step', description: 'Execute one bounded engineering step.',
@@ -160,16 +173,23 @@ async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
               mutationStarted = true;
               try {
                 // An interrupted verification may leave a writer other than Tirion.
-                const beforeVerification = regression ? async () => {
+                const beforeVerification = (snapshot || restarted) ? async () => {
                   const current = await readRegressionMarker(path);
                   if (!current) throw new EngineerCheckpointError(true);
                   await atomicStateWrite(path, JSON.stringify({ ...current, verificationStarted: true }));
                 } : undefined;
-                observed = await execute(onSpawn, beforeVerification);
+                // Do not mistake the previous transport's dead PID for a writer whose spawn is not yet recorded.
+                const beforeSpawn = onSpawn ? async () => {
+                  const current = await readRegressionMarker(path);
+                  if (!current) throw new EngineerCheckpointError(true);
+                  await atomicStateWrite(path, JSON.stringify({ ...current, childPid: undefined,
+                    childRecordedUptimeSec: undefined, childProcessStartTime: undefined }));
+                } : undefined;
+                observed = await execute(onSpawn, beforeVerification, beforeSpawn);
                 expected = await observedFingerprint(cwd, input.probeManifest, observed, fullBinding(observed.status));
               } catch { throw new EngineerCheckpointError(true); }
               return { ...metadata, ...encode(observed), fingerprint: expected ?? null,
-                ...(threadId !== logical ? { recovery: 'REGRESSION_ROLLED_BACK' } : {}) };
+                ...(restarted ? { recovery: phase === 'stage-b' ? 'STAGE_B_RECREATED' : 'REGRESSION_ROLLED_BACK' } : {}) };
             } }),
         ] });
         const run = await app.runWorkflow(workflow, metadata, { threadId, checkpointer });
@@ -201,23 +221,54 @@ function snapshotDigest(marker: Record<string, unknown>): string {
     marker.binding, marker.head, marker.indexTree, marker.worktreeTree, marker.fingerprint, marker.dependencies]));
 }
 
-async function recoverRegression(path: string, marker: Record<string, unknown>, metadata: JsonObject, cwd: string,
+async function recoverMutation(path: string, marker: Record<string, unknown>, metadata: JsonObject, cwd: string,
   directory: string, input: MigrationEngineeringInput, expected: string) {
   try {
     if (marker.generation !== 0 || marker.verificationStarted === true || marker.fingerprint !== expected || Object.entries(metadata).some(([key, value]) => marker[key] !== value)
       || (input.probeManifest && !input.verifyRecoveryArchive)) throw new EngineerCheckpointError(true);
     const seal = `${path}.snapshot`;
     if (!await stateFile(seal) || await readFile(seal, 'utf8') !== snapshotDigest(marker)) throw new EngineerCheckpointError(true);
-    await input.verifyRecoveryArchive?.();
-    await stopInterruptedWriter(marker.ownerPid, marker.childPid);
-    if (typeof marker.dependencies !== 'string' || await installedDependencyFingerprint(cwd) !== marker.dependencies) {
-      throw new EngineerCheckpointError(true);
+    await authorizeWorktree(cwd, input.repo, input.baseRef);
+    await assertInterruptedWriterGone(marker, input.confirmWriterTreeStopped);
+    const restarted = { ...marker, generation: 1, ownerPid: process.pid, ...await captureProcessIdentity(),
+      childPid: undefined, childRecordedUptimeSec: undefined, childProcessStartTime: undefined,
+      recovery: metadata.phase === 'stage-b' ? 'STAGE_B_RECREATED' : 'REGRESSION_ROLLED_BACK' };
+    if (input.recreateInterruptedCheckout) {
+      await verifyRecreationSnapshot(cwd, input, marker);
+      await input.recreateInterruptedCheckout(async checkout => {
+        await restoreRecreatedSnapshot(checkout, input, marker, expected);
+      }, async () => atomicStateWrite(path, JSON.stringify(restarted)));
+    } else {
+      await input.verifyRecoveryArchive?.();
+      if (metadata.phase !== 'regression' || typeof marker.dependencies !== 'string' ||
+        await installedDependencyFingerprint(cwd) !== marker.dependencies) throw new EngineerCheckpointError(true);
+      await atomicStateWrite(path, JSON.stringify(restarted));
+      await restoreRegressionSnapshot(cwd, directory, input, marker, expected);
     }
-    if (marker.recovering !== true) await atomicStateWrite(path, JSON.stringify({ ...marker, recovering: true }));
-    await restoreRegressionSnapshot(cwd, directory, input, marker, expected);
-    await atomicStateWrite(path, JSON.stringify({ ...marker, generation: 1, ownerPid: process.pid, childPid: undefined,
-      recovering: false, recovery: 'REGRESSION_ROLLED_BACK' }));
+    return restarted;
   } catch { throw new EngineerCheckpointError(true); }
+}
+
+async function verifyRecreationSnapshot(cwd: string, input: EngineeringInput, marker: Record<string, unknown>) {
+  const { head, indexTree, worktreeTree, dependencies } = marker;
+  if (head !== input.baseRef || !isCommit(indexTree) || !isCommit(worktreeTree) ||
+    (dependencies !== 'absent' && (typeof dependencies !== 'string' || !/^[a-f0-9]{64}$/.test(dependencies)))) {
+    throw new EngineerCheckpointError(true);
+  }
+  await engineerGit(cwd, 'cat-file', '-e', `${indexTree}^{tree}`);
+  await engineerGit(cwd, 'cat-file', '-e', `${worktreeTree}^{tree}`);
+  return { indexTree, worktreeTree, dependencies };
+}
+
+async function restoreRecreatedSnapshot(cwd: string, input: EngineeringInput, marker: Record<string, unknown>, expected: string) {
+  const { indexTree, worktreeTree, dependencies } = await verifyRecreationSnapshot(cwd, input, marker);
+  // These trees were sealed before the interrupted writer started. Apply them only to the newly created checkout.
+  await engineerGit(cwd, 'read-tree', '--reset', '-u', worktreeTree);
+  await engineerGit(cwd, 'read-tree', indexTree);
+  if (await checkoutFingerprint(cwd, input.probeManifest) !== expected) throw new EngineerCheckpointError(true);
+  if (dependencies !== 'absent' && (!await effectiveLockfile(cwd) ||
+    !passed(await runStageCommand(cwd, ['npm', 'ci', '--ignore-scripts'], 300_000)))) throw new EngineerCheckpointError(true);
+  if (await installedDependencyFingerprint(cwd) !== dependencies) throw new EngineerCheckpointError(true);
 }
 
 async function regressionSnapshot(cwd: string, directory: string, input: EngineeringInput, fingerprint: string) {
