@@ -75,6 +75,23 @@ function richShift(): MorningReportInput {
   };
 }
 
+it('renders blocked upgrades, skips and reported token totals', () => {
+  const statuses = ['BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'RECOVERY_REQUIRED'] as const;
+  const input = { ...shift(statuses.map(status => withoutPr(upgrade({ status, idempotencyKey: status,
+    headSha: null, sonarGate: noGate, reviewerSummary: noReview })))),
+    skippedByMemory: 2, skippedWip: 1, tokenUsage: { promptTokens: 8, completionTokens: 3, totalTokens: 12 } };
+  for (const render of [renderMorningReportMarkdown, renderMorningReportHtml]) {
+    const output = render(input);
+    expect(output).toContain('Needs Your Attention');
+    expect(output).toContain('Baseline verification failed');
+    expect(output).toContain('Baseline preparation failed');
+    expect(output).toContain('Recovery required');
+    expect(output).toContain('Skipped by memory: 2');
+    expect(output).toContain('Skipped by WIP cap: 1');
+    expect(output).toContain('12 total');
+  }
+});
+
 function readText(path: string): Promise<string> {
   return readFile(path, 'utf8');
 }

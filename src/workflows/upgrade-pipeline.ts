@@ -168,7 +168,7 @@ async function worktree(ctx: Context): Promise<ManagedWorktree> {
   const { head } = await revision(worktreePath, branchName);
   if (head !== ctx.pinned.baseRef) throw new UpgradeRecoveryRequired();
   await assertInitialCheckout(worktreePath, head).catch(() => { throw new UpgradeRecoveryRequired(); });
-  await ctx.receipts.write('WORKTREE_READY', { branch: branchName, fingerprint: await fingerprint(worktreePath) });
+  await ctx.receipts.write('WORKTREE_READY', { branch: branchName, fingerprint: await fingerprint(worktreePath), startedAt: ctx.base.recordedAt });
   return entry;
 }
 
@@ -331,7 +331,13 @@ async function finish(ctx: Context, saved: Record<string, unknown>): Promise<Upg
   return restored;
 }
 
+function timed(ctx: Context, result: UpgradePipelineResult): UpgradePipelineResult {
+  const elapsed = Math.trunc((ctx.input.now ?? Date.now)() - Date.parse(ctx.base.recordedAt));
+  return { ...result, tokenUsage: ctx.receipts.tokenUsage(), durationMs: Number.isSafeInteger(elapsed) ? Math.max(0, elapsed) : 0 };
+}
+
 async function finalize(ctx: Context, entry: ManagedWorktree, result: UpgradePipelineResult, expected: unknown): Promise<UpgradePipelineResult> {
+  result = timed(ctx, result);
   if (!completedStatuses.some(status => status === result.status)) return result;
   const { worktreePath, branchName } = entry;
   if (await fingerprint(worktreePath) !== expected) throw new UpgradeRecoveryRequired();
@@ -341,11 +347,52 @@ async function finalize(ctx: Context, entry: ManagedWorktree, result: UpgradePip
   return finish(ctx, payload);
 }
 
-async function execute(ctx: Context, entry: ManagedWorktree): Promise<UpgradePipelineResult> {
+async function execute(ctx: Context): Promise<UpgradePipelineResult> {
+  let entry: ManagedWorktree | undefined;
+  let analysis: Awaited<ReturnType<typeof analyst>> | undefined;
+  let result: UpgradePipelineResult | undefined;
+  let followup: Awaited<ReturnType<typeof executeEngineering>> | undefined;
+  let complete: (() => Promise<UpgradePipelineResult>) | undefined;
+  await ctx.receipts.runGraph([
+    { id: 'worktree', run: async () => {
+      entry = await worktree(ctx);
+      const ready = await ctx.receipts.read('WORKTREE_READY');
+      if (canonicalTimestamp(ready?.startedAt)) ctx.base.recordedAt = ready.startedAt;
+    } },
+    { id: 'migration_analyst', run: async () => {
+      if (!entry) throw new UpgradeRecoveryRequired();
+      analysis = await analyst(ctx, entry, analystOptions(ctx, entry));
+    } },
+    { id: 'migration_engineer', run: async () => {
+      if (!entry || !analysis) throw new UpgradeRecoveryRequired();
+      followup = await executeEngineering(ctx, entry, analysis);
+    } },
+    { id: 'independent_reviewer', run: async () => {
+      if (followup?.phase === 'review') complete = await followup.run();
+    } },
+    { id: 'independent_diagnosis', run: async () => {
+      if (followup?.phase === 'diagnosis') complete = await followup.run();
+    } },
+    { id: 'finalize', run: async () => {
+      if (followup?.phase === 'finalize') complete = await followup.run();
+      if (!complete) throw new UpgradeRecoveryRequired();
+      result = await complete();
+    } },
+  ]);
+  if (!result) throw new UpgradeRecoveryRequired();
+  return result.durationMs === undefined ? timed(ctx, result) : result;
+}
+
+type Followup = { phase: 'review' | 'diagnosis' | 'finalize'; run: () => Promise<() => Promise<UpgradePipelineResult>> };
+
+async function executeEngineering(ctx: Context, entry: ManagedWorktree,
+  { handoff, expected }: Awaited<ReturnType<typeof analyst>>): Promise<Followup> {
   const options = analystOptions(ctx, entry);
-  const { handoff, expected } = await analyst(ctx, entry, options);
   const base = ctx.base;
-  if (handoff.status !== 'BASELINE_PASS') return finalize(ctx, entry, { ...base, status: handoff.status }, expected);
+  if (handoff.status !== 'BASELINE_PASS') {
+    const status = handoff.status;
+    return { phase: 'finalize', run: async () => () => finalize(ctx, entry, { ...base, status }, expected) };
+  }
   const { plan, baseline, probe } = handoff;
   const { pinned, input } = ctx;
   const redact = reviewRedactor({ ...options, migrationPlan: plan }, input.runtime);
@@ -368,21 +415,23 @@ async function execute(ctx: Context, entry: ManagedWorktree): Promise<UpgradePip
   const result: UpgradePipelineResult = { ...base, status, stages, attemptsUsed: engineering.attempts,
     ...(engineering.recoveredRegressionAttempts ? { recoveredRegressionAttempts: engineering.recoveredRegressionAttempts } : {}),
     ...(probe ? { probeDigest: probe.probeSha256 } : {}), ...(engineering.antiCheatReport ? { antiCheat: engineering.antiCheatReport } : {}) };
-  if (engineeredSuccess(engineering)) return publishOrReview(ctx, entry, engineeringInput, step, result);
+  if (engineeredSuccess(engineering)) return { phase: 'review', run: () => publishOrReview(ctx, entry, engineeringInput, step, result) };
   if (await fingerprint(entry.worktreePath) !== step.fingerprint) throw new UpgradeRecoveryRequired();
-  if (status === 'INSTALL_FAIL' || status === 'REPAIR_FAILED') result.diagnosis = await diagnose(ctx, engineeringInput, step);
-  return finalize(ctx, entry, result, step.fingerprint);
+  return { phase: status === 'INSTALL_FAIL' || status === 'REPAIR_FAILED' ? 'diagnosis' : 'finalize', run: async () => {
+    if (status === 'INSTALL_FAIL' || status === 'REPAIR_FAILED') result.diagnosis = await diagnose(ctx, engineeringInput, step);
+    return () => finalize(ctx, entry, result, step.fingerprint);
+  } };
 }
 
 async function publishOrReview(ctx: Context, entry: ManagedWorktree, input: MigrationEngineeringInput, step: EngineerHandoff, result: UpgradePipelineResult) {
   const saved = await ctx.receipts.read('PR_LIFECYCLE_COMPLETED');
-  if (saved) return finalize(ctx, entry, { ...result, ...object(saved.outcome) }, saved.fingerprint);
+  if (saved) return () => finalize(ctx, entry, { ...result, ...object(saved.outcome) }, saved.fingerprint);
   await verifyAnalysis(analystOptions(ctx, entry), input.probeManifest).catch(() => { throw new UpgradeRecoveryRequired(); });
   const { outcome, expected } = await recordPublication(ctx, entry, input, step);
-  if (outcome.status && !completedStatuses.some(status => status === outcome.status)) return { ...result, ...outcome };
+  if (outcome.status && !completedStatuses.some(status => status === outcome.status)) return async () => timed(ctx, { ...result, ...outcome });
   if (!expected || await fingerprint(entry.worktreePath) !== expected) throw new UpgradeRecoveryRequired();
   await ctx.receipts.write('PR_LIFECYCLE_COMPLETED', json({ outcome, fingerprint: expected }));
-  return finalize(ctx, entry, { ...result, ...outcome }, expected);
+  return () => finalize(ctx, entry, { ...result, ...outcome }, expected);
 }
 
 /** Inspect the last validated receipt using the same execution binding as resume. */
@@ -399,12 +448,12 @@ export async function runUpgradePipeline(input: UpgradePipelineInput): Promise<U
       if (terminal) return await finish(ctx, terminal);
       if (!await ctx.receipts.read('WORKTREE_READY') && !input.ignoreMemory) {
         const memory = await checkUpgradeMemory({ ...ctx.memory, ...memoryIdentity(ctx) });
-        if (memory.shouldSkip) return { ...ctx.base, status: 'SKIPPED_BY_MEMORY', memory };
+        if (memory.shouldSkip) return timed(ctx, { ...ctx.base, status: 'SKIPPED_BY_MEMORY', memory });
       }
-      return await execute(ctx, await worktree(ctx));
+      return await execute(ctx);
     } catch (error) {
-      if (error instanceof BaselinePreparationFailed) return { ...ctx.base, status: 'BASELINE_PREPARATION_FAILED' };
-      if (error instanceof UpgradeRecoveryRequired) return ctx.base;
+      if (error instanceof BaselinePreparationFailed) return timed(ctx, { ...ctx.base, status: 'BASELINE_PREPARATION_FAILED' });
+      if (error instanceof UpgradeRecoveryRequired) return timed(ctx, ctx.base);
       // Unknown tool errors may carry command output or credentials. Do not copy them into results or receipts.
       throw new Error('Upgrade pipeline interrupted; worktree retained for recovery');
     }

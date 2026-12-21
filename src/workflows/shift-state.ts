@@ -8,6 +8,8 @@ import type { CrashRecovery, ShiftTimelineEvent } from '../reports/report-types.
 import { withWorkflowLease } from './pr-lifecycle-journal.js';
 import type { PlannedUpgrade } from './shift-discovery.js';
 import { reportStatuses } from './upgrade-outcome.js';
+import { parseTokenUsage } from '../integrations/omega-runtime.js';
+import type { TokenUsage } from '../integrations/omega-runtime.js';
 import type { UpgradeReportStatus } from '../reports/report-types.js';
 import { canonicalTimestamp, validatedPrUrl } from './upgrade-memory.js';
 
@@ -21,7 +23,8 @@ export interface ShiftQueueItem extends PlannedUpgrade {
   outcome?: string;
   pullNumber?: number;
   checkpointBinding?: string;
-  report?: { status: UpgradeReportStatus; repoName: string; recordedAt: string; attemptsUsed: number; headSha: string | null; prUrl?: string; verifiedPromotion?: true; reviewDecision?: typeof REVIEW_OUTCOMES[number]; reviewConfidence?: number; blockerCount?: number };
+  tokenUsage?: TokenUsage;
+  report?: { status: UpgradeReportStatus; repoName: string; recordedAt: string; durationMs?: number; tokenUsage?: TokenUsage; attemptsUsed: number; headSha: string | null; prUrl?: string; verifiedPromotion?: true; reviewDecision?: typeof REVIEW_OUTCOMES[number]; reviewConfidence?: number; blockerCount?: number };
 }
 
 export interface ShiftRunState {
@@ -65,7 +68,7 @@ function exact(row: Record<string, unknown>, allowed: readonly string[]): void {
 
 function reportSummary(value: unknown): NonNullable<ShiftQueueItem['report']> {
   const row = object(value);
-  exact(row, ['status', 'repoName', 'recordedAt', 'attemptsUsed', 'headSha', 'prUrl', 'verifiedPromotion', 'reviewDecision', 'reviewConfidence', 'blockerCount']);
+  exact(row, ['status', 'repoName', 'recordedAt', 'durationMs', 'tokenUsage', 'attemptsUsed', 'headSha', 'prUrl', 'verifiedPromotion', 'reviewDecision', 'reviewConfidence', 'blockerCount']);
   const decision = REVIEW_OUTCOMES.find(entry => entry === row.reviewDecision);
   const confidence = row.reviewConfidence;
   const blockers = row.blockerCount;
@@ -73,6 +76,10 @@ function reportSummary(value: unknown): NonNullable<ShiftQueueItem['report']> {
     (typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1)) ||
     (blockers !== undefined && !integer(blockers))) throw new Error('Invalid shift reviewer evidence');
   const status = reportStatuses.find(entry => entry === row.status);
+  const tokenUsage = parseTokenUsage(row.tokenUsage);
+  if (row.tokenUsage != null && !tokenUsage) throw new Error('Invalid upgrade token usage');
+  const durationMs = row.durationMs;
+  if (durationMs !== undefined && (typeof durationMs !== 'number' || !integer(durationMs))) throw new Error('Invalid upgrade duration');
   const prUrl = validatedPrUrl(row.prUrl);
   if (!status || typeof row.repoName !== 'string' || row.repoName.length > 200 || !canonicalTimestamp(row.recordedAt) ||
     typeof row.attemptsUsed !== 'number' || !integer(row.attemptsUsed, 0, MAX_RETRIES) ||
@@ -81,14 +88,16 @@ function reportSummary(value: unknown): NonNullable<ShiftQueueItem['report']> {
     throw new Error('Invalid verified promotion summary');
   }
   return { status, repoName: row.repoName, recordedAt: row.recordedAt, attemptsUsed: row.attemptsUsed, headSha: row.headSha,
-    ...(decision ? { reviewDecision: decision } : {}), ...(typeof confidence === 'number' ? { reviewConfidence: confidence } : {}),
+    ...(durationMs === undefined ? {} : { durationMs }), ...(tokenUsage ? { tokenUsage } : {}), ...(decision ? { reviewDecision: decision } : {}), ...(typeof confidence === 'number' ? { reviewConfidence: confidence } : {}),
     ...(typeof blockers === 'number' ? { blockerCount: blockers } : {}),
     ...(prUrl ? { prUrl } : {}), ...(row.verifiedPromotion === true ? { verifiedPromotion: true } : {}) };
 }
 
 function item(value: unknown, id: string, index: number): ShiftQueueItem {
   const row = object(value);
-  exact(row, ['repoKey', 'candidate', 'pinnedBaseRef', 'pipelineRunId', 'status', 'outcome', 'pullNumber', 'report', 'checkpointBinding']);
+  exact(row, ['repoKey', 'candidate', 'pinnedBaseRef', 'pipelineRunId', 'status', 'outcome', 'pullNumber', 'report', 'checkpointBinding', 'tokenUsage']);
+  const tokenUsage = parseTokenUsage(row.tokenUsage);
+  if (row.tokenUsage != null && !tokenUsage) throw new Error('Invalid queue token usage');
   const checkpoint = row.checkpointBinding;
   if (checkpoint !== undefined && (typeof checkpoint !== 'string' || !/^[a-f0-9]{64}$/.test(checkpoint))) throw new Error('Invalid shift checkpoint binding');
   if (row.pullNumber !== undefined && !integer(row.pullNumber, 1)) throw new Error('Invalid shift pull request');
@@ -103,6 +112,7 @@ function item(value: unknown, id: string, index: number): ShiftQueueItem {
   return { repoKey: candidate.repoId, candidate, pinnedBaseRef: row.pinnedBaseRef, pipelineRunId: row.pipelineRunId, status,
     ...(typeof row.outcome === 'string' ? { outcome: row.outcome } : {}),
     ...(typeof row.pullNumber === 'number' ? { pullNumber: row.pullNumber } : {}),
+    ...(tokenUsage ? { tokenUsage } : {}),
     ...(row.report === undefined ? {} : { report: reportSummary(row.report) }),
     ...(typeof checkpoint === 'string' ? { checkpointBinding: checkpoint } : {}) };
 }

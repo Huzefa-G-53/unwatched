@@ -1,9 +1,11 @@
 import type { MigrationPlan, ReviewVerdict, SONAR_GATE_STATUSES, StageExperimentResult, UpgradeCandidate } from '../contracts/schemas.js';
 import type { AntiCheatReport } from '../engine/anti-cheat.js';
 
+import type { TokenUsage } from '../integrations/omega-runtime.js';
+
 export type UpgradeReportStatus = 'PROMOTED_READY' | 'KEPT_DRAFT_SONAR_FAILED' | 'KEPT_DRAFT_SONAR_TIMEOUT'
   | 'KEPT_DRAFT_REVIEW_REJECTED' | 'CLEAN_UPGRADE' | 'REPAIRED' | 'DEFERRED' | 'REPAIR_FAILED'
-  | 'INSTALL_FAIL' | 'CHEAT_ABORT';
+  | 'INSTALL_FAIL' | 'CHEAT_ABORT' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED' | 'RECOVERY_REQUIRED';
 
 export interface StageSummary {
   original?: StageExperimentResult['classification'];
@@ -20,6 +22,7 @@ export interface UpgradeReportEntry extends Pick<UpgradeCandidate, 'idempotencyK
   prNumber?: number;
   attemptsUsed: number;
   durationMs: number | null;
+  tokenUsage?: TokenUsage | null;
   probeDigest?: string;
   stageSummary: StageSummary;
   antiCheatPassed: AntiCheatReport['passed'] | null;
@@ -62,6 +65,7 @@ export interface MorningReportInput {
   startedAt: string;
   endedAt: string;
   durationMs: number | null;
+  tokenUsage?: TokenUsage | null;
   reposScanned: number;
   totalPasses: number;
   crashRecoveries: readonly CrashRecovery[];
@@ -69,6 +73,8 @@ export interface MorningReportInput {
   candidatesDiscovered?: number;
   upgradesAttempted?: number;
   upgradesCompleted?: number;
+  skippedByMemory?: number;
+  skippedWip?: number;
   totalCostUsd?: number;
   upgrades: readonly UpgradeReportEntry[];
   timeline: readonly ShiftTimelineEvent[];

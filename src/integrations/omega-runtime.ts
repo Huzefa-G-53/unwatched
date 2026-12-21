@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { addAbortListener } from 'node:events';
 import { mkdtemp, rmdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -73,7 +74,29 @@ export function redactOmegaCredential(runtime: OmegaRuntime, text: string): stri
 }
 export type OmegaPromptRunner = (
   agent: Parameters<typeof runAgent>[0], prompt: string, options: NonNullable<Parameters<typeof runAgent>[2]>,
-) => Promise<Pick<Awaited<ReturnType<typeof runAgent>>, 'content'>>;
+) => Promise<Pick<Awaited<ReturnType<typeof runAgent>>, 'content'> & Partial<Pick<Awaited<ReturnType<typeof runAgent>>, 'usage'>>>;
+
+export interface TokenUsage { promptTokens: number; completionTokens: number; totalTokens: number }
+export const omegaUsageObserver = new AsyncLocalStorage<(usage: TokenUsage) => void>();
+
+export function addTokenUsage(left: TokenUsage | null, right: TokenUsage | null): TokenUsage | null {
+  if (!left || !right) return left ?? right;
+  return { promptTokens: left.promptTokens + right.promptTokens, completionTokens: left.completionTokens + right.completionTokens,
+    totalTokens: left.totalTokens + right.totalTokens };
+}
+
+export async function measureOmegaUsage<T>(work: () => Promise<T>) {
+  let tokenUsage: TokenUsage | null = null;
+  const value = await omegaUsageObserver.run(usage => { tokenUsage = addTokenUsage(tokenUsage, usage); }, work);
+  return { value, tokenUsage: tokenUsage as TokenUsage | null };
+}
+
+export function parseTokenUsage(value: unknown): TokenUsage | null {
+  if (!value || typeof value !== 'object') return null;
+  const { promptTokens, completionTokens, totalTokens } = value as Partial<TokenUsage>;
+  const valid = (count: unknown): count is number => typeof count === 'number' && Number.isSafeInteger(count) && count >= 0;
+  return valid(promptTokens) && valid(completionTokens) && valid(totalTokens) ? { promptTokens, completionTokens, totalTokens } : null;
+}
 
 export interface OmegaPromptOptions {
   runtime: OmegaRuntime;
@@ -114,6 +137,9 @@ export async function runOmegaPrompt(options: OmegaPromptOptions): Promise<strin
     throw new Error(signal?.aborted ? 'Omega prompt timed out or was cancelled' : 'Omega prompt failed');
   }
   if (typeof result.content !== 'string') throw new Error('Omega prompt did not return plain text');
+  const usage = result.usage && parseTokenUsage({ promptTokens: result.usage.inputTokens, completionTokens: result.usage.outputTokens,
+    totalTokens: result.usage.totalTokens });
+  if (usage) omegaUsageObserver.getStore()?.(usage);
   return result.content;
 }
 

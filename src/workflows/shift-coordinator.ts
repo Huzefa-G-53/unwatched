@@ -98,9 +98,15 @@ async function executeQueue(options: ShiftOptions, setup: Setup, store: Store, s
     await store.write(state);
     const outcome = await executeUpgrade(input);
     item.outcome = outcome.status;
+    if (outcome.tokenUsage) item.tokenUsage = outcome.tokenUsage;
+    if (outcome.status === 'SKIPPED_BY_MEMORY' || outcome.status === 'WIP_LIMIT') {
+      mark(state, setup.timestamp(), outcome.status === 'WIP_LIMIT' ? 'SKIPPED_WIP' : outcome.status);
+    }
     if (outcome.pr) item.pullNumber = outcome.pr.number;
     const entry = toUpgradeReportEntry(outcome);
     if (entry) item.report = { status: entry.status, repoName: entry.repoName, recordedAt: entry.lastSeenAt,
+      ...(entry.tokenUsage ? { tokenUsage: entry.tokenUsage } : {}),
+      ...(entry.durationMs === null ? {} : { durationMs: entry.durationMs }),
       attemptsUsed: entry.attemptsUsed, headSha: entry.headSha, ...(entry.prUrl ? { prUrl: entry.prUrl } : {}),
       ...(entry.reviewerSummary.decision ? { reviewDecision: entry.reviewerSummary.decision } : {}),
       ...(entry.reviewerSummary.confidence === undefined ? {} : { reviewConfidence: entry.reviewerSummary.confidence }),

@@ -97,7 +97,8 @@ test('behavior', () => {
     getProjectIssues: vi.fn(async () => []) } satisfies NonNullable<UpgradePipelineInput['sonarClient']>;
   const plan = { idempotencyKey: candidate.idempotencyKey, affectedFiles: [], sonarRiskNotes: [],
     breakingChanges: options.probe ? ['Preserve behavior'] : [], shouldDefer: mode === 'defer', deferReason: mode === 'defer' ? secrets[0] : null };
-  const omegaRunner = vi.fn<OmegaPromptRunner>().mockResolvedValueOnce({ content: JSON.stringify(plan) });
+  const omegaRunner = vi.fn<OmegaPromptRunner>().mockResolvedValueOnce({ content: JSON.stringify(plan),
+    usage: { inputTokens: 7, outputTokens: 3, totalTokens: 12 } });
   if (options.probe) omegaRunner.mockResolvedValueOnce({ content: JSON.stringify({ fileExtension: '.test.mjs', testCaseNames: ['remains stable'],
     code: "import { test } from 'node:test';\nimport { equal } from 'node:assert/strict';\nimport { value } from '../../app.mjs';\ntest('remains stable', () => equal(typeof value, 'string'));\n" }) });
   omegaRunner.mockResolvedValue({ content: JSON.stringify(mode === 'install-fail' || mode === 'repair-fail'
@@ -155,7 +156,9 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
 
   it.each([['clean', 0], ['repair', 1]] as const)('promotes a %s upgrade only on its exact analyzed head', async (mode, attemptsUsed) => {
     const { input, github, omegaRunner, installer, tirionExecutor, gitOps } = await fixture(root, mode, { probe: true });
-    const result = await runUpgradePipeline(input);
+    let elapsed = 0;
+    const result = await runUpgradePipeline({ ...input, now: () => Date.parse(date) + elapsed,
+      afterPhase: phase => { if (phase === 'ANALYST_COMPLETED') elapsed = 250; } });
     expect(result).toMatchObject({ status: 'PROMOTED_READY', attemptsUsed, probeDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
       sonar: { status: 'OK', analyzedHeadSha: result.headSha, matchesExpectedHead: true }, review: { decision: 'APPROVE' } });
     expect(github.counts).toEqual({ create: 1, promote: 1 });
@@ -164,7 +167,10 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
     expect(installer).toHaveBeenCalledOnce();
     expect(tirionExecutor).toHaveBeenCalledTimes(attemptsUsed);
     expect(await worktrees(input)).toHaveLength(1);
+    expect(result.durationMs).toBe(250);
+    expect(result.tokenUsage).toEqual({ promptTokens: 7, completionTokens: 3, totalTokens: 12 });
     const report = toUpgradeReportEntry(result);
+    expect(report).toMatchObject({ durationMs: result.durationMs, tokenUsage: result.tokenUsage });
     expect(report).toMatchObject({ status: 'PROMOTED_READY', prUrl: 'https://github.com/fixture/widget-app/pull/7', attemptsUsed });
     await assertNoRawState(root, [result, report]);
   });
@@ -213,7 +219,9 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
 
   it('never engineers a failing suite-only baseline', async () => {
     const { input, github, installer } = await fixture(root, 'baseline-fail');
-    expect(await runUpgradePipeline(input)).toMatchObject({ status: 'BASELINE_FAIL' });
+    const result = await runUpgradePipeline(input);
+    expect(result).toMatchObject({ status: 'BASELINE_FAIL' });
+    expect(toUpgradeReportEntry(result)).toMatchObject({ status: 'BASELINE_FAIL', durationMs: result.durationMs });
     expect(installer).not.toHaveBeenCalled();
     expect(github.fetchImpl).not.toHaveBeenCalled();
   });

@@ -5,7 +5,7 @@ import { defineWorkflow, toolStep } from '@future-agi/omega-core';
 import type { JsonObject, ToolDefinition } from '@future-agi/omega-core';
 import { parseMigrationPlan, parseProbeManifest, parseStageExperimentResult } from '../contracts/schemas.js';
 import { resolveSafeProbePath, verifyProbeLock } from '../engine/probe-lock.js';
-import { getOmegaCheckpointFile } from '../integrations/omega-runtime.js';
+import { getOmegaCheckpointFile, measureOmegaUsage, omegaUsageObserver, parseTokenUsage } from '../integrations/omega-runtime.js';
 import { baselineEvidenceNormalizer, analystRedactor, generateBehavioralProbe, MigrationAnalystError, runMigrationAnalysis, validateAnalystInputs } from '../agents/migration-analyst.js';
 import type { BehavioralProbeOptions, BehavioralProbeResult, MigrationAnalysisOptions } from '../agents/migration-analyst.js';
 import { inside, isMissing, object, sha256 } from '../agents/analyst-safety.js';
@@ -153,19 +153,20 @@ export async function runMigrationAnalystWorkflow(options: MigrationAnalystWorkf
     const archive = await archiveDirectory(options);
     const workflow = defineWorkflow({ id: 'nightshift-migration-analyst', name: 'NightShift MigrationAnalyst', steps: [
       toolStep(PLAN, workflowTool('nightshift_analyze', guarded(async () => {
-        const plan = await runMigrationAnalysis({ ...options, scanOptions: { ...options.scanOptions, trackedFiles } });
+        const { value: plan, tokenUsage } = await measureOmegaUsage(() =>
+          runMigrationAnalysis({ ...options, scanOptions: { ...options.scanOptions, trackedFiles } }));
         await assertPinnedBaseline(options.worktreePath, options.baselineCommit);
-        return { plan: { ...plan }, baselineCommit: options.baselineCommit };
+        return { plan: { ...plan }, baselineCommit: options.baselineCommit, ...(tokenUsage ? { tokenUsage: { ...tokenUsage } } : {}) };
       }))),
       toolStep(PROBE, workflowTool('nightshift_probe', guarded(async (input) => {
         const impact = toolContent(input);
         const plan = parseMigrationPlan(impact?.plan);
         if (impact?.baselineCommit !== options.baselineCommit || redact(JSON.stringify(plan)) !== JSON.stringify(plan)) throw new Error();
-        const probe = await generateBehavioralProbe({ ...options, plan, probeProgress: reservationStore(archive, threadId, plan),
+        const { value: probe, tokenUsage } = await measureOmegaUsage(() => generateBehavioralProbe({ ...options, plan, probeProgress: reservationStore(archive, threadId, plan),
           credentialValues: options.releaseOptions?.githubToken
-          ? [...options.credentialValues ?? [], options.releaseOptions.githubToken] : [...options.credentialValues ?? []] });
+          ? [...options.credentialValues ?? [], options.releaseOptions.githubToken] : [...options.credentialValues ?? []] }));
         if (probe.status === 'passed') await retainProbe(options.worktreePath, archive, probe);
-        return { ...probePayload(probe), baselineCommit: options.baselineCommit };
+        return { ...probePayload(probe), baselineCommit: options.baselineCommit, ...(tokenUsage ? { tokenUsage: { ...tokenUsage } } : {}) };
       }))),
     ] });
     const head = await app.getWorkflowState(threadId, { checkpointer });
@@ -182,7 +183,12 @@ export async function runMigrationAnalystWorkflow(options: MigrationAnalystWorkf
     const plan = parseMigrationPlan(impact?.plan);
     if (plan.idempotencyKey !== candidate.idempotencyKey || impact?.baselineCommit !== options.baselineCommit
       || behavior?.baselineCommit !== options.baselineCommit || [impact, behavior].some((value) => redact(JSON.stringify(value)) !== JSON.stringify(value))) throw new Error();
-    return { plan, probe: await restoreProbe(options, archive, behavior) };
+    const probe = await restoreProbe(options, archive, behavior);
+    for (const receipt of [impact, behavior]) {
+      const usage = parseTokenUsage(receipt?.tokenUsage);
+      if (usage) omegaUsageObserver.getStore()?.(usage);
+    }
+    return { plan, probe };
   } catch (error) {
     throw error instanceof MigrationAnalystError ? error : new MigrationAnalystError('CHECKPOINT_FAILED');
   }

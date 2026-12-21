@@ -1,9 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { dirname, join, relative, resolve } from 'node:path';
 import { defineWorkflow, toolStep } from '@future-agi/omega-core';
 import { withWorkflowLease } from './pr-lifecycle-journal.js';
 import type { JsonObject } from '@future-agi/omega-core';
 import { inside, object, sha256 } from '../agents/analyst-safety.js';
-import { getOmegaCheckpointFile, redactOmegaCredential } from '../integrations/omega-runtime.js';
+import { addTokenUsage, getOmegaCheckpointFile, omegaUsageObserver, parseTokenUsage, redactOmegaCredential } from '../integrations/omega-runtime.js';
 import type { OmegaRuntime } from '../integrations/omega-runtime.js';
 import { assertStateContainsNoCredentials, checkStoreFiles } from '../integrations/state-files.js';
 
@@ -24,6 +25,9 @@ export async function upgradeReceipts(runtime: OmegaRuntime, roots: readonly str
   const { app, checkpointer } = runtime;
   const id = sha256(identity);
   const thread = (phase: UpgradePhase) => `nightshift-upgrade-${id}-${phase}`;
+  const usageByPhase = new Map<UpgradePhase, ReturnType<typeof parseTokenUsage>>();
+  let pendingUsage: ReturnType<typeof parseTokenUsage> = null;
+  function tokenUsage() { return [...usageByPhase.values(), pendingUsage].reduce(addTokenUsage, null); }
   async function read(phase: UpgradePhase) {
     await check();
     const head = await app.getWorkflowState(thread(phase), { checkpointer });
@@ -33,10 +37,12 @@ export async function upgradeReceipts(runtime: OmegaRuntime, roots: readonly str
     const data = object(content?.data);
     if (saved?.run.status !== 'succeeded' || content?.binding !== binding || content.phase !== phase || !data ||
       content.digest !== sha256(JSON.stringify(data))) throw new UpgradeRecoveryRequired();
+    usageByPhase.set(phase, parseTokenUsage(data.tokenUsage));
     return data;
   }
   async function write(phase: UpgradePhase, data: JsonObject) {
     await check();
+    if (pendingUsage) data = { ...data, tokenUsage: { ...pendingUsage } };
     const json = JSON.stringify(data);
     assertStateContainsNoCredentials(json, credentials);
     if (redactOmegaCredential(runtime, json) !== json) throw new Error('Unsafe upgrade receipt');
@@ -46,6 +52,7 @@ export async function upgradeReceipts(runtime: OmegaRuntime, roots: readonly str
     ] });
     const completed = await app.runWorkflow(workflow, {}, { checkpointer, threadId: thread(phase) });
     if (completed.status !== 'succeeded' || !await read(phase)) throw new UpgradeRecoveryRequired();
+    pendingUsage = null;
     await afterPhase?.(phase);
   }
   async function lock<T>(work: () => Promise<T>): Promise<T> {
@@ -59,6 +66,27 @@ export async function upgradeReceipts(runtime: OmegaRuntime, roots: readonly str
     }
     return undefined;
   }
-  return { read, write, lock, latestPhase };
+  async function runGraph(steps: readonly { id: string; run: () => Promise<void> }[]) {
+    // Phase receipts, not graph-local closures, are the recovery authority. Each invocation
+    // reconciles those receipts under the existing lease, including runs from older versions.
+    let failure: { error: unknown } | undefined;
+    const graph = defineWorkflow({ id: 'nightshift-upgrade-graph', name: 'NightShift upgrade pipeline',
+      steps: steps.map(({ id: node, run }) => toolStep(node, {
+        name: `nightshift_${node}`, description: `Execute the ${node} phase.`, inputSchema: { type: 'object' },
+        execute: async () => {
+          try { await omegaUsageObserver.run(usage => { pendingUsage = addTokenUsage(pendingUsage, usage); }, run); }
+          catch (error) {
+            failure = { error };
+            throw new Error('Upgrade workflow phase interrupted');
+          }
+          return { phase: node, completed: true };
+        },
+      })) });
+    const result = await app.runWorkflow(graph, {}, { checkpointer, threadId: `nightshift-upgrade-graph-${id}-${randomUUID()}` })
+      .catch((error: unknown) => { throw failure ? failure.error : error; });
+    if (failure) throw failure.error;
+    if (result.status !== 'succeeded') throw new UpgradeRecoveryRequired();
+  }
+  return { read, write, lock, latestPhase, runGraph, tokenUsage };
 }
 export type UpgradeReceipts = Awaited<ReturnType<typeof upgradeReceipts>>;

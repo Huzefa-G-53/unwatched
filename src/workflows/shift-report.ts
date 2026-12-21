@@ -1,3 +1,4 @@
+import { addTokenUsage } from '../integrations/omega-runtime.js';
 import { readdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { assertStateContainsNoCredentials, stateDirectory, stateFile } from '../integrations/state-files.js';
@@ -36,11 +37,14 @@ async function loadReportState(options: ShiftReportOptions): Promise<ShiftRunSta
 
 function reportInput(state: ShiftRunState, journal: readonly ShiftTimelineEvent[]): MorningReportInput {
   const endedAt = state.endedAt ?? state.updatedAt;
-  const attempted = state.queue.filter(item => item.status !== 'PENDING');
+  const skippedByMemory = state.queue.filter(item => item.outcome === 'SKIPPED_BY_MEMORY').length;
+  const skippedWip = state.queue.filter(item => item.status === 'SKIPPED_WIP').length;
+  const attempted = state.queue.filter(item => item.status !== 'PENDING' && item.outcome !== 'SKIPPED_BY_MEMORY' && item.status !== 'SKIPPED_WIP');
+  const tokenUsage = state.queue.map(item => item.tokenUsage ?? item.report?.tokenUsage ?? null).reduce(addTokenUsage, null);
   return { shiftId: state.runId, startedAt: state.startedAt, endedAt, durationMs: Date.parse(endedAt) - Date.parse(state.startedAt),
     reposScanned: state.reposScanned, totalPasses: state.totalPasses, crashRecoveries: state.crashRecoveries,
     zeroChangePassesCount: state.queue.length === 0 ? 1 : 0, candidatesDiscovered: state.queue.length,
-    upgradesAttempted: attempted.length, upgradesCompleted: attempted.filter(item => item.status === 'COMPLETED').length,
+    tokenUsage, skippedByMemory, skippedWip, upgradesAttempted: attempted.length, upgradesCompleted: attempted.filter(item => item.status === 'COMPLETED').length,
     upgrades: state.queue.flatMap(item => {
       if (!item.report) return [];
       const { prUrl, verifiedPromotion, reviewDecision, reviewConfidence, blockerCount, ...summary } = item.report;

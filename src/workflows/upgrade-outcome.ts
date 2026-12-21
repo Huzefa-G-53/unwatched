@@ -1,3 +1,4 @@
+import type { TokenUsage } from '../integrations/omega-runtime.js';
 import { isCommit } from '../agents/analyst-safety.js';
 import type { DiagnosisResult, IndependentReviewResult } from '../agents/independent-reviewer.js';
 import type { EngineeringResult } from '../agents/migration-engineer.js';
@@ -9,7 +10,8 @@ import type { UpgradeMemoryCheck } from './upgrade-memory.js';
 import { validatedPrUrl } from './upgrade-memory.js';
 
 export const reportStatuses = ['PROMOTED_READY', 'KEPT_DRAFT_SONAR_FAILED', 'KEPT_DRAFT_SONAR_TIMEOUT',
-  'KEPT_DRAFT_REVIEW_REJECTED', 'CLEAN_UPGRADE', 'REPAIRED', 'DEFERRED', 'REPAIR_FAILED', 'INSTALL_FAIL', 'CHEAT_ABORT'] as const satisfies readonly UpgradeReportStatus[];
+  'KEPT_DRAFT_REVIEW_REJECTED', 'CLEAN_UPGRADE', 'REPAIRED', 'DEFERRED', 'REPAIR_FAILED', 'INSTALL_FAIL', 'CHEAT_ABORT',
+  'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'RECOVERY_REQUIRED'] as const satisfies readonly UpgradeReportStatus[];
 export type UpgradePipelineStatus = UpgradeReportStatus | LifecycleStatus | 'SKIPPED_BY_MEMORY' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED';
 export interface UpgradePipelineResult {
   recoveredRegressionAttempts?: number[];
@@ -19,6 +21,8 @@ export interface UpgradePipelineResult {
   baseRef: string;
   status: UpgradePipelineStatus;
   recordedAt: string;
+  durationMs?: number;
+  tokenUsage?: TokenUsage | null;
   attemptsUsed: number;
   headSha: string | null;
   pr?: { url: string; number: number };
@@ -71,7 +75,7 @@ export function toUpgradeReportEntry(result: UpgradePipelineResult): UpgradeRepo
     (result.review.decision !== 'APPROVE' || !result.review.deterministicGatePassed)) return undefined;
   const { candidate, repoName, headSha, pr, attemptsUsed, probeDigest, stages, antiCheat, sonar, review, diagnosis, recordedAt } = result;
   const { idempotencyKey, packageName, currentVersion, targetVersion } = candidate;
-  return { idempotencyKey, packageName, currentVersion, targetVersion, repoName, status, headSha, attemptsUsed, durationMs: null,
+  return { idempotencyKey, packageName, currentVersion, targetVersion, repoName, status, headSha, attemptsUsed, durationMs: result.durationMs ?? null, tokenUsage: result.tokenUsage ?? null,
     ...(pr ? { prUrl: pr.url, prNumber: pr.number } : {}), ...(probeDigest ? { probeDigest } : {}),
     stageSummary: { ...(stages?.original ? { original: stages.original.classification } : {}),
       ...(stages?.raw ? { rawUpgrade: stages.raw.classification } : {}), ...(stages?.repaired ? { repairedUpgrade: stages.repaired.classification } : {}) },

@@ -13,6 +13,9 @@ const statusLabels: Record<UpgradeReportStatus, string> = {
   REPAIR_FAILED: 'Repair failed',
   INSTALL_FAIL: 'Install failed',
   CHEAT_ABORT: 'Aborted by anti-cheat',
+  BASELINE_FAIL: 'Baseline verification failed',
+  BASELINE_PREPARATION_FAILED: 'Baseline preparation failed',
+  RECOVERY_REQUIRED: 'Recovery required',
 };
 
 const actions: Partial<Record<UpgradeReportStatus, string>> = {
@@ -23,6 +26,9 @@ const actions: Partial<Record<UpgradeReportStatus, string>> = {
   REPAIR_FAILED: 'Review the recorded failure and reproduce it with the locked probe before retrying.',
   INSTALL_FAIL: 'Check the install diagnostics and confirm the target version resolves against the lockfile.',
   CHEAT_ABORT: 'Restore the protected checks and rerun against the original locked probe.',
+  BASELINE_FAIL: 'Verify the original checkout and its tests before attempting the upgrade.',
+  BASELINE_PREPARATION_FAILED: 'Check the pinned checkout and baseline preparation records before retrying.',
+  RECOVERY_REQUIRED: 'Preserve the checkout and reconcile the interrupted run before retrying.',
 };
 
 function gateMatches(entry: UpgradeReportEntry): boolean {
@@ -74,6 +80,7 @@ export function proofLines(entry: UpgradeReportEntry): string[] {
     `Probe SHA-256: ${probe}`,
     `Agent 3 verdict: ${reviewer.decision ?? 'not recorded'} (${promotion}, ${blockers}${confidence})${reviewer.summary ? ` — ${reviewer.summary}` : ''}`,
     `Anti-cheat: ${antiCheat}`,
+    ...(entry.tokenUsage ? [`Tokens: ${entry.tokenUsage.totalTokens} total`] : []),
     `${entry.attemptsUsed} repair ${entry.attemptsUsed === 1 ? 'attempt' : 'attempts'} · ${duration(entry.durationMs)}`,
   ];
 }
@@ -109,6 +116,10 @@ export function shiftLines(shift: MorningReportInput): string[] {
     `${displayTimestamp(shift.startedAt)} → ${displayTimestamp(shift.endedAt)} (UTC) · ${duration(shift.durationMs)}`,
     `${shift.reposScanned} ${shift.reposScanned === 1 ? 'repo' : 'repos'} scanned · ${shift.totalPasses} ${shift.totalPasses === 1 ? 'pass' : 'passes'} completed · ${shift.zeroChangePassesCount} zero-change ${shift.zeroChangePassesCount === 1 ? 'pass' : 'passes'}`,
     `Candidates discovered: ${recorded(shift.candidatesDiscovered)} · Attempted: ${recorded(shift.upgradesAttempted)} · Completed: ${recorded(shift.upgradesCompleted)}`,
+    ...(shift.skippedByMemory === undefined && shift.skippedWip === undefined ? [] :
+      [`Skipped by memory: ${shift.skippedByMemory ?? 0} · Skipped by WIP cap: ${shift.skippedWip ?? 0}`]),
+    ...(shift.tokenUsage === undefined ? [] : [`Tokens: ${shift.tokenUsage ?
+      `${shift.tokenUsage.promptTokens} prompt · ${shift.tokenUsage.completionTokens} completion · ${shift.tokenUsage.totalTokens} total` : 'not recorded'}`]),
     `Cost: ${shift.totalCostUsd === undefined ? 'not recorded' : `$${shift.totalCostUsd} USD`}`,
   ];
 }
