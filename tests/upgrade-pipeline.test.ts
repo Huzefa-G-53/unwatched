@@ -1,8 +1,12 @@
-import { link, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { engineerGit } from '../src/agents/engineer-audit.js';
+import { checkoutFingerprint, engineerGit } from '../src/agents/engineer-audit.js';
+import { sha256 } from '../src/agents/analyst-safety.js';
+import { parseTargetRepoConfig, parseUpgradeCandidate, WIP_CAP } from '../src/contracts/schemas.js';
+import { acquirePinnedWorktree } from '../src/engine/worktree-manager.js';
+import { upgradeReceipts } from '../src/workflows/upgrade-receipts.js';
 import type { TirionExecutor } from '../src/agents/tirion-runner.js';
 import { runCommand } from '../src/engine/process-runner.js';
 import { BRANCH_PREFIX, upgradeKey } from '../src/engine/upgrade-identity.js';
@@ -159,6 +163,28 @@ async function worktrees(input: UpgradePipelineInput) {
 }
 
 describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
+  it('resumes a legacy checkpoint in its original descriptive checkout', async () => {
+    const { input, github, omegaRunner } = await fixture(root, 'defer');
+    const repo = parseTargetRepoConfig(input.repo, 'repo');
+    const candidate = parseUpgradeCandidate(input.candidate, 'candidate');
+    const source = await realpath(repo.localPath);
+    const parent = input.worktreeRoot!;
+    const id = JSON.stringify([input.runId, candidate.idempotencyKey]);
+    // Fixture for the original persisted binding and WORKTREE_STARTED payload, not the new layout.
+    const owner = sha256(JSON.stringify([id, repo, source, candidate, input.baseRef, input.maxRetries, false,
+      true, parent, WIP_CAP, null, null, input.polling?.timeoutMs, input.polling?.pollIntervalMs, null]));
+    const legacy = await acquirePinnedWorktree({ repo, candidate, worktreeRoot: join(parent, sha256(id)), baseRef: input.baseRef, owner });
+    const receipts = await upgradeReceipts(input.runtime, [source, legacy.worktreePath], id, owner, secrets);
+    await receipts.write('WORKTREE_STARTED', {});
+    await receipts.write('WORKTREE_READY', { branch: legacy.branchName, fingerprint: await checkoutFingerprint(legacy.worktreePath),
+      startedAt: new Date().toISOString() });
+    expect(await runUpgradePipeline({ ...input, publishPr: false, keepWorktreeOnExit: true })).toMatchObject({ status: 'DEFERRED' });
+    expect(input.baselineInstaller).toHaveBeenCalledExactlyOnceWith(legacy.worktreePath);
+    expect(omegaRunner).toHaveBeenCalledOnce();
+    expect(github.fetchImpl).not.toHaveBeenCalled();
+    expect(await readdir(parent)).toEqual([sha256(id)]);
+  });
+
   let root: string;
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'nightshift stage 4b '));
@@ -281,10 +307,27 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
     expect(await runUpgradePipeline({ ...input, runtime: await runtimeAt(root) })).toEqual(resumed);
   });
 
+  it('does not reset a persisted candidate deadline when resuming after operator shutdown', async () => {
+    const { input, installer, omegaRunner } = await fixture(root);
+    let now = 1_800_000_000_000;
+    const signal = new AbortController();
+    const common = { ...input, publishPr: false, candidateClock: () => now };
+    const paused = await runUpgradePipeline({ ...common, signal: signal.signal, candidateBudgetMs: 50,
+      afterPhase: async phase => { if (phase === 'WORKTREE_READY') signal.abort(); } });
+    expect(paused.status).toBe('OPERATOR_SHUTDOWN');
+    expect(await worktrees(input)).toHaveLength(2);
+    now += 51;
+    const resumed = await runUpgradePipeline({ ...common, runtime: await runtimeAt(root), candidateBudgetMs: 5000 });
+    expect(resumed.status).toBe('CANDIDATE_TIMEOUT');
+    expect(await worktrees(input)).toHaveLength(1);
+    expect(installer).not.toHaveBeenCalled();
+    expect(omegaRunner).not.toHaveBeenCalled();
+  });
+
   it('reconciles an existing draft after interruption and requires a fresh exact-head gate', async () => {
     const { input, github, installer, omegaRunner, sonarClient } = await fixture(root);
     sonarClient.getQualityGateDetails.mockRejectedValueOnce(new Error('temporary offline Sonar failure'));
-    expect(await runUpgradePipeline(input)).toMatchObject({ status: 'LIFECYCLE_FAILED' });
+    expect(await runUpgradePipeline(input)).toMatchObject({ status: 'KEPT_DRAFT_REMOTE_READ_FAILED' });
     expect(github.counts).toEqual({ create: 1, promote: 0 });
     expect(await worktrees(input)).toHaveLength(2);
     expect(await runUpgradePipeline({ ...input, runtime: await runtimeAt(root) })).toMatchObject({ status: 'PROMOTED_READY' });

@@ -44,6 +44,18 @@ it.skipIf(process.platform !== 'win32')('recreates an interrupted Stage B instal
   expect(result.markdown).toContain('Ready for review');
 }, 360_000);
 
+it('resumes a native interrupted local-only repair in place without replaying the analyst or probe', async () => {
+  const result = await runMidTirionScenario({ localOnly: true });
+  expect(result.markdown).toContain('Local results — not published');
+  expect(result.markdown).toContain('Confirmed guarded recovery of repair attempt\\(s\\): 1');
+  expect(result.markdown).not.toContain('https://github.com/fixture/app/pull/');
+}, 150_000);
+
+it('resumes native Stage C verification without replaying a successful local-only edit', async () => {
+  const result = await runMidTirionScenario({ localOnly: true, interruptVerification: true });
+  expect(result.verification).toMatchObject({ status: 'REPAIRED', stage: 'CLEAN_UPGRADE', attempts: 1, recovered: [1], antiCheat: true });
+}, 150_000);
+
 it('reclaims a real process lease after hard-kill without executing child cleanup', async () => {
   const root = await mkdtemp(join(tmpdir(), 'nightshift-dead-owner-'));
   const lease = join(root, 'shift.lease');

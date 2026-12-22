@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { addAbortListener } from 'node:events';
+import { boundedRead, candidateBudget, combineSignals } from '../execution-budget.js';
 import { mkdtemp, rmdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { ChatCompletionsCompatibleProvider, createWorkflowCheckpointer } from '@future-agi/omega-core';
@@ -112,21 +112,11 @@ export interface OmegaPromptOptions {
   runner?: OmegaPromptRunner;
 }
 
-async function untilAborted<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
-  signal.throwIfAborted();
-  let listener: ReturnType<typeof addAbortListener> | undefined;
-  const aborted = new Promise<never>((_, reject) => {
-    listener = addAbortListener(signal, () => reject(new Error('Omega prompt timed out or was cancelled')));
-  });
-  try {
-    return await Promise.race([aborted, work()]);
-  } finally {
-    listener?.[Symbol.dispose]();
-  }
-}
-
 export async function runOmegaPrompt(options: OmegaPromptOptions): Promise<string> {
-  const { runtime, name, instructions, prompt, maxTurns, signal, runner = runAgent } = options;
+  const { runtime, name, instructions, prompt, maxTurns, runner = runAgent } = options;
+  const budget = candidateBudget.getStore();
+  budget?.checkpoint();
+  const signal = combineSignals(options.signal, budget?.signal);
   const { provider } = runtime;
   if (!provider) throw new Error('OpenAI-compatible LLM endpoint is not configured');
   const work = () => runner({ name, instructions, model: provider.id, memory: false }, prompt, {
@@ -136,7 +126,9 @@ export async function runOmegaPrompt(options: OmegaPromptOptions): Promise<strin
   });
   let result: Awaited<ReturnType<OmegaPromptRunner>>;
   try {
-    result = signal ? await untilAborted(signal, work) : await work();
+    // The agent has no tools, delegation, or memory. Ignore late provider replies and usage.
+    result = signal ? await boundedRead(signal, work) : await work();
+    budget?.checkpoint();
   } catch {
     throw new Error(signal?.aborted ? 'Omega prompt timed out or was cancelled' : 'Omega prompt failed');
   }

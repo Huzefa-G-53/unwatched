@@ -3,12 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { readFile, readdir, unlink } from 'node:fs/promises';
 import { object } from '../agents/analyst-safety.js';
 import { canonicalTimestamp } from './upgrade-memory.js';
-import { assertShiftRunId } from './shift-state.js';
+import { worktreeFailureMessages } from '../engine/worktree-manager.js';
+import { assertShiftRunId, recoveryCandidate } from './shift-state.js';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { assertStateContainsNoCredentials, atomicStateWrite, stateDirectory, stateFile } from '../integrations/state-files.js';
 import { writeMorningReportArtifacts } from '../reports/morning-report.js';
 import { readShiftJournalTimeline } from '../reports/report-types.js';
-import { toUpgradeReportEntry } from './upgrade-outcome.js';
+import { quarantineReason, toUpgradeReportEntry } from './upgrade-outcome.js';
 import { applyRecordedEvidence } from './shift-evidence.js';
 import type { CandidateRecord, MorningReportInput, ShiftTimelineEvent } from '../reports/report-types.js';
 import { shiftStateStore } from './shift-state.js';
@@ -45,14 +46,16 @@ function reportInput(state: ShiftRunState, journal: readonly ShiftTimelineEvent[
   const skippedByMemory = state.queue.filter(item => item.outcome === 'SKIPPED_BY_MEMORY').length;
   const skippedWip = state.queue.filter(item => item.status === 'SKIPPED_WIP').length;
   const attempted = state.queue.filter(item => item.status !== 'PENDING' && item.outcome !== 'SKIPPED_BY_MEMORY' && item.status !== 'SKIPPED_WIP');
-  const candidates: CandidateRecord[] = state.queue.map(({ candidate, repoKey, pipelineRunId, status, outcome, failureReason, report, tokenUsage }) => ({
-    idempotencyKey: candidate.idempotencyKey, packageName: candidate.packageName, currentVersion: candidate.currentVersion,
-    targetVersion: candidate.targetVersion, repoName: report?.repoName ?? repoKey, runId: pipelineRunId, status,
-    ...(outcome ? { outcome } : {}), ...(failureReason ? { reason: failureReason } : {}), tokenUsage: tokenUsage ?? report?.tokenUsage ?? null,
-  }));
+  const candidates: CandidateRecord[] = state.queue.map(({ candidate, repoKey, pipelineRunId, status, outcome, failureReason, worktreeFailure, report, tokenUsage }) => {
+    const reason = worktreeFailure ? `${worktreeFailure}: ${worktreeFailureMessages[worktreeFailure]}`
+      : failureReason ?? (status === 'FAILED' ? quarantineReason(outcome) : undefined);
+    return { idempotencyKey: candidate.idempotencyKey, packageName: candidate.packageName, currentVersion: candidate.currentVersion,
+      targetVersion: candidate.targetVersion, repoName: report?.repoName ?? repoKey, runId: pipelineRunId, status,
+      ...(outcome ? { outcome } : {}), ...(reason ? { reason } : {}), tokenUsage: tokenUsage ?? report?.tokenUsage ?? null };
+  });
   const tokenUsage = uniqueTokenUsage(candidates);
   return { shiftId: state.runId, startedAt: state.startedAt, endedAt, durationMs: Date.parse(endedAt) - Date.parse(state.startedAt),
-    candidates, runStatus: state.status, ...(!state.endedAt ? { lastRecordedAt: endedAt } : {}),
+    candidates, runStatus: recoveryCandidate(state) ? 'RECOVERY_REQUIRED' : state.status, ...(!state.endedAt ? { lastRecordedAt: endedAt } : {}),
     reposScanned: state.reposScanned, totalPasses: state.totalPasses, crashRecoveries: state.crashRecoveries,
     zeroChangePassesCount: state.queue.length === 0 ? 1 : 0, candidatesDiscovered: state.queue.length,
     tokenUsage, skippedByMemory, skippedWip, upgradesAttempted: attempted.length, upgradesCompleted: attempted.filter(item => item.status === 'COMPLETED').length,

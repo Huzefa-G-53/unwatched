@@ -14,6 +14,7 @@ import { generateShiftReport, prepareReportOutput } from './shift-report.js';
 import { readOvernightManifest } from './shift-report.js';
 import { sha256 } from '../agents/analyst-safety.js';
 import { shiftStateStore } from './shift-state.js';
+import { quarantineReason } from './upgrade-outcome.js';
 
 export function parseShiftDuration(value: unknown): number {
   if (typeof value !== 'string' || !/^[1-9][0-9]{0,4}[smh]$/.test(value)) throw new Error('Invalid shift duration');
@@ -60,7 +61,8 @@ export async function runOvernightShift(options: OvernightOptions, resumeId?: st
   const runsRoot = await stateDirectory(requestedRoot, true);
   const logFile = options.logFile ?? join(runsRoot, 'night-shift.log');
   if (pathInside(resolve(logFile), resolve(options.cwd)) && !pathInside(resolve(logFile), runsRoot)) throw new Error('Log path must be in runs or outside the config checkout');
-  const logger = await createShiftLogger(logFile, outside, options.secrets ?? [], now);
+  const openingLog = createShiftLogger(logFile, outside, options.secrets ?? [], now);
+  const logger = await (resumeId && options.logFile === undefined ? openingLog.catch(() => undefined) : openingLog);
   const runId = resumeId ?? randomUUID();
   const store = await shiftStateStore(runsRoot, runId, outside, !resumeId);
   const policy = { durationMs, intervalMs, marginMs, localOnly: options.localOnly ?? false, ignoreMemory: options.ignoreMemory ?? false,
@@ -86,7 +88,7 @@ export async function runOvernightShift(options: OvernightOptions, resumeId?: st
 }
 
 type OvernightContext = { runId: string; runsRoot: string; outside: string[]; worktreeRoot: string; repos: ShiftOptions['repos'];
-  logger: Awaited<ReturnType<typeof createShiftLogger>>; started: number; remaining: () => number };
+  logger: Awaited<ReturnType<typeof createShiftLogger>> | undefined; started: number; remaining: () => number };
 
 type OvernightProgress = Awaited<ReturnType<typeof readOvernightManifest>> & { binding: string; consecutive: number };
 
@@ -114,7 +116,7 @@ async function executeOvernight(options: OvernightOptions, context: OvernightCon
     return new Date(recordedTime).toISOString();
   };
   const logFailures = trackShiftLogFailures();
-  const events = (pass: number) => logFailures.wrap(logger(runId, pass));
+  const events = (pass: number) => logFailures.wrap(logger?.(runId, pass));
   const log = events(0);
   const directory = join(runsRoot, runId);
   await prepareReportOutput(options.outputDir ?? directory, outside, true);
@@ -144,27 +146,29 @@ async function executeOvernight(options: OvernightOptions, context: OvernightCon
   const admitCandidate = () => !signal?.aborted && remaining() >= marginMs && remaining() > 0;
   const observe = (saved: Awaited<ReturnType<Awaited<ReturnType<typeof shiftStateStore>>['read']>>) => {
     for (const item of saved?.queue ?? []) {
-      if ((item.status === 'FAILED' && item.failureReason) || (options.localOnly && item.status === 'COMPLETED' && ['CLEAN_UPGRADE', 'REPAIRED'].includes(item.outcome ?? ''))) {
+      if ((item.status === 'FAILED' && quarantineReason(item.outcome)) ||
+        (options.localOnly && item.status === 'COMPLETED' && ['CLEAN_UPGRADE', 'REPAIRED'].includes(item.outcome ?? ''))) {
         excludeQuarantined.add(item.candidate.idempotencyKey);
       }
     }
-    return saved?.queue.some(item => item.status === 'IN_PROGRESS');
+    return saved?.queue.some(item => item.status === 'IN_PROGRESS' && item.outcome !== 'OPERATOR_SHUTDOWN');
   };
   for (const pass of prior?.passes ?? []) {
     const saved = await (await shiftStateStore(runsRoot, pass, outside)).read();
     if (!saved) continue; // The scheduler can stop before the first pass checkpoint.
     if (saved.status === 'RUNNING' && saved.queue.some(item => ['IN_PROGRESS', 'SKIPPED_WIP', 'PENDING'].includes(item.status))) {
-      const { state } = await resumeShiftRun({ ...options, repos, runsRoot, runId: pass, admitCandidate,
+      const { state } = await resumeShiftRun({ ...options, repos, runsRoot, runId: pass, admitCandidate, remainingShiftMs: remaining,
         event: events(manifest.passes.indexOf(pass) + 1) });
       if (observe(state)) { stop = 'RECOVERY_REQUIRED'; break; }
       if (state.queue.some(item => item.status === 'SKIPPED_WIP')) waiting.add(pass);
     } else observe(saved);
   }
-  while (stop !== 'RECOVERY_REQUIRED' && !signal?.aborted && remaining() > 0) {
+  if (consecutive >= 3 && stop === 'DEADLINE') stop = 'CIRCUIT_BREAKER';
+  while (stop === 'DEADLINE' && !signal?.aborted && remaining() > 0) {
     const excluded = new Set(excludeQuarantined);
     for (const prior of waiting) {
       if (!admitCandidate()) break;
-      const { state } = await continueWaitingShiftPass({ ...options, repos, runsRoot, admitCandidate,
+      const { state } = await continueWaitingShiftPass({ ...options, repos, runsRoot, admitCandidate, remainingShiftMs: remaining,
         event: events(manifest.passes.indexOf(prior) + 1) }, prior);
       if (observe(state)) { stop = 'RECOVERY_REQUIRED'; break; }
       const retained = state.queue.filter(item => item.status === 'SKIPPED_WIP');
@@ -178,7 +182,7 @@ async function executeOvernight(options: OvernightOptions, context: OvernightCon
     await persist();
     const event = events(manifest.passes.length);
     await event('PASS_STARTED', { passId });
-    const result = await runShiftPass({ ...options, repos, runsRoot, event, excludeQuarantined: excluded, admitCandidate }, passId).catch(async (error: unknown) => {
+    const result = await runShiftPass({ ...options, repos, runsRoot, event, excludeQuarantined: excluded, admitCandidate, remainingShiftMs: remaining }, passId).catch(async (error: unknown) => {
       await event('PASS_FAILED', { fatal: true, ...safeShiftError(error, 'Shift pass failed') });
       return undefined;
     });

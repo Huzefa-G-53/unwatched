@@ -128,6 +128,12 @@ public static class NightShiftJob {
         return Encoding.UTF8.GetString(Convert.FromBase64String(protocol.ReadLine()));
     }
 
+    static bool Cancelled(string path, string nonce) {
+        if (!File.Exists(path)) return false;
+        try { return File.ReadAllText(path, Encoding.ASCII) == nonce; }
+        catch (IOException) { return false; } // The owner may still be writing the request.
+    }
+
     static void Run(TextReader protocol, int ownerPid, long ownerStart, int timeout, string command, string directory, string input, string receipt, string nonce) {
         IntPtr owner = IntPtr.Zero, job = IntPtr.Zero, list = IntPtr.Zero, values = IntPtr.Zero;
         IntPtr read = IntPtr.Zero, write = IntPtr.Zero, output = IntPtr.Zero, error = IntPtr.Zero;
@@ -187,7 +193,9 @@ public static class NightShiftJob {
                         }
                     } catch (IOException) { /* Writer closed stdin. */ }
                 }, TaskCreationOptions.LongRunning);
+                string cancel = receipt + ".cancel";
                 while (true) {
+                    if (Cancelled(cancel, nonce)) { reason = "cancelled"; break; }
                     if (Stopped(owner)) { reason = "owner"; break; }
                     if (watch.ElapsedMilliseconds >= timeout) { reason = "timeout"; break; }
                     if (Stopped(child.Process)) {

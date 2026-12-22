@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +16,7 @@ import type { OmegaPromptRunner } from '../src/integrations/omega-runtime.js';
 import { createSonarQubeClient } from '../src/integrations/sonarqube-client.js';
 import { pollSonarPullRequestGate } from '../src/integrations/sonarqube-pr-poller.js';
 import { defaultLifecycleGit, readRemoteHead } from '../src/workflows/pr-lifecycle-git.js';
-import { lifecycleJournal } from '../src/workflows/pr-lifecycle-journal.js';
+import { checkoutMutationLeasePath, lifecycleJournal } from '../src/workflows/pr-lifecycle-journal.js';
 import { verifyCleanCommit } from '../src/workflows/clean-verification.js';
 import { createLockedProbeManifest } from '../src/engine/probe-lock.js';
 import { runPrLifecycleWorkflow } from '../src/workflows/pr-lifecycle.js';
@@ -253,11 +253,44 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
     expect(github.calls).toEqual({ create: 0, promote: 0, rollback: 0 });
   });
 
-  it('classifies a network failure after opening a draft without claiming checkout corruption', async () => {
+  it('reconciles an applied Draft creation after a lost response without creating twice', async () => {
+    const { input, github, push } = await fixture(root);
+    let failLookup = false;
+    const create = vi.fn<typeof input.githubClient.createDraftPullRequest>(async options => {
+      await github.client.createDraftPullRequest(options);
+      failLookup = true;
+      throw new Error(githubToken);
+    });
+    const client = { ...github.client, createDraftPullRequest: create,
+      findOpenPullRequestByHead: async (options: Parameters<typeof github.client.findOpenPullRequestByHead>[0]) => {
+        if (failLookup) { failLookup = false; throw new Error(githubToken); }
+        return github.client.findOpenPullRequestByHead(options);
+      } };
+    expect(await runPrLifecycleWorkflow({ ...input, githubClient: client })).toMatchObject({ status: 'RECOVERY_REQUIRED' });
+    expect(github.calls).toEqual({ create: 1, promote: 0, rollback: 0 });
+    expect(await runPrLifecycleWorkflow({ ...input, githubClient: client })).toMatchObject({ status: 'PROMOTED_READY', pullRequest: { number: 7 } });
+    expect(github.calls).toEqual({ create: 1, promote: 1, rollback: 0 });
+    expect(create).toHaveBeenCalledOnce();
+    expect(push).toHaveBeenCalledOnce();
+  });
+
+  it('isolates exhausted safe reads after Draft creation without replaying or promoting', async () => {
+    const { input, github, sonar, push, omegaRunner } = await fixture(root);
+    const analysis = vi.fn(async () => { throw new TransientRemoteRead('offline Sonar unavailable', 0); });
+    const result = await runPrLifecycleWorkflow({ ...input, sonarClient: { ...sonar.client, getPullRequestAnalysis: analysis } });
+    expect(result).toMatchObject({ status: 'KEPT_DRAFT_REMOTE_READ_FAILED', pullRequest: { draft: true, number: 7 } });
+    expect(analysis).toHaveBeenCalledTimes(2);
+    expect(github.calls).toEqual({ create: 1, promote: 0, rollback: 0 });
+    expect(push).toHaveBeenCalledOnce();
+    expect(omegaRunner).not.toHaveBeenCalled();
+  });
+
+  it('keeps an unconfirmed PR body mutation in recovery', async () => {
     const { input, github } = await fixture(root);
     const githubClient = { ...input.githubClient, updatePullRequestBody: async () => { throw new Error(githubToken); } };
     const result = await runPrLifecycleWorkflow({ ...input, githubClient });
-    expect(result).toMatchObject({ status: 'LIFECYCLE_FAILED', pullRequest: { draft: true, number: 7 } });
+    expect(result).toMatchObject({ status: 'RECOVERY_REQUIRED', pullRequest: { draft: true, number: 7 } });
+    expect(JSON.stringify(result)).not.toContain(githubToken);
     expect(github.calls).toEqual({ create: 1, promote: 0, rollback: 0 });
   });
 
@@ -348,10 +381,10 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
     expect(github.calls.promote).toBe(0);
   });
 
-  it.each(['fix', 'recover-push', 'cheat', 'exhaust'] as const)('handles a Sonar repair attempt: %s', async (mode) => {
+  it.each(['fix', 'recover-push', 'recover-commit', 'cheat', 'exhaust'] as const)('handles a Sonar repair attempt: %s', async (mode) => {
     const { input, initial, head, github, push, omegaRunner } = await fixture(root);
     const sonar = sonarMock(head, (sha) => sha === initial);
-    const fixes = mode === 'fix' || mode === 'recover-push';
+    const fixes = mode === 'fix' || mode === 'recover-push' || mode === 'recover-commit';
     if (fixes) omegaRunner.mockImplementation(approvalRunner('REPAIRED_UPGRADE'));
     const run = vi.fn<NonNullable<PrLifecycleInput['tirionExecutor']>>(async (_command, _args, options) => {
       expect(options.stdin).toContain('new_coverage');
@@ -366,10 +399,19 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
     const options = { ...input, sonarClient: sonar.client, tirionExecutor: run, cleanInstaller };
     if (mode === 'recover-push') {
       const interrupted = await runPrLifecycleWorkflow({ ...options, gitOps: { ...input.gitOps!, push: async (cwd, branch, sha) => {
-        if (sha !== initial) throw new Error(githubToken);
         await push(cwd, branch, sha);
+        if (sha !== initial) throw new Error(githubToken);
       } } });
       expect(interrupted.status).toBe('RECOVERY_REQUIRED');
+      expect(JSON.stringify(interrupted)).not.toContain(githubToken);
+    }
+    if (mode === 'recover-commit') {
+      const interrupted = await runPrLifecycleWorkflow({ ...options, gitOps: { ...input.gitOps!, commit: async path => {
+        await input.gitOps!.commit(path);
+        throw new Error(githubToken);
+      } } });
+      expect(interrupted.status).toBe('RECOVERY_REQUIRED');
+      expect(push).toHaveBeenCalledOnce();
       expect(JSON.stringify(interrupted)).not.toContain(githubToken);
     }
     const result = await runPrLifecycleWorkflow(options);
@@ -388,6 +430,8 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
     const executor = vi.fn(async () => { throw new ProcessTerminationUnconfirmed(); });
     expect(await runPrLifecycleWorkflow({ ...input, sonarClient: sonar.client, tirionExecutor: executor }))
       .toMatchObject({ status: 'RECOVERY_REQUIRED' });
+    const lease = await checkoutMutationLeasePath(input.worktreePath);
+    expect((await stat(join(lease, 'writer-unconfirmed'))).isFile()).toBe(true);
     const nextGate = vi.fn(async () => null);
     expect(await runPrLifecycleWorkflow({ ...input, tirionExecutor: executor,
       sonarClient: { ...sonar.client, getPullRequestAnalysis: nextGate } })).toMatchObject({ status: 'RECOVERY_REQUIRED' });
@@ -405,7 +449,26 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
   });
 });
 
+import { TransientRemoteRead } from '../src/integrations/remote-read.js';
+
 describe('offline PR client boundaries', () => {
+  it('retries a transient GitHub read but does not retry authorization or writes', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const body = () => new Response('[]', { status: 200 });
+    const client = createGitHubPrClient({ token: githubToken, fetchImpl });
+    for (const transient of [() => Promise.reject(new TypeError('offline connection reset', { cause: { code: 'ECONNRESET' } })),
+      async () => new Response(null, { status: 503 }), async () => new Response(null, { status: 429, headers: { 'Retry-After': '0' } })]) {
+      fetchImpl.mockReset().mockImplementationOnce(transient).mockImplementationOnce(async () => body());
+      expect(await client.listOpenNightShiftPullRequests(target)).toEqual([]);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    }
+    fetchImpl.mockReset().mockResolvedValueOnce(new Response(null, { status: 403 }));
+    await expect(client.listOpenNightShiftPullRequests(target)).rejects.toThrow('GitHub PR request failed');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    fetchImpl.mockReset().mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(client.markPullRequestReadyForReview({ nodeId: 'fixture' })).rejects.toThrow('GitHub PR request failed');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
   it.each([
     [undefined, undefined, 600_000], ['10000', undefined, 10_000], ['1800000', undefined, 1_800_000], ['invalid', 1, 1],
   ] as const)('honors environment %s and explicit deadline %s', async (env, explicit, expected) => {

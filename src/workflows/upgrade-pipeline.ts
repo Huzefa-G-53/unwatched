@@ -8,7 +8,7 @@ import { MAX_RETRIES, parseTargetRepoConfig, parseUpgradeCandidate, WIP_CAP } fr
 import type { TargetRepoConfig, UpgradeCandidate } from '../contracts/schemas.js';
 import { passed, runStageCommand } from '../engine/stage-command.js';
 import { upgradeDifference, upgradeKey } from '../engine/upgrade-identity.js';
-import { acquirePinnedWorktree, removePinnedWorktree } from '../engine/worktree-manager.js';
+import { acquirePinnedWorktree, pinnedWorktreePath, removePinnedWorktree, worktreeFailure } from '../engine/worktree-manager.js';
 import type { ManagedWorktree, PinnedWorktreeInput } from '../engine/worktree-manager.js';
 import { createGitHubPrClient, validateGitHubRepository } from '../integrations/github-pr.js';
 import type { GitHubRepository } from '../integrations/github-pr.js';
@@ -39,6 +39,8 @@ export { toUpgradeReportEntry } from './upgrade-outcome.js';
 export type { UpgradePipelineResult, UpgradePipelineStatus } from './upgrade-outcome.js';
 export type { UpgradePhase } from './upgrade-receipts.js';
 
+import { CANDIDATE_BUDGET_MS, candidateBudget, candidateCheckpoint, createCandidateBudget, ExecutionStopped } from '../execution-budget.js';
+
 export interface UpgradePipelineInput extends Pick<PrLifecycleInput, 'runtime' | 'omegaRunner' | 'tirionExecutor' | 'gitOps' | 'wipCap' | 'shiftPullRequests' | 'credentialValues' | 'sonarServerName'> {
   runId: string;
   repo: TargetRepoConfig;
@@ -64,6 +66,10 @@ export interface UpgradePipelineInput extends Pick<PrLifecycleInput, 'runtime' |
   polling?: PrLifecycleInput['polling'];
   sleep?: SonarPrPollOptions['sleep'];
   now?: () => number;
+  signal?: AbortSignal;
+  /** Limits new admissions only; a stored deadline always wins on resume. */
+  candidateBudgetMs?: number;
+  candidateClock?: () => number;
   /** Notification after the synchronous receipt is readable from storage. */
   afterPhase?: (phase: UpgradePhase) => void | Promise<void>;
 }
@@ -112,6 +118,7 @@ function publication(input: UpgradePipelineInput, repo: TargetRepoConfig) {
 interface Context {
   input: UpgradePipelineInput;
   pinned: PinnedWorktreeInput;
+  legacyPinned: PinnedWorktreeInput;
   receipts: UpgradeReceipts;
   publishing: ReturnType<typeof publication>;
   memory: UpgradeMemoryOptions;
@@ -135,11 +142,12 @@ async function context(input: UpgradePipelineInput): Promise<Context> {
     input.keepWorktreeOnExit === true, resolve(parent), input.wipCap ?? WIP_CAP, input.managedRepositories ?? null, input.sonarServerName ?? null,
     input.polling?.timeoutMs ?? null, input.polling?.pollIntervalMs ?? null, input.memory?.root ?? null]));
   if (parent.split(/[/\\]/).includes('..')) throw new Error('Worktree root contains traversal');
-  const worktreeRoot = resolve(parent, sha256(id));
-  const targetPath = join(worktreeRoot, candidate.idempotencyKey);
+  const legacyPinned = { repo, candidate, worktreeRoot: resolve(parent, sha256(id)), baseRef: input.baseRef, owner: binding };
+  const pinned: PinnedWorktreeInput = { ...legacyPinned, worktreeRoot: resolve(parent), layout: 'compact-v1' };
+  const targetPaths = [pinnedWorktreePath(pinned), pinnedWorktreePath(legacyPinned)];
   const memoryRoot = input.memory?.root ?? join(dirname(dirname(file)), 'upgrade-memory');
   for (const root of [dirname(file), resolve(memoryRoot)]) {
-    if ([checkout, targetPath].some(path => !relative(path, root) || inside(path, root))) throw new Error('State inside target checkout');
+    if ([checkout, ...targetPaths].some(path => !relative(path, root) || inside(path, root))) throw new Error('State inside target checkout');
   }
   if (!input.memory?.store) await stateDirectory(memoryRoot, true);
   const recordedAt = new Date((input.now ?? Date.now)()).toISOString();
@@ -148,11 +156,12 @@ async function context(input: UpgradePipelineInput): Promise<Context> {
   const credentials = [...input.credentialValues ?? [], input.githubToken, input.sonarToken,
     process.env.GITHUB_TOKEN, process.env.SONAR_TOKEN, process.env.NIGHTSHIFT_LLM_API_KEY, process.env.OPENAI_API_KEY, process.env.OMNIROUTE_API_KEY].filter((v): v is string => Boolean(v));
   assertStateContainsNoCredentials(JSON.stringify(base), credentials);
-  const receipts = await upgradeReceipts(input.runtime, [checkout, targetPath], id, binding, credentials, async phase => {
-    if (phase !== 'PUBLICATION_STARTED' && phase !== 'ENGINEERING_STARTED' && phase !== 'BASELINE_PREPARED') await input.journal?.appendUpgradeMilestone(phase, [checkout, targetPath]);
+  const protectedPaths = [checkout, ...targetPaths];
+  const receipts = await upgradeReceipts(input.runtime, protectedPaths, id, binding, credentials, async phase => {
+    if (phase !== 'PUBLICATION_STARTED' && phase !== 'ENGINEERING_STARTED' && phase !== 'BASELINE_PREPARED') await input.journal?.appendUpgradeMilestone(phase, protectedPaths);
     await input.afterPhase?.(phase);
   });
-  return { input, pinned: { repo, candidate, worktreeRoot, baseRef: input.baseRef, owner: binding }, receipts,
+  return { input, pinned, legacyPinned, receipts,
     publishing: publication(input, repo), memory: { root: memoryRoot, ...(input.now ? { now: input.now } : {}), ...input.memory }, base, credentials };
 }
 
@@ -163,17 +172,32 @@ function memoryIdentity(ctx: Context) {
 
 async function worktree(ctx: Context): Promise<ManagedWorktree> {
   const ready = await ctx.receipts.read('WORKTREE_READY');
-  const entry = await acquirePinnedWorktree(ctx.pinned, ready !== undefined).catch(() => { throw new UpgradeRecoveryRequired(); });
-  const { worktreePath, branchName } = entry;
-  await authorizeWorktree(worktreePath, ctx.pinned.repo, ctx.pinned.baseRef).catch(() => { throw new UpgradeRecoveryRequired(); });
-  if (ready) {
-    if (ready.branch !== branchName || !digest(ready.fingerprint)) throw new UpgradeRecoveryRequired();
-    return entry;
+  if (!ready && !await ctx.receipts.read('WORKTREE_STARTED')) {
+    await ctx.receipts.write('WORKTREE_STARTED', { layout: 'compact-v1' });
   }
-  const { head } = await revision(worktreePath, branchName);
-  if (head !== ctx.pinned.baseRef) throw new UpgradeRecoveryRequired();
-  await assertInitialCheckout(worktreePath, head).catch(() => { throw new UpgradeRecoveryRequired(); });
-  await ctx.receipts.write('WORKTREE_READY', { branch: branchName, fingerprint: await fingerprint(worktreePath), startedAt: ctx.base.recordedAt });
+  let entry: ManagedWorktree;
+  let initial: string | undefined;
+  try {
+    entry = await acquirePinnedWorktree(ctx.pinned, ready !== undefined);
+    const { worktreePath, branchName } = entry;
+    await authorizeWorktree(worktreePath, ctx.pinned.repo, ctx.pinned.baseRef);
+    if (ready) {
+      if (ready.branch !== branchName || !digest(ready.fingerprint)) throw new UpgradeRecoveryRequired();
+    } else {
+      const { head } = await revision(worktreePath, branchName);
+      if (head !== ctx.pinned.baseRef) throw new UpgradeRecoveryRequired();
+      await assertInitialCheckout(worktreePath, head);
+      initial = await fingerprint(worktreePath);
+    }
+  } catch (error) {
+    if (error instanceof ExecutionStopped) throw error;
+    const reason = worktreeFailure(error);
+    ctx.base.worktreeFailure = reason;
+    // Keep the original checkout error even if the next observation is partial creation.
+    if (!await ctx.receipts.read('WORKTREE_ACQUISITION_FAILED')) await ctx.receipts.write('WORKTREE_ACQUISITION_FAILED', { reason });
+    throw new UpgradeRecoveryRequired();
+  }
+  if (initial) await ctx.receipts.write('WORKTREE_READY', { branch: entry.branchName, fingerprint: initial, startedAt: ctx.base.recordedAt });
   return entry;
 }
 
@@ -202,25 +226,40 @@ function analystOptions(ctx: Context, entry: ManagedWorktree): MigrationAnalystW
       ...(input.publishPr === false ? { fetchImpl: localReleaseFetch(input.fetchImpl) } : {}) } };
 }
 
-class BaselinePreparationFailed extends Error {}
-
-async function prepareBaseline(ctx: Context, path: string) {
+async function prepareBaseline(ctx: Context, path: string): Promise<string | undefined> {
   if (await ctx.receipts.read('BASELINE_PREPARED')) return;
   const ready = await ctx.receipts.read('WORKTREE_READY');
-  if (await fingerprint(path) !== ready?.fingerprint) throw new UpgradeRecoveryRequired();
+  const expected = await fingerprint(path);
+  if (expected !== ready?.fingerprint || await ctx.receipts.read('BASELINE_PREPARATION_STARTED')) throw new UpgradeRecoveryRequired();
   const install = ctx.input.baselineInstaller;
-  if (!install && !await effectiveLockfile(path)) throw new BaselinePreparationFailed();
-  const result = await (install ? install(path) : runStageCommand(path, ['npm', 'ci', '--ignore-scripts'], 300_000));
-  if (await fingerprint(path) !== ready?.fingerprint) throw new UpgradeRecoveryRequired();
-  if (!passed(result)) throw new BaselinePreparationFailed();
+  if (!install && !await effectiveLockfile(path)) return expected;
+  // Do not replay an install that may have left an unverified writer or partial dependencies.
+  await ctx.receipts.write('BASELINE_PREPARATION_STARTED', {});
+  const result = await (install ? install(path) : runStageCommand(path, ['npm', 'ci', '--ignore-scripts'], 300_000, true))
+    .catch(() => { throw new UpgradeRecoveryRequired(); });
+  const stop = candidateBudget.getStore()?.stop();
+  if (stop) {
+    const unchanged = await candidateBudget.run(undefined, () => fingerprint(path)) === expected;
+    if (!unchanged || result.signal || (!result.timedOut && !Number.isSafeInteger(result.exitCode))) throw new UpgradeRecoveryRequired();
+    if (stop.reason !== 'CANDIDATE_TIMEOUT') throw new UpgradeRecoveryRequired();
+    await ctx.receipts.write('BASELINE_PREPARATION_STOPPED', { confirmed: true });
+    throw stop;
+  }
+  if (await fingerprint(path) !== expected || result.timedOut || result.signal || !Number.isSafeInteger(result.exitCode)) {
+    throw new UpgradeRecoveryRequired();
+  }
+  if (!passed(result)) return expected;
   await ctx.receipts.write('BASELINE_PREPARED', {});
 }
 
 async function analyst(ctx: Context, entry: ManagedWorktree, options: MigrationAnalystWorkflowOptions) {
   const saved = await ctx.receipts.read('ANALYST_COMPLETED');
   if (saved) return { handoff: await restoreAnalyst(saved, options), expected: saved.fingerprint };
-  await prepareBaseline(ctx, entry.worktreePath);
+  const failed = await prepareBaseline(ctx, entry.worktreePath);
+  if (failed) return { handoff: { status: 'BASELINE_PREPARATION_FAILED' as const }, expected: failed };
   const ready = await ctx.receipts.read('WORKTREE_READY');
+  candidateCheckpoint();
+  if (!await ctx.receipts.read('ANALYST_STARTED')) await ctx.receipts.write('ANALYST_STARTED', {});
   const restoreOnly = await fingerprint(entry.worktreePath) !== ready?.fingerprint;
   const handoff = await analyze({ ...options, restoreOnly });
   const probe = handoff.status === 'BASELINE_PASS' ? handoff.probe : undefined;
@@ -290,7 +329,9 @@ async function recordPublication(ctx: Context, entry: ManagedWorktree, input: Mi
   const review = await runIndependentReviewWorkflow({ ...input, ...reviewEvidence(ctx, input, handoff), stageBinding,
     headSha: head, requireSonarGateOk: false, baselineTestCount: input.baseline.existingTestCount ?? null,
     candidateTestCount: engineering.candidateTestCount ?? null });
-  return { outcome: { headSha: head, review: { ...reviewReceipt(review), canPromoteToReady: false } }, expected };
+  const stopped = candidateBudget.getStore()?.stop();
+  const status = stopped?.reason ?? (review.blockingCodes.includes('MODEL_TIMEOUT') ? 'REVIEW_TIMEOUT' : undefined);
+  return { outcome: { ...(status ? { status } : {}), headSha: head, review: { ...reviewReceipt(review), canPromoteToReady: false } }, expected };
 }
 
 function reviewEvidence(ctx: Context, input: MigrationEngineeringInput, handoff: EngineerHandoff) {
@@ -319,7 +360,7 @@ async function diagnose(ctx: Context, input: MigrationEngineeringInput, handoff:
   return result;
 }
 
-const completedStatuses = [...memoryStatuses, 'BASELINE_FAIL'] as const;
+const completedStatuses = [...memoryStatuses, 'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'CANDIDATE_TIMEOUT', 'REVIEW_TIMEOUT', 'REMOTE_READ_FAILED'] as const;
 
 async function finish(ctx: Context, saved: Record<string, unknown>): Promise<UpgradePipelineResult> {
   const result = object(saved.result);
@@ -335,7 +376,7 @@ async function finish(ctx: Context, saved: Record<string, unknown>): Promise<Upg
   if (memoryStatus) await recordUpgradeMemory({ ...ctx.memory, ...memoryIdentity(ctx), status: memoryStatus, baseRef: ctx.pinned.baseRef,
     recordedAt: restored.recordedAt, ...(restored.pr ? { prUrl: restored.pr.url } : {}),
     ...(restored.diagnosis ? { rootCauseCategory: restored.diagnosis.rootCauseCategory, conciseReason: restored.diagnosis.rootCauseCategory } : {}) });
-  const localReviewRejected = ctx.input.publishPr === false && restored.review &&
+  const localReviewRejected = ctx.input.publishPr === false && (status === 'CLEAN_UPGRADE' || status === 'REPAIRED') && restored.review &&
     (restored.review.decision !== 'APPROVE' || !restored.review.deterministicGatePassed);
   if (!ctx.input.keepWorktreeOnExit && status !== 'KEPT_DRAFT_HEAD_DRIFT' && !localReviewRejected) {
     await removePinnedWorktree(ctx.pinned, head, async path => {
@@ -370,28 +411,39 @@ async function execute(ctx: Context): Promise<UpgradePipelineResult> {
   let complete: (() => Promise<UpgradePipelineResult>) | undefined;
   await ctx.receipts.runGraph([
     { id: 'worktree', run: async () => {
+      candidateCheckpoint();
       entry = await worktree(ctx);
       const ready = await ctx.receipts.read('WORKTREE_READY');
       if (canonicalTimestamp(ready?.startedAt)) ctx.base.recordedAt = ready.startedAt;
     } },
     { id: 'migration_analyst', run: async () => {
       if (!entry) throw new UpgradeRecoveryRequired();
+      candidateCheckpoint();
       analysis = await analyst(ctx, entry, analystOptions(ctx, entry));
+      candidateCheckpoint();
     } },
     { id: 'migration_engineer', run: async () => {
       if (!entry || !analysis) throw new UpgradeRecoveryRequired();
+      candidateCheckpoint();
       followup = await executeEngineering(ctx, entry, analysis);
     } },
     { id: 'independent_reviewer', run: async () => {
-      if (followup?.phase === 'review') complete = await followup.run();
+      if (followup?.phase === 'review') {
+        candidateCheckpoint();
+        complete = await followup.run();
+      }
     } },
     { id: 'independent_diagnosis', run: async () => {
-      if (followup?.phase === 'diagnosis') complete = await followup.run();
+      if (followup?.phase === 'diagnosis') {
+        candidateCheckpoint();
+        complete = await followup.run();
+        candidateCheckpoint();
+      }
     } },
     { id: 'finalize', run: async () => {
       if (followup?.phase === 'finalize') complete = await followup.run();
       if (!complete) throw new UpgradeRecoveryRequired();
-      result = await complete();
+      result = await candidateBudget.run(undefined, complete);
     } },
   ]);
   if (!result) throw new UpgradeRecoveryRequired();
@@ -459,8 +511,25 @@ async function executeEngineering(ctx: Context, entry: ManagedWorktree,
       await ctx.receipts.write(phase, { ...advice, checkout: observedCheckout, llmInvoked });
       return advice;
     },
-    recreateInterruptedCheckout: recreateForEngineering(ctx, entry, options, probe),
-    verifyRecoveryArchive: () => verifyAnalysis(options, probe), ...(probe ? { probeManifest: probe } : {}),
+    ...(ctx.publishing ? { recreateInterruptedCheckout: recreateForEngineering(ctx, entry, options, probe) } : {}),
+    verifyRecoveryArchive: async () => {
+      if (!ctx.publishing) {
+        // These receipts and the owner marker share the pipeline binding, which includes publishPr, the pinned ref, and checkout identity.
+        const ready = await ctx.receipts.read('WORKTREE_READY');
+        if (input.publishPr !== false || ready?.branch !== entry.branchName || !await ctx.receipts.read('ENGINEERING_STARTED') ||
+          await ctx.receipts.read('PUBLICATION_STARTED')) throw new UpgradeRecoveryRequired();
+        const owned = await acquirePinnedWorktree(pinned, true);
+        if (owned.worktreePath !== entry.worktreePath || owned.branchName !== entry.branchName) throw new UpgradeRecoveryRequired();
+      } else {
+        const target = upgradePublishingTarget(pinned.repo);
+        const git = input.gitOps ?? defaultLifecycleGit;
+        if (await git.remoteHead(entry.worktreePath, entry.branchName, target) !== null ||
+          await ctx.publishing.clients().githubClient.hasPullRequestByHead({ ...target, headBranch: entry.branchName })) throw new UpgradeRecoveryRequired();
+        const owned = await acquirePinnedWorktree(pinned, true);
+        if (owned.worktreePath !== entry.worktreePath || owned.branchName !== entry.branchName) throw new UpgradeRecoveryRequired();
+      }
+      await verifyAnalysis(options, probe);
+    }, ...(probe ? { probeManifest: probe } : {}),
     ...(input.confirmWriterTreeStopped ? { confirmWriterTreeStopped: input.confirmWriterTreeStopped } : {}),
     ...(input.tirionExecutor ? { executor: input.tirionExecutor } : {}), ...(input.installer ? { installer: input.installer } : {}),
     ...(input.sonarServerName ? { sonarServerName: input.sonarServerName } : {}),
@@ -492,7 +561,7 @@ async function publishOrReview(ctx: Context, entry: ManagedWorktree, input: Migr
   await verifyAnalysis(analystOptions(ctx, entry), input.probeManifest).catch(() => { throw new UpgradeRecoveryRequired(); });
   const { outcome, expected } = await recordPublication(ctx, entry, input, step);
   if (outcome.status && !completedStatuses.some(status => status === outcome.status)) return async () => timed(ctx, { ...result, ...outcome });
-  if (!expected || await fingerprint(entry.worktreePath) !== expected) throw new UpgradeRecoveryRequired();
+  if (!expected || await candidateBudget.run(undefined, () => fingerprint(entry.worktreePath)) !== expected) throw new UpgradeRecoveryRequired();
   await ctx.receipts.write('PR_LIFECYCLE_COMPLETED', json({ outcome, fingerprint: expected }));
   return () => finalize(ctx, entry, { ...result, ...outcome }, expected);
 }
@@ -503,19 +572,71 @@ export async function readUpgradeRecoveryPhase(input: UpgradePipelineInput): Pro
   return receipts.latestPhase();
 }
 
+async function savedDeadline(ctx: Context): Promise<number> {
+  const { receipts, input } = ctx;
+  const prior = await receipts.read('CANDIDATE_DEADLINE');
+  if (prior) {
+    if (typeof prior.deadline !== 'number' || !Number.isSafeInteger(prior.deadline) || prior.deadline < 1) throw new UpgradeRecoveryRequired();
+    return prior.deadline;
+  }
+  const limit = input.candidateBudgetMs ?? CANDIDATE_BUDGET_MS;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > CANDIDATE_BUDGET_MS) throw new Error('Invalid candidate budget');
+  const ready = await receipts.read('WORKTREE_READY');
+  if (ready && !canonicalTimestamp(ready.startedAt)) throw new UpgradeRecoveryRequired();
+  const started = ready ? Date.parse(String(ready.startedAt)) : (input.candidateClock ?? Date.now)();
+  const deadline = started + limit;
+  if (!Number.isSafeInteger(deadline) || deadline < 1) throw new UpgradeRecoveryRequired();
+  await receipts.write('CANDIDATE_DEADLINE', { deadline });
+  return deadline;
+}
+
+async function stoppedPipeline(ctx: Context, stop: ExecutionStopped): Promise<UpgradePipelineResult> {
+  const { receipts, base } = ctx;
+  const ready = await receipts.read('WORKTREE_READY');
+  const budgetOutcome = timed(ctx, { ...base, status: stop.reason });
+  const processed = await receipts.read('ENGINEER_COMPLETED');
+  const prepared = await receipts.read('ANALYST_COMPLETED');
+  const proof = processed ?? prepared ?? ready;
+  if (await receipts.read('PUBLICATION_STARTED') ||
+    (!processed && await receipts.read('ENGINEERING_STARTED')) ||
+    (!prepared && (await receipts.read('ANALYST_STARTED') || (ready && !await receipts.read('WORKTREE_STARTED')))) ||
+    (await receipts.read('BASELINE_PREPARATION_STARTED') && !await receipts.read('BASELINE_PREPARED') &&
+      !await receipts.read('BASELINE_PREPARATION_STOPPED'))) return timed(ctx, base);
+  if (!ready) return await receipts.read('WORKTREE_STARTED') ? timed(ctx, base) : budgetOutcome;
+  if (!digest(proof?.fingerprint)) return timed(ctx, base);
+  // A saved phase plus a matching owned checkout can be retained on shutdown or removed on timeout.
+  const entry = await acquirePinnedWorktree(ctx.pinned, true).catch(() => undefined);
+  if (!entry || await fingerprint(entry.worktreePath) !== proof.fingerprint) return timed(ctx, base);
+  if (stop.reason === 'OPERATOR_SHUTDOWN') return budgetOutcome;
+  return finalize(ctx, entry, budgetOutcome, proof.fingerprint);
+}
+
 export async function runUpgradePipeline(input: UpgradePipelineInput): Promise<UpgradePipelineResult> {
   const ctx = await context(input);
   return ctx.receipts.lock(async () => {
     try {
+      const started = await ctx.receipts.read('WORKTREE_STARTED');
+      // No legacy receipt or path is rewritten. Choose its old layout before any adoption or cleanup.
+      if (started?.layout === undefined) {
+        if (started || await ctx.receipts.read('WORKTREE_READY')) ctx.pinned = ctx.legacyPinned;
+      } else if (started.layout !== 'compact-v1') throw new UpgradeRecoveryRequired();
       const terminal = await ctx.receipts.read('PIPELINE_FINALIZED');
       if (terminal) return await finish(ctx, terminal);
       if (!await ctx.receipts.read('WORKTREE_READY') && !input.ignoreMemory) {
         const memory = await checkUpgradeMemory({ ...ctx.memory, ...memoryIdentity(ctx) });
         if (memory.shouldSkip) return timed(ctx, { ...ctx.base, status: 'SKIPPED_BY_MEMORY', memory });
       }
-      return await execute(ctx);
+      const deadline = await savedDeadline(ctx);
+      const budget = createCandidateBudget(deadline, input.candidateClock, input.signal);
+      try { return await candidateBudget.run(budget, () => execute(ctx)); }
+      catch (error) {
+        const stop = budget.stop();
+        if (stop) await shiftEvents.getStore()?.(stop.reason, { deadline });
+        if (stop && error instanceof ExecutionStopped) return await stoppedPipeline(ctx, stop);
+        if (stop && error instanceof UpgradeRecoveryRequired) return timed(ctx, ctx.base);
+        throw error;
+      }
     } catch (error) {
-      if (error instanceof BaselinePreparationFailed) return timed(ctx, { ...ctx.base, status: 'BASELINE_PREPARATION_FAILED' });
       if (error instanceof UpgradeRecoveryRequired) return timed(ctx, ctx.base);
       // Unknown tool errors may carry command output or credentials. Do not copy them into results or receipts.
       throw new Error('Upgrade pipeline interrupted; worktree retained for recovery');

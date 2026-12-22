@@ -195,6 +195,30 @@ describe('IndependentReviewer offline linked worktrees', { timeout: 90_000 }, ()
     expect(runner).toHaveBeenCalledTimes(1);
   });
 
+  it('bounds an unresponsive reviewer and rejects any late approval', async () => {
+    const input = await fixture(root);
+    let resolve!: (value: { content: string }) => void;
+    const runner = vi.fn<OmegaPromptRunner>(() => new Promise(done => { resolve = done; }));
+    const result = await reviewMigration({ ...input, runner, modelTimeoutMs: 30 });
+    expect(result).toMatchObject({ decision: 'REJECT', canPromoteToReady: false, blockingCodes: ['MODEL_TIMEOUT'] });
+    expect(runner).toHaveBeenCalledOnce();
+    expect(runner.mock.calls[0]?.[2].run?.signal?.aborted).toBe(true);
+    resolve({ content: approve });
+    expect(result.canPromoteToReady).toBe(false);
+  });
+
+  it('shares one deadline across diagnosis and schema correction', async () => {
+    const input = await fixture(root);
+    const runner = vi.fn<OmegaPromptRunner>()
+      .mockResolvedValueOnce({ content: '{}' }).mockImplementation(() => new Promise(() => {}));
+    const result = await diagnoseMigrationFailure({ ...input, runner, modelTimeoutMs: 50 });
+    expect(result).toMatchObject({ recommendation: 'ESCALATE_HUMAN', blockingCodes: ['MODEL_TIMEOUT'] });
+    expect(runner).toHaveBeenCalledTimes(2);
+    const first = runner.mock.calls[0]?.[2].run?.signal;
+    expect(first?.aborted).toBe(true);
+    expect(runner.mock.calls[1]?.[2].run?.signal).toBe(first);
+  });
+
   it.each([{ evidence: [] }, { evidence: ['   '] }, { evidence: [secret] }, { evidence: ['[REDACTED], [omitted: evidence limit]'] }])(
     'does not approve unusable evidence %#', async ({ evidence }) => {
       const input = await fixture(root);

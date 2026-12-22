@@ -166,7 +166,14 @@ async function stageArgv(cwd: string, command: CommandArgs): Promise<CommandArgs
   return [process.execPath, entry, ...args.slice(0, index), process.execPath, await localRunnerEntry(cwd, child, wrapped), ...args.slice(index + 1)];
 }
 
-export async function runStageCommand(cwd: string, command: CommandArgs, timeoutMs?: number, contain = false): Promise<ProcessResult> {
+import { ProcessTerminationUnconfirmed } from './process-tree.js';
+
+export interface VerificationProcess {
+  beforeSpawn?: () => Promise<void>;
+  onSpawn?: NonNullable<import('./process-runner.js').ProcessOptions['onSpawn']>;
+}
+
+export async function runStageCommand(cwd: string, command: CommandArgs, timeoutMs?: number, contain: boolean | VerificationProcess = false): Promise<ProcessResult> {
   const script = npmScriptName(command);
   const npm = npmLauncher(command[0]) === 'npm';
   const registryInstall = npm && command[1] === 'ci';
@@ -187,7 +194,12 @@ export async function runStageCommand(cwd: string, command: CommandArgs, timeout
     await localRunnerEntry(cwd, 'mocha-probe');
     args.push(receipt);
   }
-  const result = await runCommand(file, args, { cwd, env, ...(contain ? { onSpawn: async () => {} } : {}), ...(timeoutMs === undefined ? {} : { timeoutMs }) });
+  const hooks = typeof contain === 'object' ? contain : undefined;
+  if (hooks?.beforeSpawn) {
+    // A failed ownership write is not a failed test. Never start an untracked writer.
+    await hooks.beforeSpawn().catch(() => { throw new ProcessTerminationUnconfirmed(); });
+  }
+  const result = await runCommand(file, args, { cwd, env, ...(contain ? { onSpawn: hooks?.onSpawn ?? (async () => {}) } : {}), ...(timeoutMs === undefined ? {} : { timeoutMs }) });
   return receipt ? { ...result, stdout: normalizeMochaReceipt(result.stdout, receipt) } : result;
 }
 

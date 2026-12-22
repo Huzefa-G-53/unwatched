@@ -8,6 +8,7 @@ import { getOmegaCheckpointFile } from '../integrations/omega-runtime.js';
 import { stateDirectory, stateFile } from '../integrations/state-files.js';
 import { captureProcessIdentity, parseProcessIdentity, processLiveness } from '../engine/process-identity.js';
 import type { OmegaRuntime } from '../integrations/omega-runtime.js';
+import { uncertainWriterLease } from '../engine/process-tree.js';
 
 async function removeEmptyDirectory(path: string): Promise<void> {
   try { await rmdir(path); }
@@ -20,7 +21,8 @@ async function clearDeadOwner(path: string): Promise<void> {
   const entry = await lstat(path).catch((error: unknown) => { if (!isMissing(error)) throw error; });
   if (!entry) return;
   if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error('Unsafe PR lifecycle lease');
-  const owners = await readdir(path).catch((error: unknown) => { if (!isMissing(error)) throw error; return []; });
+  const owners: string[] = await readdir(path).catch((error: unknown) => { if (!isMissing(error)) throw error; return []; });
+  if (owners.includes('writer-unconfirmed')) throw new Error('Checkout lease retained: writer termination is unconfirmed');
   if (owners.length > 1) throw new Error('Unsafe PR lifecycle lease');
   const owner = owners[0];
   if (owner) {
@@ -42,12 +44,13 @@ async function clearDeadOwner(path: string): Promise<void> {
 }
 
 /** A long-running workflow lease must never be stolen merely because its owner is slow. */
-export async function withWorkflowLease<T>(path: string, work: () => Promise<T>): Promise<T> {
+export async function withWorkflowLease<T>(path: string, work: () => Promise<T>, retainUnconfirmedWriter = false): Promise<T> {
   const token = randomUUID();
   const owner = `owner-${process.pid}-${token}`;
   const staging = `${path}.${token}.staging`;
   await mkdir(staging);
   let acquired = false;
+  let retain = false;
   try {
     const handle = await open(join(staging, owner), 'wx', 0o600);
     try {
@@ -57,11 +60,17 @@ export async function withWorkflowLease<T>(path: string, work: () => Promise<T>)
     await clearDeadOwner(path);
     await rename(staging, path);
     acquired = true;
-    return await work();
+    return await (retainUnconfirmedWriter ? uncertainWriterLease.run(() => { retain = true; }, work) : work());
   } finally {
     const held = acquired ? path : staging;
-    await unlink(join(held, owner)).catch((error: unknown) => { if (!isMissing(error)) throw error; });
-    await removeEmptyDirectory(held);
+    if (retain) {
+      // Keep the actual checkout lease, not only the phase receipt, when the OS cannot confirm termination.
+      const fence = await open(join(held, 'writer-unconfirmed'), 'wx', 0o600);
+      try { await fence.sync(); } finally { await fence.close(); }
+    } else {
+      await unlink(join(held, owner)).catch((error: unknown) => { if (!isMissing(error)) throw error; });
+      await removeEmptyDirectory(held);
+    }
   }
 }
 
@@ -119,7 +128,7 @@ export async function lifecycleJournal(runtime: OmegaRuntime, roots: readonly st
   }
   async function lockCheckout<T>(checkout: string, work: () => Promise<T>) {
     await safeLocation();
-    return withWorkflowLease(await checkoutMutationLeasePath(checkout), work);
+    return withWorkflowLease(await checkoutMutationLeasePath(checkout), work, true);
   }
   return { read, write, lock, lockCheckout };
 }

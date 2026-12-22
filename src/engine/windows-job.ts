@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
+import { addAbortListener } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { access, lstat, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { access, lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -91,6 +92,7 @@ export async function runWindowsJob(file: string, args: readonly string[], optio
   const timeout = options.timeoutMs ?? 60_000;
   let persisted = false;
   let release: Promise<void> | undefined;
+  let cancellation: Promise<void> | undefined;
   const helper = join(controlDir, 'supervisor.exe');
   try {
     await compileSupervisor(root, helper, env);
@@ -120,9 +122,15 @@ export async function runWindowsJob(file: string, args: readonly string[], optio
           persisted = true;
           await options.onSpawn(pid, { receipt, nonce, ownerStart, childStart: start });
         }
-        child.stdin.end(`${nonce}\n`);
+        child.stdin.end(options.signal?.aborted ? 'cancel\n' : `${nonce}\n`);
       }).catch((error: unknown) => { releaseError = error; child.stdin.end(); });
     });
+    const signal = options.signal;
+    // Leave the release pipe closed. The supervisor observes cancellation through its private control directory.
+    const cancel = () => {
+      cancellation = writeFile(`${receipt}.cancel`, nonce, { flag: 'wx' }).catch(() => undefined);
+    };
+    const listener = signal ? addAbortListener(signal, cancel) : undefined;
     const status = await new Promise<number | null>((resolve, reject) => {
       const timer = setTimeout(() => {
         // Never signal the child PID. Closing the supervisor's sole job handle kills the tree.
@@ -132,7 +140,7 @@ export async function runWindowsJob(file: string, args: readonly string[], optio
       child.once('error', error => { clearTimeout(timer); reject(error); });
       child.once('close', code => { clearTimeout(timer); resolve(code); });
       child.stdin.write(`${configuration}\n`);
-    });
+    }).finally(() => listener?.[Symbol.dispose]());
     if (!identity) throw new Error(`Windows job did not initialize: ${errors.text().slice(0, 500)}`);
     let fields: string[];
     try { fields = await readReceipt(receipt); } catch { throw new ProcessTerminationUnconfirmed(); }
@@ -140,13 +148,15 @@ export async function runWindowsJob(file: string, args: readonly string[], optio
       throw new ProcessTerminationUnconfirmed();
     }
     if (releaseError) throw new ProcessTerminationUnconfirmed();
-    const timedOut = fields[5] === 'timeout';
+    const timedOut = fields[5] === 'timeout' || (fields[5] === 'cancelled' && options.signal?.aborted === true);
     if (!timedOut && fields[5] !== 'exit') throw new ProcessTerminationUnconfirmed();
     return { exitCode: timedOut ? null : Number(fields[6]), timedOut, stdout: timedOut && options.maxOutputBytes !== undefined ? '' : output.text(),
       stderr: timedOut && options.maxOutputBytes !== undefined ? '' : errors.text(), durationMs: performance.now() - started };
   } finally {
     // Do not let a delayed journal write race the next operation, even after a deadline.
     await release;
+    await cancellation;
+    if (cancellation) await rm(`${receipt}.cancel`, { force: true }).catch(() => undefined);
     if (persisted) await rm(helper, { force: true }).catch(() => undefined);
     if (!persisted) await rm(controlDir, { recursive: true, force: true }).catch(() => undefined);
   }

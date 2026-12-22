@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { addAbortListener } from 'node:events';
+import { candidateBudget } from '../execution-budget.js';
 import { access } from 'node:fs/promises';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { runWindowsJob } from './windows-job.js';
@@ -9,6 +11,7 @@ import { confirmChildClosure, ProcessTerminationUnconfirmed, terminateProcessTre
 export interface ProcessOptions {
   cwd: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
   stdin?: string;
   /** Persist the process identity before releasing input to the child. */
@@ -79,15 +82,20 @@ function captureStream(stream: NodeJS.ReadableStream | null, limit = Infinity): 
 }
 
 export const runCommand: CommandRunner = async (command, args, {
-  cwd, timeoutMs = 60_000, env = process.env, stdin, maxOutputBytes, onSpawn,
+  cwd, timeoutMs = 60_000, env = process.env, stdin, maxOutputBytes, onSpawn, signal: explicitSignal,
 }) => {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
     throw new Error('timeoutMs must be a positive integer within the timer limit');
   }
   const safeEnv = sanitizeChildEnv(env);
   const [file, argv] = await resolveCommand(command, args, safeEnv);
-  if (process.platform === 'win32' && onSpawn) {
-    return runWindowsJob(file, argv, { cwd, timeoutMs, onSpawn, ...(stdin === undefined ? {} : { stdin }),
+  const budget = candidateBudget.getStore();
+  budget?.checkpoint();
+  explicitSignal?.throwIfAborted();
+  const signal = explicitSignal && budget ? AbortSignal.any([explicitSignal, budget.signal]) : explicitSignal ?? budget?.signal;
+  if (budget?.wallTimer) timeoutMs = Math.max(1, Math.min(timeoutMs, budget.remaining()));
+  if (process.platform === 'win32' && (onSpawn || explicitSignal)) {
+    return runWindowsJob(file, argv, { cwd, timeoutMs, ...(onSpawn ? { onSpawn } : {}), ...(signal ? { signal } : {}), ...(stdin === undefined ? {} : { stdin }),
       ...(maxOutputBytes === undefined ? {} : { maxOutputBytes }) }, safeEnv);
   }
   const start = performance.now();
@@ -102,6 +110,7 @@ export const runCommand: CommandRunner = async (command, args, {
     let deadlineFired = false;
     const complete = (exitCode: number | null, timedOut: boolean, signal?: NodeJS.Signals): void => {
       clearTimeout(timer);
+      listener?.[Symbol.dispose]();
       resolve({ exitCode, stdout: timedOut && maxOutputBytes !== undefined ? '' : stdout(),
         stderr: timedOut && maxOutputBytes !== undefined ? '' : stderr(), durationMs: performance.now() - start, timedOut,
         ...(signal ? { signal } : {}) });
@@ -125,13 +134,19 @@ export const runCommand: CommandRunner = async (command, args, {
       if (!reportTimeout) throw new ProcessTerminationUnconfirmed();
       complete(null, true);
     }
-    const timer = setTimeout(() => {
+    const interrupt = () => {
+      if (deadlineFired) return;
       deadlineFired = true;
+      clearTimeout(timer);
+      listener?.[Symbol.dispose]();
       void cleanupTimeout().catch(reject);
-    }, timeoutMs);
+    };
+    const timer = setTimeout(interrupt, timeoutMs);
+    const listener = signal ? addAbortListener(signal, interrupt) : undefined;
     child.once('error', (error) => {
       if (deadlineFired) return;
       clearTimeout(timer);
+      listener?.[Symbol.dispose]();
       reject(error);
     });
     const pid = child.pid;
@@ -142,6 +157,7 @@ export const runCommand: CommandRunner = async (command, args, {
       if (deadlineFired) return;
       deadlineFired = true;
       clearTimeout(timer);
+      listener?.[Symbol.dispose]();
       void cleanupTimeout(false).catch(reject);
     });
     child.once('close', (exitCode, signal) => {

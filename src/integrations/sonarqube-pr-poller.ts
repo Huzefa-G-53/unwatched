@@ -1,4 +1,5 @@
-import { addAbortListener } from 'node:events';
+import { boundedRead, candidateBudget, combineSignals } from '../execution-budget.js';
+import { TransientRemoteRead } from './remote-read.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { credentialRedactor } from '../agents/analyst-safety.js';
 import { redactSonarQubeCredential } from './sonarqube-client.js';
@@ -26,15 +27,7 @@ export interface SonarPrPollOptions {
   redact?: (text: string) => string;
 }
 
-async function bounded<T>(signal: AbortSignal, operation: () => Promise<T>): Promise<T> {
-  signal.throwIfAborted();
-  let listener: Disposable | undefined;
-  try {
-    return await Promise.race([operation(), new Promise<never>((_, reject) => {
-      listener = addAbortListener(signal, () => reject(new Error('SonarQube polling deadline expired')));
-    })]);
-  } finally { listener?.[Symbol.dispose](); }
-}
+const bounded = boundedRead;
 
 async function exactSnapshot(options: SonarPrPollOptions, signal: AbortSignal, first: SonarPullRequestAnalysis): Promise<SonarPrGateSnapshot | undefined> {
   const { client, projectKey, pullRequest } = options;
@@ -103,22 +96,35 @@ async function pollGate(options: SonarPrPollOptions): Promise<SonarPrGateSnapsho
   if (!projectKey.trim() || !/^[1-9][0-9]{0,15}$/.test(pullRequest) || !/^[a-f0-9]{40}$/.test(expectedHeadSha)) {
     throw new Error('Invalid SonarQube PR poll options');
   }
-  const signal = AbortSignal.timeout(timeoutMs);
+  const candidate = candidateBudget.getStore();
+  candidate?.checkpoint();
+  const signal = combineSignals(AbortSignal.timeout(timeoutMs), candidate?.signal)!;
+  let retried = false;
+  const read = async <T>(operation: () => Promise<T>): Promise<T> => {
+    try { return await bounded(signal, operation); }
+    catch (error) {
+      if (!(error instanceof TransientRemoteRead) || retried || deadline - now() <= error.retryAfterMs || signal.aborted) throw error;
+      retried = true;
+      await bounded(signal, () => sleep(error.retryAfterMs, signal));
+      return bounded(signal, operation);
+    }
+  };
   const deadline = now() + timeoutMs;
   let analyzedHeadSha: string | null = null;
   const timeout = (): SonarPrGateSnapshot => ({ status: 'TIMEOUT', analyzedHeadSha, matchesExpectedHead: false, conditions: [], issues: [] });
   try {
     for (let poll = 0; poll < Math.ceil(timeoutMs / pollIntervalMs) && now() < deadline; poll++) {
-      const current = await bounded(signal, () => client.getPullRequestAnalysis({ projectKey, pullRequest, signal }));
+      const current = await read(() => client.getPullRequestAnalysis({ projectKey, pullRequest, signal }));
       if (current?.pullRequestKey === pullRequest && current.commitSha && /^[a-f0-9]{40}$/.test(current.commitSha)) analyzedHeadSha = current.commitSha;
       if (current?.pullRequestKey === pullRequest && current.commitSha === expectedHeadSha) {
-        const snapshot = await exactSnapshot(options, signal, current);
+        const snapshot = await read(() => exactSnapshot(options, signal, current));
         if (snapshot && now() < deadline && !signal.aborted) return snapshot;
       }
       const remaining = deadline - now();
       if (remaining > 0) await bounded(signal, () => sleep(Math.min(pollIntervalMs, remaining), signal));
     }
   } catch {
+    candidate?.checkpoint();
     if (!signal.aborted && now() < deadline) throw new Error('SonarQube PR evidence unavailable');
   }
   return timeout();

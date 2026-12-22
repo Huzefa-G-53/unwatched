@@ -68,6 +68,7 @@ interface TestEvidence {
 }
 
 type VerifyBoundary = () => Promise<boolean>;
+type Containment = boolean | import('./stage-command.js').VerificationProcess;
 
 const compileError = /\b(?:error TS\d+|failed to compile|compilation failed|transform failed|build failed with \d+ errors?)\b/i;
 const runtimeError = /\b(?:ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ERR_REQUIRE_ESM|ERR_PACKAGE_PATH_NOT_EXPORTED|uncaught exception|unhandled rejection|fatal error|cannot (?:find|resolve) (?:module|package))\b/i;
@@ -78,7 +79,7 @@ function matchesDiagnostic(text: string, inline: RegExp, prefix: RegExp): boolea
   return inline.test(text) || text.split('\n').some((line) => prefix.test(line.trimStart()));
 }
 
-async function capture(cwd: string, argv: CommandArgs, contain = false): Promise<ProcessResult> {
+async function capture(cwd: string, argv: CommandArgs, contain: Containment = false): Promise<ProcessResult> {
   const start = performance.now();
   try {
     return await runStageCommand(cwd, argv, undefined, contain);
@@ -101,7 +102,7 @@ function normalizedProbeCapture(result: ProcessResult, cwd: string, probe: Comma
 }
 
 async function testEvidence(cwd: string, tests: CommandArgs, probe?: CommandArgs, normalize?: BaselineExperiment['normalizeEvidence'],
-  verifyBoundary?: VerifyBoundary, probeTestCaseNames?: readonly string[], contain = false): Promise<TestEvidence> {
+  verifyBoundary?: VerifyBoundary, probeTestCaseNames?: readonly string[], contain: Containment = false): Promise<TestEvidence> {
   const existing = await capture(cwd, tests, contain);
   const normalized = normalizedCapture('existing tests', existing, cwd, normalize);
   if (!probe) {
@@ -165,7 +166,7 @@ function classify(evidence: TestEvidence, identical: boolean): Classification {
 }
 
 async function checkUpgrade(stage: UpgradeStage, cwd: string, repo: TargetRepoConfig, baseline: BaselineExperiment,
-  start: number, probe?: CommandArgs, verifyBoundary?: VerifyBoundary, contain = false): Promise<StageExperimentResult> {
+  start: number, probe?: CommandArgs, verifyBoundary?: VerifyBoundary, contain: Containment = false): Promise<StageExperimentResult> {
   let build: ProcessResult | undefined;
   try {
     if (await hasBuildScript(cwd)) build = await capture(cwd, ['npm', 'run', 'build'], contain);
@@ -201,7 +202,7 @@ async function checkUpgrade(stage: UpgradeStage, cwd: string, repo: TargetRepoCo
 
 export async function runStageB(worktreePath: string, repo: TargetRepoConfig, candidate: UpgradeCandidate,
   stageA: BaselineExperiment, probeCommandArgs?: CommandArgs, installer?: Installer,
-  beforeVerification?: VerifyBoundary, betweenCommands?: VerifyBoundary): Promise<StageExperimentResult> {
+  beforeVerification?: VerifyBoundary, betweenCommands?: VerifyBoundary, contain: Containment = false): Promise<StageExperimentResult> {
   const start = performance.now();
   const probe = requireBaseline(repo, stageA, probeCommandArgs);
   try {
@@ -214,11 +215,11 @@ export async function runStageB(worktreePath: string, repo: TargetRepoConfig, ca
   if (beforeVerification && !await beforeVerification()) {
     return result('RAW_UPGRADE', 'RUNTIME_CRASH', start, 'Raw upgrade failed its pre-verification audit');
   }
-  return checkUpgrade('RAW_UPGRADE', worktreePath, repo, stageA, start, probe, betweenCommands);
+  return checkUpgrade('RAW_UPGRADE', worktreePath, repo, stageA, start, probe, betweenCommands, contain);
 }
 
 export async function runStageC(worktreePath: string, repo: TargetRepoConfig,
-  stageA: BaselineExperiment, probeCommandArgs?: CommandArgs, betweenCommands?: VerifyBoundary, contain = false): Promise<StageExperimentResult> {
+  stageA: BaselineExperiment, probeCommandArgs?: CommandArgs, betweenCommands?: VerifyBoundary, contain: Containment = false): Promise<StageExperimentResult> {
   const probe = requireBaseline(repo, stageA, probeCommandArgs);
   return checkUpgrade('REPAIRED_UPGRADE', worktreePath, repo, stageA, performance.now(), probe, betweenCommands, contain);
 }

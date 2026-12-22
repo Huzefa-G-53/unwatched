@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -74,6 +74,83 @@ it('runs multiple passes, skips a cached candidate, and writes aggregate artifac
   expect(await readFile(result.artifacts.markdown.path, 'utf8')).toContain('Skipped by memory: 1');
   expect(await readFile(result.artifacts.html.path, 'utf8')).toContain('Skipped by memory: 1');
   expect(await readFile(result.artifacts.json.path, 'utf8')).toContain('"skippedByMemory": 1');
+}), 60_000);
+
+it.each(['baseline install failure', 'candidate timeout', 'uncertain timeout'] as const)('isolates or retains %s across candidates and restart', mode => fixture(async cwd => {
+  const repo = await repository(cwd);
+  repo.testCommand = `"${process.execPath}" --test suite.mjs`;
+  await engineerGit(repo.localPath, 'config', 'user.name', 'Fixture');
+  await engineerGit(repo.localPath, 'config', 'user.email', 'fixture@example.invalid');
+  await writeFile(join(repo.localPath, 'package.json'), JSON.stringify({ dependencies: { broken: '1.0.0', healthy: '1.0.0' } }));
+  await writeFile(join(repo.localPath, 'suite.mjs'), "import { test } from 'node:test';\ntest('baseline works', () => {});\n");
+  await engineerGit(repo.localPath, 'add', '--all');
+  await engineerGit(repo.localPath, 'commit', '-m', 'offline dependencies and suite');
+  const time = clock();
+  const controller = new AbortController();
+  const worktreeRoot = join(cwd, '.worktrees', 'targets');
+  const runtime = await createOmegaRuntime({ omegaStateDir: join(cwd, 'omega'), nightshiftLlmApiKey: 'offline-fixture-model-key',
+    nightshiftLlmBaseUrl: 'https://fixture.invalid', nightshiftLlmModel: 'fixture' });
+  const candidates = ['broken', 'healthy'].map((packageName, index) => ({ repoId: repo.id, packageName, currentVersion: '1.0.0',
+    targetVersion: '2.0.0', semverDiff: 'major' as const, advisoryCount: 0, priorityScore: 2 - index,
+    idempotencyKey: upgradeKey(repo.id, packageName, '2.0.0') }));
+  const ok = { exitCode: 0, timedOut: false, stdout: '', stderr: '', durationMs: 1 };
+  let candidateNow = 1_800_000_000_000;
+  const installBaseline = vi.fn(async (name: string, path: string) => {
+    if (name === 'broken') await stat(join(path, '.git'));
+    if (name === 'broken' && mode === 'uncertain timeout') {
+      await writeFile(join(path, 'package.json'), '{"unsafePartialMutation":true}');
+      candidateNow += 2_000;
+      return { ...ok, exitCode: null, timedOut: true };
+    }
+    return name === 'broken' ? { ...ok, exitCode: 17 } : ok;
+  });
+  const discover = vi.fn(async () => candidates);
+  const runAnalyst = vi.fn(async (id: string) => ({ content: JSON.stringify({ idempotencyKey: id, affectedFiles: [], sonarRiskNotes: [],
+    breakingChanges: [], shouldDefer: true, deferReason: 'Fixture stops after successful analysis' }) }));
+  const options = { ...time, cwd, repos: [repo], localOnly: true, durationMs: 4000, intervalMs: 1000, marginMs: 0, discover,
+    pipelineOptions: (async (_state, { candidate }) => ({ runtime, worktreeRoot,
+      ...(mode !== 'baseline install failure' ? { candidateClock: () => candidateNow, candidateBudgetMs: 1000,
+        afterPhase: async (phase: string) => { if (mode === 'candidate timeout' && candidate.packageName === 'broken' && phase === 'WORKTREE_READY') candidateNow += 2_000; } } : {}),
+      baselineInstaller: path => installBaseline(candidate.packageName, path),
+      installer: async () => { throw new Error('The controlled analyst plan needs no upgrade installation'); },
+      omegaRunner: () => runAnalyst(candidate.idempotencyKey),
+    })) satisfies NonNullable<import('../src/workflows/shift-coordinator.js').ShiftOptions['pipelineOptions']> };
+  const first = await runOvernightShift({ ...options, signal: controller.signal, sleep: async ms => {
+    await time.sleep(ms);
+    if (discover.mock.calls.length === 2) controller.abort();
+  } });
+  const file = join(cwd, 'runs', first.runId, 'overnight.json');
+  const saved = await readOvernightManifest(first.runId, file);
+  const firstPass = await (await shiftStateStore(join(cwd, 'runs'), saved.passes[0]!, [repo.localPath])).read();
+  if (mode === 'uncertain timeout') {
+    expect(first.reason).toBe('RECOVERY_REQUIRED');
+    expect(firstPass?.queue).toMatchObject([{ status: 'IN_PROGRESS', outcome: 'RECOVERY_REQUIRED' }, { status: 'PENDING' }]);
+    expect(installBaseline.mock.calls.map(([name]) => name)).toEqual(['broken']);
+    expect(await readFile(join(installBaseline.mock.calls[0]![1], 'package.json'), 'utf8')).toContain('unsafePartialMutation');
+    expect(runAnalyst).not.toHaveBeenCalled();
+    return;
+  }
+  expect(first.reason).toBe('SHUTDOWN');
+  const attempted = mode === 'candidate timeout' ? ['healthy'] : ['broken', 'healthy'];
+  const outcome = mode === 'candidate timeout' ? 'CANDIDATE_TIMEOUT' : 'BASELINE_PREPARATION_FAILED';
+  const reason = mode === 'candidate timeout' ? 'The candidate deadline expired; no unresolved mutation was found.' : 'Baseline dependency preparation failed before analysis.';
+  expect(installBaseline.mock.calls.map(([name]) => name)).toEqual(attempted);
+  expect(firstPass?.queue).toMatchObject([
+    { status: 'FAILED', outcome, failureReason: reason },
+    { status: 'COMPLETED', outcome: 'DEFERRED' },
+  ]);
+  if (mode === 'baseline install failure') {
+    await expect(stat(installBaseline.mock.calls[0]![1])).rejects.toMatchObject({ code: 'ENOENT' });
+  }
+  const resumed = await runOvernightShift(options, first.runId);
+  expect(resumed).toMatchObject({ runId: first.runId, reason: 'DEADLINE' });
+  expect(await readOvernightManifest(first.runId, file)).toMatchObject({ passes: expect.arrayContaining(saved.passes), stop: 'DEADLINE' });
+  expect(discover).toHaveBeenCalledTimes(4);
+  expect(installBaseline.mock.calls.map(([name]) => name)).toEqual(attempted);
+  expect(runAnalyst.mock.calls).toEqual([[candidates[1]!.idempotencyKey]]);
+  expect(await engineerGit(repo.localPath, 'branch', '--list', 'nightshift/*')).toBe('');
+  expect((await engineerGit(repo.localPath, 'worktree', 'list', '--porcelain')).match(/^worktree /gm)).toHaveLength(1);
+  expect(await readFile(resumed.artifacts.json.path, 'utf8')).toContain(reason);
 }), 60_000);
 
 it('trips after three consecutive discovery failures and still reports', () => fixture(async cwd => {

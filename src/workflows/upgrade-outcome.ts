@@ -1,4 +1,5 @@
 import type { TokenUsage } from '../integrations/omega-runtime.js';
+import type { WorktreeFailure } from '../engine/worktree-manager.js';
 import { isCommit } from '../agents/analyst-safety.js';
 import type { DiagnosisResult, IndependentReviewResult } from '../agents/independent-reviewer.js';
 import type { EngineeringResult } from '../agents/migration-engineer.js';
@@ -10,6 +11,11 @@ import type { UpgradeMemoryCheck } from './upgrade-memory.js';
 import { validatedPrUrl } from './upgrade-memory.js';
 
 const quarantineReasons = new Map<string, string>([
+  ['CANDIDATE_TIMEOUT', 'The candidate deadline expired; no unresolved mutation was found.'],
+  ['REVIEW_TIMEOUT', 'The independent reviewer did not respond before its deadline.'],
+  ['REMOTE_READ_FAILED', 'Remote verification could not be read; no unconfirmed mutation was found.'],
+  ['KEPT_DRAFT_REMOTE_READ_FAILED', 'The existing draft was retained because remote verification could not be read.'],
+  ['BASELINE_PREPARATION_FAILED', 'Baseline dependency preparation failed before analysis.'],
   ['LIFECYCLE_FAILED', 'The pull request lifecycle did not complete.'],
   ['PROMOTION_STATE_UNCERTAIN', 'The remote promotion could not be confirmed.'],
   ['INVALID_HANDOFF', 'The upgrade handoff was rejected.'],
@@ -23,8 +29,9 @@ export function quarantineReason(status: unknown): string | undefined {
 export const reportStatuses = ['PROMOTED_READY', 'KEPT_DRAFT_SONAR_FAILED', 'KEPT_DRAFT_SONAR_TIMEOUT',
   'KEPT_DRAFT_REVIEW_REJECTED', 'CLEAN_UPGRADE', 'REPAIRED', 'DEFERRED', 'REPAIR_FAILED', 'INSTALL_FAIL', 'CHEAT_ABORT',
   'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'RECOVERY_REQUIRED', 'LIFECYCLE_FAILED', 'PROMOTION_STATE_UNCERTAIN',
-  'INVALID_HANDOFF', 'KEPT_DRAFT_HEAD_DRIFT'] as const satisfies readonly UpgradeReportStatus[];
-export type UpgradePipelineStatus = UpgradeReportStatus | LifecycleStatus | 'SKIPPED_BY_MEMORY' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED';
+  'INVALID_HANDOFF', 'KEPT_DRAFT_HEAD_DRIFT', 'CANDIDATE_TIMEOUT', 'REVIEW_TIMEOUT', 'REMOTE_READ_FAILED', 'KEPT_DRAFT_REMOTE_READ_FAILED'] as const satisfies readonly UpgradeReportStatus[];
+export type UpgradePipelineStatus = UpgradeReportStatus | LifecycleStatus | 'SKIPPED_BY_MEMORY' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED'
+  | 'CANDIDATE_TIMEOUT' | 'OPERATOR_SHUTDOWN' | 'REMOTE_READ_FAILED' | 'KEPT_DRAFT_REMOTE_READ_FAILED';
 export interface UpgradePipelineResult {
   recoveredRegressionAttempts?: number[];
   behaviorCases?: string[];
@@ -35,6 +42,7 @@ export interface UpgradePipelineResult {
   repoName: string;
   baseRef: string;
   status: UpgradePipelineStatus;
+  worktreeFailure?: WorktreeFailure;
   recordedAt: string;
   durationMs?: number;
   tokenUsage?: TokenUsage | null;
