@@ -38,7 +38,8 @@ Set `NIGHTSHIFT_LLM_BASE_URL`, `NIGHTSHIFT_LLM_MODEL`, and `NIGHTSHIFT_LLM_API_K
 | `npm start -- doctor --live` | Also check SonarQube authentication and configured project access. |
 | `npm start -- discover --json` | List discovered candidates as JSON. |
 | `npm start -- run` | Run one discovery and upgrade pass. |
-| `npm start -- run --local-only` | Run a pass without publishing PRs. |
+| `npm start -- run --local-only` | Run a pass without publishing PRs or looking up upstream release notes. |
+| `npm start -- run --local-only --public-release-research` | Also read public npm version metadata and GitHub release notes or version-pinned changelogs, without sending credentials or enabling publication. |
 | `npm start -- run --duration 6h --interval 15m` | Run successive passes for up to six hours. |
 | `npm start -- resume <runId>` | Reconcile an interrupted pass, or the last pass of an overnight run. |
 | `npm start -- report [<runId>]` | Write Markdown, HTML, and JSON reports. Omit the ID for the latest shift, or supply an overnight ID to regenerate that aggregate report. |
@@ -56,6 +57,8 @@ Use `run --only <package>` or `run --only <package@version>` to restrict the que
 Overnight runs write `runs/night-shift.log` and three report files under `runs/<runId>/`. Use `--log-file <path>` to select another `.log` file in `runs` or outside the config checkout, and `--output-dir <path>` to change the report directory. Neither can point into a target checkout. Startup cleanup preserves dirty, live, and durable run-owned worktrees.
 
 ## Pull-the-plug recovery
+
+Public release research is opt-in per invocation. To allow it while resuming a local-only run, use `resume <runId> --local-only --public-release-research`. Completed planning checkpoints are not rerun. This option does not affect `doctor`.
 
 Start with a local-only run against a disposable target. Record the run ID, then stop the process while an upgrade is active. For an overnight run, `PASS_STARTED` in the log records the pass ID. After the old process exits, run `npm start -- resume <runId>` and then `npm start -- report <runId>`. An overnight resume reconciles the last interrupted pass; it does not start a new six-hour window. If the result is `RECOVERY_REQUIRED`, keep the worktree and saved state for inspection. Do not force-remove the checkout or delete the receipts to make the run continue.
 

@@ -23,6 +23,7 @@ import { generateShiftReport } from '../src/workflows/shift-report.js';
 import { runShiftPass } from '../src/workflows/shift-coordinator.js';
 import { runOvernightShift } from '../src/workflows/overnight-shift.js';
 import { reviewerCitation } from './fixtures/reviewer-evidence.js';
+import { mochaSpecOutput } from './fixtures/mocha-suite-output.js';
 
 const secrets = ['fixture-github-private-value', 'fixture-sonar-private-value', 'fixture-omega-private-value'] as const;
 const markers = ['RAW-DIFF-MARKER', 'RAW-PROMPT-MARKER', 'RAW-TRANSCRIPT-MARKER'];
@@ -78,7 +79,7 @@ async function writeFixtureLock(cwd: string, version: string) {
 }
 
 async function fixture(root: string, mode: Mode = 'clean', options: {
-  probe?: boolean; silentRegression?: boolean; gate?: 'ERROR' | 'STALE'; suiteOutput?: 'timing' | 'application'; repoId?: string; emptyGitTemplate?: boolean;
+  probe?: boolean; silentRegression?: boolean; gate?: 'ERROR' | 'STALE'; suiteOutput?: 'timing' | 'application' | 'mocha'; repoId?: string; emptyGitTemplate?: boolean;
 } = {}) {
   const repoId = options.repoId ?? 'fixture';
   const candidate = parseUpgradeCandidate({ ...baseCandidate, repoId, idempotencyKey: upgradeKey(repoId, 'widget', '2.0.0') }, 'offline candidate');
@@ -102,7 +103,11 @@ export const loadWidget = () => import('widget');\n`);
 const upgrade = JSON.parse(readFileSync('package.json')).dependencies.widget === '2.0.0';
 console.log('TAP version 13\\n# total: ' + (${options.suiteOutput === 'application'} && upgrade ? 43 : 42)
   + '\\nok 1 - fixture\\n1..1\\n# tests 1\\n# pass 1\\n# fail 0\\n# cancelled 0\\n# skipped 0\\n# todo 0\\n# duration_ms ' + (upgrade ? 2 : 1));`;
-  await writeFile(join(source, 'suite.mjs'), options.suiteOutput ? scriptedTap : `import { test } from 'node:test';
+  const scriptedMocha = `import { readFileSync } from 'node:fs';
+const upgraded = JSON.parse(readFileSync('package.json')).dependencies.widget === '2.0.0';
+process.stdout.write(upgraded ? ${JSON.stringify(mochaSpecOutput(81, 53))} : ${JSON.stringify(mochaSpecOutput(40, null))});`;
+  await writeFile(join(source, 'suite.mjs'), options.suiteOutput === 'mocha' ? scriptedMocha
+    : options.suiteOutput ? scriptedTap : `import { test } from 'node:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { value } from './app.mjs';
 test('behavior', () => {
@@ -131,9 +136,7 @@ test('behavior', () => {
     code: "import { test } from 'node:test';\nimport { equal } from 'node:assert/strict';\nimport { value } from '../../app.mjs';\ntest('remains stable', () => equal(" + (options.silentRegression ? "value, 'fixed'" : "typeof value, 'string'") + "));\n" }) });
   omegaRunner.mockImplementation(async (_agent, prompt) => ({ content: JSON.stringify(mode === 'install-fail' || mode === 'repair-fail'
     ? { rootCauseCategory: 'REPAIR_EXHAUSTED', recommendation: 'DEFER_UPGRADE', conciseReason: secrets.join(' ') }
-    : { ...approved, verdict: { ...approved.verdict, evidence: [options.probe
-      ? reviewerCitation(prompt, mode === 'repair' ? 'REPAIRED_UPGRADE' : 'RAW_UPGRADE')
-      : (mode === 'repair' ? 'REPAIRED_UPGRADE' : 'RAW_UPGRADE') + ': CLEAN_UPGRADE; existing suite passed; no locked probe was run',
+    : { ...approved, verdict: { ...approved.verdict, evidence: [reviewerCitation(prompt, mode === 'repair' ? 'REPAIRED_UPGRADE' : 'RAW_UPGRADE', options.probe ? 'locked' : 'suite-only'),
     ...approved.verdict.evidence] } }) }));
   let checkout: string | undefined;
   const installer = vi.fn<NonNullable<UpgradePipelineInput['installer']>>(async cwd => {
@@ -238,15 +241,19 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
 
   it.each([
     ['timing', 'CLEAN_UPGRADE', 'RUNNER_NOISE'],
+    ['mocha', 'PROMOTED_READY', 'RUNNER_NOISE'],
     ['application', 'DEFERRED_UNEXPLAINED_OUTPUT', 'UNEXPLAINED_SUITE_OUTPUT'],
   ] as const)('gates repair and publication on resolved suite output: %s', async (suiteOutput, status, category) => {
     const { input, github, tirionExecutor, gitOps } = await fixture(root, 'clean', { suiteOutput });
     const result = await runUpgradePipeline({ ...input, publishPr: suiteOutput !== 'timing' });
     expect(result).toMatchObject({ status, attemptsUsed: 0, engineeringDiagnostics: { raw: {
-      category, suite: 'passed', suiteCount: 1, probe: 'not-run', probeSkipReason: 'no-testable-breaking-changes',
+      category, suite: 'passed', suiteCount: suiteOutput === 'mocha' ? 2 : 1, probe: 'not-run', probeSkipReason: 'no-testable-breaking-changes',
     } } });
     expect(tirionExecutor).not.toHaveBeenCalled();
-    if (suiteOutput === 'application') {
+    if (suiteOutput === 'mocha') {
+      expect(gitOps.push).toHaveBeenCalledOnce();
+      expect(github.counts).toEqual({ create: 1, promote: 1 });
+    } else if (suiteOutput === 'application') {
       expect(gitOps.push).not.toHaveBeenCalled();
       expect(github.counts).toEqual({ create: 0, promote: 0 });
     }
@@ -347,7 +354,8 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
     expect(installer).not.toHaveBeenCalled();
     expect(omegaRunner).not.toHaveBeenCalled();
     expect(github.fetchImpl).not.toHaveBeenCalled();
-    expect(await worktrees(input)).toHaveLength(2);
+    // A confirmed installer failure with an unchanged checkout is finalized and cleaned up.
+    expect(await worktrees(input)).toHaveLength(1);
   });
 
   it('never engineers a failing suite-only baseline', async () => {
@@ -446,7 +454,7 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
       const evidence = JSON.parse(prompt) as { failureCodes?: string[] };
       if (!evidence.failureCodes?.includes('VERIFIED_REPAIR_FAILED')) {
         return { content: JSON.stringify({ ...approved, decision: 'REJECT', verdict: { ...approved.verdict,
-          evidence: [reviewerCitation(prompt, 'REPAIRED_UPGRADE'), ...approved.verdict.evidence] } }) };
+          evidence: [reviewerCitation(prompt, 'REPAIRED_UPGRADE', 'locked'), ...approved.verdict.evidence] } }) };
       }
       return { content: JSON.stringify({ rootCauseCategory: 'BREAKING_API', recommendation,
         conciseReason: 'The existing behavior still fails.', actionableHint: 'Use the replacement widget API.', }) };
@@ -539,7 +547,9 @@ export const value = 'fixed';`);
     let elapsed = 0;
     const pipelineIds: string[] = [];
     const result = await runOvernightShift({ cwd: root, repos: [input.repo], wipCap: 1,
-      durationMs: 2000, intervalMs: 1000, marginMs: 0, monotonicNow: () => elapsed,
+      // The shift clock advances in the fake sleep, but the candidate also has a
+      // real abort timer. K1's comparable exact-head publication took 77 seconds.
+      durationMs: 360_000, intervalMs: 180_000, marginMs: 0, monotonicNow: () => elapsed,
       discover: async () => [input.candidate], pipelineOptions: async (_state, item) => {
         pipelineIds.push(item.pipelineRunId);
         return input;

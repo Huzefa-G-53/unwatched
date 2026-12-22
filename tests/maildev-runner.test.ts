@@ -7,7 +7,8 @@ import { probeCommand } from '../src/agents/probe-worktree.js';
 import type { TargetRepoConfig } from '../src/contracts/schemas.js';
 import { mochaProbePassed, mochaProbeProgram, stableMochaProbeOutput } from '../src/engine/mocha-probe.js';
 import { parseTestCommand, runStageCommand } from '../src/engine/stage-command.js';
-import { baselineExecutionIncomplete, readStageAOutput, runStageA, runStageC } from '../src/engine/stage-runner.js';
+import { baselineExecutionIncomplete, readStageAOutput, readUpgradeEvidence, runStageA, runStageC } from '../src/engine/stage-runner.js';
+import type { BaselineExperiment } from '../src/engine/stage-runner.js';
 import { extractExecutedTestCount } from '../src/engine/test-count.js';
 
 const maildevScript = 'nyc _mocha --exit --timeout 5000';
@@ -128,30 +129,42 @@ it('only accepts named Mocha cases passed in the locked probe file and removes r
   expect(stable).not.toBe(stableMochaProbeOutput(report(['unrelated case']), cwd));
 });
 
+async function expectUnobservedCases(target: TargetRepoConfig, baseline: BaselineExperiment) {
+  const original = await runStageA(cwd, target, baseline.probeCommandArgs, names);
+  expect(original.result).toMatchObject({ classification: 'BASELINE_FAIL', existingTestsPassed: true, probeTestsPassed: false });
+  const repaired = await runStageC(cwd, target, baseline);
+  expect(repaired).toMatchObject({ classification: 'RUNTIME_CRASH', existingTestsPassed: true, probeTestsPassed: false });
+  expect(readUpgradeEvidence(repaired)).toMatchObject({ executionIncomplete: true, diagnostics: { category: 'EXECUTION_INCOMPLETE' } });
+}
+
 it('Stage A and Stage C reject successful processes that ran different, skipped, or no Mocha cases', async () => {
   await manifest(maildevScript);
   await put('suite.cjs', 'console.log("1 passing (15ms)");');
   const target = repo(`"${process.execPath}" suite.cjs`);
   const entry = 'node_modules/mocha/index.js';
-  const output = (stdout: string, load = true) => put(entry, `module.exports = class {
+  const output = (stdout: string, completed = true, load = true) => put(entry, `module.exports = class {
     suite = new (require('node:events').EventEmitter)();
     addFile(file) { this.file = file; }
     async loadFilesAsync() { if (${load}) this.suite.emit('post-require', require(this.file), this.file); }
-    run(done) { process.stdout.write(${JSON.stringify(stdout.replace(completion, ''))}); done(0); } };`);
+    run(done) { process.stdout.write(${JSON.stringify(stdout)}); if (${completed}) done(0); } };`);
   await put(probePath, 'module.exports = true;');
-  await output(report(names));
+  const reporter = (stdout: string) => stdout.replace(completion, '');
+  await output(reporter(report(names)));
   const argv = await probeCommand(cwd, 'mocha', probePath);
   const stageA = await runStageA(cwd, target, argv, names);
   expect(stageA.result).toMatchObject({ classification: 'BASELINE_PASS', probeTestsPassed: true });
-  await output(report(names, [], probePath, 35));
+  await output(reporter(report(names, [], probePath, 35)));
   await expect(runStageC(cwd, target, stageA)).resolves.toMatchObject({ classification: 'CLEAN_UPGRADE', probeTestsPassed: true });
-  await output(report(names), false);
-  await expect(runStageC(cwd, target, stageA)).resolves.toMatchObject({ classification: 'BEHAVIORAL_REGRESSION', probeTestsPassed: false });
-  for (const stdout of [report(['unrelated case']), report([], names), report([])]) {
-    await output(stdout);
-    expect((await runStageA(cwd, target, argv, names)).result).toMatchObject({ classification: 'BASELINE_FAIL', probeTestsPassed: false });
-    await expect(runStageC(cwd, target, stageA)).resolves.toMatchObject({ classification: 'BEHAVIORAL_REGRESSION', probeTestsPassed: false });
+  for (const stdout of [report(['unrelated case']), report([], names), report([]), report(names, [], 'test/suite.js')]) {
+    await output(reporter(stdout));
+    await expectUnobservedCases(target, stageA);
   }
+  await output(report(names), false); // Forged report and nonce-free completion marker.
+  await expectUnobservedCases(target, stageA);
+  await output('', false); // No report or completion callback.
+  await expectUnobservedCases(target, stageA);
+  await output('', false, false); // The launcher never loaded the locked file.
+  await expectUnobservedCases(target, stageA);
 });
 
 const nativeModules = process.env.NIGHTSHIFT_TEST_MAILDEV_MODULES;
@@ -173,8 +186,10 @@ it.runIf(!!nativeModules)('runs the actual NYC _mocha script and isolated probes
   expect(evidence?.probeStdout).toContain('ordinary shutdown log');
   await expect(runStageC(cwd, target, baseline)).resolves.toMatchObject({ classification: 'CLEAN_UPGRADE', probeTestsPassed: true });
   const fakeReport = `process.stdout.write(${JSON.stringify(report(names))}); process.exit(0);`;
-  for (const code of ["it('some other case', () => {});", `it.skip('${names[0]}', () => {});`, '// No tests', fakeReport]) {
+  for (const code of ["it('some other case', () => {});", `it.skip('${names[0]}', () => {});`, '// No tests', fakeReport, 'process.exit(0);']) {
     await put(probePath, code);
-    await expect(runStageC(cwd, target, baseline)).resolves.toMatchObject({ classification: 'BEHAVIORAL_REGRESSION', probeTestsPassed: false });
+    await expectUnobservedCases(target, baseline);
   }
+  await put(probePath, `it('${names[0]}', () => require('node:assert').strictEqual(41, 42));`);
+  await expect(runStageC(cwd, target, baseline)).resolves.toMatchObject({ classification: 'BEHAVIORAL_REGRESSION', probeTestsPassed: false });
 }, 240_000);

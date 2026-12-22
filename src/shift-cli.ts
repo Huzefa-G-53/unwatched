@@ -20,7 +20,7 @@ import { parseShiftDuration, readOvernightPolicy, runOvernightShift } from './wo
 
 const configFlag = { config: { type: 'string' } } as const;
 const outputFlag = { 'output-dir': { type: 'string' } } as const;
-const localFlag = { 'local-only': { type: 'boolean' } } as const;
+const localFlag = { 'local-only': { type: 'boolean' }, 'public-release-research': { type: 'boolean' } } as const;
 const dryFlag = { 'dry-run': { type: 'boolean' } } as const;
 const flags = {
   discover: { ...configFlag, ...dryFlag, json: { type: 'boolean' } },
@@ -194,6 +194,10 @@ async function runCommand(command: Command, args: string[], cwd: string, discove
     return undefined;
   }
   const dryRun = values['dry-run'] === true;
+  const publicReleaseResearch = values['public-release-research'] === true;
+  if (publicReleaseResearch && (values['local-only'] !== true || dryRun)) {
+    throw new ShiftCommandError('--public-release-research requires --local-only and cannot be used with --dry-run.');
+  }
   const selected = await configRoot(cwd, typeof values.config === 'string' ? values.config : undefined, dryRun);
   const runsRoot = join(selected.cwd, 'runs');
   const stateKind = runId === undefined ? undefined : await modernStateKind(runsRoot, runId);
@@ -221,16 +225,19 @@ async function runCommand(command: Command, args: string[], cwd: string, discove
   if (command === 'run' && !dryRun) requireSafeTls();
   if (!pipelineOptions && command === 'run' && !dryRun && values['local-only'] !== true) requirePublishingSettings();
   let runtime: Awaited<ReturnType<typeof createOmegaRuntime>> | undefined;
+  const pipeline: NonNullable<ShiftOptions['pipelineOptions']> = pipelineOptions ?? (async state => {
+    requireSafeTls();
+    if (state.mode === 'publish') requirePublishingSettings();
+    runtime ??= await createOmegaRuntime(config);
+    return { runtime, worktreeRoot: resolve(selected.cwd, '.worktrees/targets'), credentialValues: secrets.filter((value): value is string => Boolean(value)),
+      ...(config.githubToken ? { githubToken: config.githubToken } : {}), ...(config.sonarToken ? { sonarToken: config.sonarToken } : {}),
+      ...(config.sonarOrg ? { sonarOrganization: config.sonarOrg } : {}) };
+  });
   const options: ShiftOptions = { cwd: selected.cwd, runsRoot, repos: config.repos, discover, dryRun,
     localOnly: values['local-only'] === true, ignoreMemory: values['ignore-memory'] === true, wipCap: config.wipCap, maxRetries: config.maxRetries,
-    ...(max === undefined ? {} : { maxCandidates: max }), ...(only === undefined ? {} : { only }), pipelineOptions: pipelineOptions ?? (async state => {
-      requireSafeTls();
-      if (state.mode === 'publish') requirePublishingSettings();
-      runtime ??= await createOmegaRuntime(config);
-      return { runtime, worktreeRoot: resolve(selected.cwd, '.worktrees/targets'), credentialValues: secrets.filter((value): value is string => Boolean(value)),
-        ...(config.githubToken ? { githubToken: config.githubToken } : {}), ...(config.sonarToken ? { sonarToken: config.sonarToken } : {}),
-        ...(config.sonarOrg ? { sonarOrganization: config.sonarOrg } : {}) };
-    }) };
+    ...(max === undefined ? {} : { maxCandidates: max }), ...(only === undefined ? {} : { only }),
+    pipelineOptions: publicReleaseResearch ? async (state, item) => ({ ...await pipeline(state, item),
+      publicReleaseResearch: state.mode === 'local-only' }) : pipeline };
   if (durationMs !== undefined) {
     const result = await withShutdownSignal(signal => runOvernightShift({ ...options, durationMs, intervalMs, signal, secrets,
       ...(logFile ? { logFile } : {}), ...(output ? { outputDir: output } : {}) }));

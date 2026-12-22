@@ -8,7 +8,8 @@ import { sha256 } from '../src/agents/analyst-safety.js';
 import { runCommand } from '../src/engine/process-runner.js';
 import { ProcessTerminationUnconfirmed } from '../src/engine/process-tree.js';
 import { engineerGit } from '../src/agents/engineer-audit.js';
-import { runStageA } from '../src/engine/stage-runner.js';
+import { readStageAOutput, runStageA, runStageB } from '../src/engine/stage-runner.js';
+import { analystEvidenceNormalizer } from '../src/agents/migration-analyst.js';
 import { BRANCH_PREFIX, upgradeKey } from '../src/engine/upgrade-identity.js';
 import { createGitHubPrClient } from '../src/integrations/github-pr.js';
 import { createOmegaRuntime, getOmegaCheckpointFile } from '../src/integrations/omega-runtime.js';
@@ -35,7 +36,7 @@ const approved = { decision: 'APPROVE', verdict: { classification: 'NOISE_FALSE_
 
 function approvalRunner(stage: PassingUpgradeStage): OmegaPromptRunner {
   return async (_agent, prompt) => ({ content: JSON.stringify({ ...approved,
-    verdict: { ...approved.verdict, evidence: [reviewerCitation(prompt, stage)] } }) });
+    verdict: { ...approved.verdict, evidence: [reviewerCitation(prompt, stage, 'suite-only')] } }) });
 }
 
 function clock(timeoutMs = 50, pollIntervalMs = 5) {
@@ -113,13 +114,13 @@ function githubMock(head: () => Promise<string>, branch: string, options: { drif
   return { client: createGitHubPrClient({ token: githubToken, fetchImpl }), bodies, calls, fetchImpl };
 }
 
-async function commit(path: string) {
-  await engineerGit(path, 'add', '--all');
+async function commit(path: string, ...files: string[]) {
+  await engineerGit(path, 'add', ...(files.length ? ['--', ...files] : ['--all']));
   await engineerGit(path, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '-m', 'fixture');
   return (await engineerGit(path, 'rev-parse', 'HEAD')).trim();
 }
 
-async function fixture(root: string) {
+async function fixture(root: string, withProbe = false) {
   const source = join(root, 'source');
   const bare = join(root, 'remote.git');
   const worktreePath = join(root, 'upgrade');
@@ -141,10 +142,33 @@ async function fixture(root: string) {
   await engineerGit(source, 'worktree', 'add', '-b', branch, worktreePath, baseRef);
   const repo = { id: 'fixture', name: 'Fixture', localPath: source, repoUrl: 'https://github.com/Fixture/widget-app', baseBranch: 'main',
     testCommand: `"${process.execPath}" suite.mjs`, sonarProjectKey: projectKey, maxOpenPrs: 3 };
-  const baseline = await runStageA(worktreePath, repo);
-  await writeFile(join(worktreePath, 'package.json'), install('2.0.0'));
-  await writeFile(join(worktreePath, 'package-lock.json'), lock('2.0.0'));
-  const initial = await commit(worktreePath);
+  const candidate = { repoId: repo.id, idempotencyKey, packageName: 'widget', currentVersion: '1.0.0', targetVersion: '2.0.0',
+    semverDiff: 'major' as const, advisoryCount: 0, priorityScore: 1 };
+  const probePath = '.nightshift/probes/verification.test.mjs';
+  const names = ['original behavior'];
+  const probeCommand = withProbe ? [process.execPath, '--test', '--test-reporter=tap', probePath] as const : undefined;
+  const probeFile = join(worktreePath, probePath);
+  if (withProbe) {
+    await mkdir(dirname(probeFile), { recursive: true });
+    await writeFile(probeFile, `import { test } from 'node:test';
+import { strictEqual } from 'node:assert';
+import { answer } from '../../app.mjs';
+test('original behavior', () => strictEqual(answer, 42));\n`);
+  }
+  const stageA = await runStageA(worktreePath, repo, probeCommand, withProbe ? names : undefined);
+  const normalizeEvidence = analystEvidenceNormalizer(text => text);
+  const baseline = withProbe ? { ...stageA, normalizeEvidence,
+    normalizedOutput: readStageAOutput(stageA, worktreePath, normalizeEvidence)!.normalizedOutput } : stageA;
+  const probeManifest = withProbe ? await createLockedProbeManifest(worktreePath, idempotencyKey, probePath, names) : undefined;
+  const ok = { exitCode: 0, timedOut: false, stdout: '', stderr: '', durationMs: 0 };
+  const installLock = async () => { await writeFile(join(worktreePath, 'package-lock.json'), lock('2.0.0')); return ok; };
+  const raw = withProbe ? await runStageB(worktreePath, repo, candidate, baseline, probeCommand, installLock) : undefined;
+  if (withProbe) expect(raw).toMatchObject({ classification: 'CLEAN_UPGRADE', probeTestsPassed: true });
+  else {
+    await writeFile(join(worktreePath, 'package.json'), install('2.0.0'));
+    await installLock();
+  }
+  const initial = await commit(worktreePath, 'package.json', 'package-lock.json');
   const runtime = await createOmegaRuntime({ omegaStateDir: join(root, 'state'), nightshiftLlmApiKey: 'fixture-omega-token',
     nightshiftLlmBaseUrl: 'https://example.invalid/v1', nightshiftLlmModel: 'offline' });
   const head = async () => await readRemoteHead(worktreePath, branch) ?? initial;
@@ -155,13 +179,13 @@ async function fixture(root: string) {
   const input: PrLifecycleInput = {
     runtime, repo, worktreePath, baseRef, baseline, maxRetries: 1, baselineTestCount: 3, candidateTestCount: 3,
     cleanInstaller: async () => ({ exitCode: 0, timedOut: false, stdout: '', stderr: '', durationMs: 0 }),
-    candidate: { repoId: repo.id, idempotencyKey, packageName: 'widget', currentVersion: '1.0.0', targetVersion: '2.0.0',
-      semverDiff: 'major', advisoryCount: 0, priorityScore: 1 },
+    candidate, ...(probeManifest ? { probeManifest } : {}),
     migrationPlan: { idempotencyKey, shouldDefer: false, deferReason: null, sonarRiskNotes: [], affectedFiles: ['app.mjs'], breakingChanges: [githubToken, sonarToken] },
     engineering: { status: 'CLEAN_UPGRADE', attempts: 0,
-      stageBResult: { stage: 'RAW_UPGRADE', classification: 'CLEAN_UPGRADE', existingTestsPassed: true, probeTestsPassed: true, normalizedDiffSummary: githubToken, durationMs: 1 },
+      stageBResult: raw?.classification === 'CLEAN_UPGRADE' ? raw : { stage: 'RAW_UPGRADE', classification: 'CLEAN_UPGRADE', existingTestsPassed: true,
+        probeTestsPassed: false, normalizedDiffSummary: githubToken, durationMs: 1 },
       antiCheatReport: { passed: true, violations: [], checkedFiles: [] } },
-    stageBinding: { kind: 'commit', sha: initial }, managedRepositories: [target],
+    stageBinding: { kind: 'commit', sha: initial, ...(probeManifest ? { probeSha256: probeManifest.probeSha256 } : {}) }, managedRepositories: [target],
     githubClient: github.client, sonarClient: sonar.client, polling: clock(15_000, 2500), omegaRunner,
     gitOps: { remoteHead: readRemoteHead, push, commit: async (path) => {
       await engineerGit(path, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'verified repair');
@@ -196,19 +220,12 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
   });
 
   it('blocks a tampered archived probe before installation or push', async () => {
-    const { input, push, github } = await fixture(root);
-    const probePath = '.nightshift/probes/verification.test.mjs';
-    await mkdir(join(input.worktreePath, '.nightshift', 'probes'), { recursive: true });
-    await writeFile(join(input.worktreePath, probePath), 'console.log("original behavior");');
-    const probeManifest = await createLockedProbeManifest(input.worktreePath, input.candidate.idempotencyKey, probePath, ['original behavior']);
+    const { input, push, github } = await fixture(root, true);
     const archive = join(dirname(getOmegaCheckpointFile(input.runtime)!), 'locked-probes');
     await mkdir(archive, { recursive: true });
-    await writeFile(join(archive, probeManifest.probeSha256), 'tampered behavior');
+    await writeFile(join(archive, input.probeManifest!.probeSha256), 'tampered behavior');
     const install = vi.fn(input.cleanInstaller!);
-    const probeInput = { ...input, cleanInstaller: install, probeManifest,
-      baseline: { ...input.baseline, probeCommandArgs: [process.execPath, probePath] as const },
-      stageBinding: { ...input.stageBinding, probeSha256: probeManifest.probeSha256 } };
-    expect(await runPrLifecycleWorkflow(probeInput)).toMatchObject({ status: 'RECOVERY_REQUIRED' });
+    expect(await runPrLifecycleWorkflow({ ...input, cleanInstaller: install })).toMatchObject({ status: 'RECOVERY_REQUIRED' });
     expect(install).not.toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
     expect(github.calls.create).toBe(0);

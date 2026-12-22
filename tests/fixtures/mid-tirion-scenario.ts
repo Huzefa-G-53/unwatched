@@ -77,7 +77,7 @@ function model(name: string, attempt: number, evidence: string) {
   if (name !== 'widget') return { rootCauseCategory: 'REPAIR_EXHAUSTED', recommendation: 'DEFER_UPGRADE', conciseReason: evidence };
   if (attempt === 2) return { fileExtension: '.test.mjs', testCaseNames: ['locked behavior'], code: probe };
   assert.equal(attempt, 3, 'Expected exactly one review after analysis and the probe');
-  return { decision: 'APPROVE', verdict: { classification: 'NOISE_FALSE_POSITIVE', confidence: 0.95, evidence: [stageCitation('REPAIRED_UPGRADE'), evidence], repairGuidance: null, deferReason: null }, findings: [] };
+  return { decision: 'APPROVE', verdict: { classification: 'NOISE_FALSE_POSITIVE', confidence: 0.95, evidence: [stageCitation('REPAIRED_UPGRADE', 'locked'), evidence], repairGuidance: null, deferReason: null }, findings: [] };
 }
 
 function fixtureServer(target: string, evidence: string) {
@@ -241,14 +241,14 @@ export async function runMidTirionScenario({ checkRemoteFailure = false, interru
       await assertSentinelsAbsent(join(root, 'runs'), values);
       return { log: '', markdown: '', runId: barrier.runId, verification: proof };
     }
-    async function resume() {
+    async function resume(expectedExit: 0 | 1 = 0) {
       const second = launch('resume', barrier!.runId, '--output-dir', output);
       let timer: NodeJS.Timeout | undefined;
       try {
         const code = await Promise.race([second.done, new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error('Fixture resume exceeded its deadline')), 150_000);
         })]);
-        assert.equal(code, 0, second.diagnostics());
+        assert.equal(code, expectedExit, second.diagnostics());
       } finally { clearTimeout(timer); }
       return JSON.parse(await readFile(join(pass, 'shift.json'), 'utf8')) as {
         status: string; mode: string;
@@ -257,7 +257,8 @@ export async function runMidTirionScenario({ checkRemoteFailure = false, interru
     }
     if (checkRemoteFailure) {
       fixture.refuseAbsence(true);
-      const blocked = await resume();
+      const blocked = await resume(1);
+      assert.equal(blocked.status, 'RECOVERY_REQUIRED');
       assert.equal(blocked.queue[0]?.outcome, 'RECOVERY_REQUIRED');
       assert.match(await readFile(join(barrier.cwd, 'app.mjs'), 'utf8'), /partial tracked edit/);
       assert.equal((await lstat(join(barrier.admin, 'index.lock'))).isFile(), true);

@@ -48,15 +48,28 @@ async function assertNoSecrets(path: string): Promise<void> {
   }
 }
 
-it.each([false, true])('uses normal CLI client construction for Analyst evidence (local-only=%s)', localOnly => fixture(async cwd => {
-  for (const [key, value] of Object.entries({ ...secrets, SONAR_ORG: 'fixture-org', NIGHTSHIFT_LLM_MODEL: 'fixture',
+it.each(['publish', 'local-only', 'public research'])('uses normal CLI client construction for Analyst evidence (%s)', mode => fixture(async cwd => {
+  const localOnly = mode !== 'publish';
+  const research = mode === 'public research';
+  for (const [key, value] of Object.entries({ ...secrets, ...(research ? { GITHUB_TOKEN: '', SONAR_TOKEN: '' } : {}),
+    SONAR_ORG: 'fixture-org', NIGHTSHIFT_LLM_MODEL: 'fixture',
     NIGHTSHIFT_LLM_BASE_URL: 'https://fixture-model.invalid/v1', OMEGA_STATE_DIR: join(cwd, 'omega') })) vi.stubEnv(key, value);
   const prompts: string[] = [];
   const endpoints: string[] = [];
   const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(String(input));
     const auth = new Headers(init?.headers).get('Authorization');
-    if (url.origin === 'https://registry.npmjs.org') return Response.json({ versions: {} });
+    if (url.origin === 'https://registry.npmjs.org' || url.origin === 'https://api.github.com') {
+      if (!localOnly && url.origin === 'https://registry.npmjs.org') return Response.json({ versions: {} });
+      expect(research).toBe(true);
+      expect(auth).toBeNull();
+      expect(init).toMatchObject({ method: 'GET', redirect: 'error', credentials: 'omit' });
+      expect(init?.body).toBeUndefined();
+      endpoints.push(url.pathname);
+      if (url.origin === 'https://registry.npmjs.org') return Response.json({ name: 'widget', version: '2.0.0', repository: 'https://github.com/fixture/upstream' });
+      expect(url.pathname).toBe('/repos/fixture/upstream/releases');
+      return Response.json([{ tag_name: 'v2.0.0', body: 'Upstream evidence: the widget now returns a queue handle.' }]);
+    }
     if (url.origin === 'https://sonarcloud.io') {
       expect(localOnly).toBe(false);
       expect(auth).toBe(`Bearer ${secrets.SONAR_TOKEN}`);
@@ -79,10 +92,20 @@ it.each([false, true])('uses normal CLI client construction for Analyst evidence
       breakingChanges: [], shouldDefer: true, deferReason: 'fixture stops after analysis' }), (JSON.parse(body) as { stream: boolean }).stream);
   });
   try {
-    const result = await runCli(localOnly ? ['run', '--local-only'] : ['run'], cwd, async () => [candidate]);
+    const args = ['run', ...(localOnly ? ['--local-only'] : []), ...(research ? ['--public-release-research'] : [])];
+    const result = await runCli(args, cwd, async () => [candidate]);
     expect(result).toContain('Status: COMPLETED');
     expect(prompts).toHaveLength(1);
-    if (localOnly) expect(endpoints).toEqual([]);
+    if (research) {
+      expect(endpoints).toEqual(['/widget/2.0.0', '/repos/fixture/upstream/releases']);
+      expect(prompts[0]).toContain('the widget now returns a queue handle');
+      const runId = /Run: ([\w-]+)/.exec(result ?? '')?.[1] ?? '';
+      const shift = JSON.parse(await readFile(join(cwd, 'runs', runId, 'shift.json'), 'utf8'));
+      expect(shift).toMatchObject({ mode: 'local-only', queue: [{ outcome: 'DEFERRED' }] });
+    } else if (localOnly) {
+      expect(endpoints).toEqual([]);
+      expect(prompts[0]).toContain('policy-disabled');
+    }
     else {
       expect(endpoints).toEqual(['/api/measures/component', '/api/issues/search']);
       expect(prompts[0]).toContain('SonarQube project bugs: 3.');
@@ -121,6 +144,8 @@ it('refuses missing publishing settings before discovery, without imposing them 
   for (const key of ['GITHUB_TOKEN', 'SONAR_TOKEN', 'SONAR_ORG']) vi.stubEnv(key, '');
   try {
     await expect(runCli(['run'], cwd, discover)).rejects.toThrow('Missing publishing settings: GITHUB_TOKEN, SONAR_TOKEN, SONAR_ORG');
+    await expect(runCli(['run', '--public-release-research'], cwd, discover)).rejects.toThrow('requires --local-only');
+    await expect(runCli(['run', '--dry-run', '--local-only', '--public-release-research'], cwd, discover)).rejects.toThrow('cannot be used with --dry-run');
     expect(discover).not.toHaveBeenCalled();
     await expect(runCli(['run', '--dry-run'], cwd, discover)).resolves.toContain('Status: COMPLETED');
     expect(discover).toHaveBeenCalledOnce();

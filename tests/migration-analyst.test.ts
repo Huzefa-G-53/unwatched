@@ -180,6 +180,20 @@ describe('deterministic analyst evidence', () => {
 });
 
 describe('MigrationAnalyst 1A', () => {
+  it('keeps a grounded security deferral even when useful public release evidence is available', async () => {
+    await put('source.mjs', source);
+    const deferred = { ...plan, shouldDefer: true, deferReason: 'Security review is required before testing or publishing.' };
+    const runner = vi.fn<OmegaPromptRunner>().mockResolvedValue({ content: JSON.stringify(deferred) });
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ name: '@org/widget', version: '2.0.0', repository: 'https://github.com/org/lib' }))
+      .mockResolvedValueOnce(Response.json([{ tag_name: 'v2.0.0', body: 'Fixture release: rejects an empty name.' }]));
+    const options = analysisOptions(await runtime(), runner);
+    await expect(runMigrationAnalysis({ ...options, releaseOptions: { access: 'public', fetchImpl } })).resolves.toEqual(deferred);
+    expect(runner.mock.calls[0]?.[1]).toContain('Fixture release: rejects an empty name.');
+    expect(runner.mock.calls[0]?.[0]).toMatchObject({ instructions: expect.stringContaining('proves neither safety nor incompatibility') });
+    expect(runner.mock.calls[0]?.[0]).toMatchObject({ instructions: expect.stringContaining('not approval to merge or publish') });
+  });
+
   it('corrects a schema failure once using fixed feedback and validates the grounded plan', async () => {
     await put('source.mjs', source);
     const runner = vi.fn<OmegaPromptRunner>().mockResolvedValueOnce({ content: JSON.stringify({ ...plan, [secret]: 'invalid field' }) })

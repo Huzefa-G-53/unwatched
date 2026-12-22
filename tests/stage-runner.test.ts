@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mochaSpecOutput } from './fixtures/mocha-suite-output.js';
 import { parseStageExperimentResult } from '../src/contracts/schemas.js';
 import type { TargetRepoConfig, UpgradeCandidate } from '../src/contracts/schemas.js';
 import { applyRawUpgrade, parseTestCommand, readUpgradeEvidence, runStageA, runStageB, runStageC } from '../src/engine/stage-runner.js';
@@ -65,6 +66,55 @@ describe('offline stage experiments', () => {
     expect(await readFile(join(cwd, 'suite.mjs'), 'utf8')).toBe(suite);
     expect(await readFile(join(cwd, 'probe.mjs'), 'utf8')).toBe(probeScript);
   }, 20_000);
+
+  it('compares ordinary Mocha reporter timing separately in Stage B and Stage C', async () => {
+    const output = (elapsed: number, application = 42, coverage = '90') => writeFile(join(cwd, 'suite.mjs'),
+      `process.stdout.write(${JSON.stringify(mochaSpecOutput(elapsed, elapsed > 31 ? elapsed - 5 : null, application, coverage))})`);
+    await output(31);
+    const baseline = await runStageA(cwd, repo);
+    expect(baseline.result).toMatchObject({ classification: 'BASELINE_PASS', probeTestsPassed: false });
+    await output(37);
+    const noise = await runStageB(cwd, repo, candidate, baseline, undefined, install);
+    expect(noise).toMatchObject({ classification: 'CLEAN_UPGRADE', existingTestsPassed: true });
+    expect(readUpgradeEvidence(noise)?.diagnostics).toMatchObject({ category: 'RUNNER_NOISE', suiteOutput: 'runner-noise' });
+    await output(44);
+    const restored = JSON.parse(JSON.stringify(baseline)) as typeof baseline;
+    const repaired = await runStageC(cwd, repo, restored);
+    expect(repaired).toMatchObject({ classification: 'CLEAN_UPGRADE', existingTestsPassed: true });
+    expect(readUpgradeEvidence(repaired)?.diagnostics).toMatchObject({ suiteOutput: 'runner-noise' });
+    await output(44, 43);
+    expect(await runStageC(cwd, repo, baseline)).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT' });
+    await output(44, 42, '80');
+    expect(await runStageC(cwd, repo, baseline)).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT' });
+  }, 30_000);
+
+  it('preserves Mocha names, skips, assertions, coverage and warnings across timing noise', async () => {
+    const body = mochaSpecOutput(95, 75);
+    const pending = body.replace('  2 passing (95ms)', '  2 passing (95ms)\n  1 pending');
+    const failed = body.replace('  2 passing (95ms)', '  2 passing (95ms)\n  1 failing\n\n  AssertionError: expected 42, got 43');
+    const warnings = `${body}warn: deprecation\nprocess exit code 13\n`;
+    const changed = (before: string) => writeFile(join(cwd, 'suite.mjs'), `process.stdout.write(${JSON.stringify(before)})`);
+    await changed(body);
+    const baseline = await runStageA(cwd, repo);
+    await changed(warnings);
+    expect(await runStageC(cwd, repo, baseline)).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT' });
+    for (const observed of [pending, failed]) {
+      await changed(observed);
+      expect(await runStageC(cwd, repo, baseline)).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT' });
+    }
+    await changed(body.replace('it responds', 'it responds differently').replace(' 2 passing (95ms)', ' 2 passing (120ms)'));
+    expect(await runStageC(cwd, repo, baseline)).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT' });
+    await changed(body.replaceAll('limit 42 at 40ms', 'limit 43 at 40ms'));
+    expect(await runStageC(cwd, repo, baseline)).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT' });
+    await changed(body.replace('      90 |', '      80 |'));
+    expect(await runStageC(cwd, repo, baseline)).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT' });
+    await changed(body.replace('(95ms)', '(120ms)').replace('(75ms)', '(92ms)'));
+    expect(await runStageC(cwd, repo, baseline)).toMatchObject({ classification: 'CLEAN_UPGRADE' });
+    await writeFile(join(cwd, 'suite.mjs'), `process.stderr.write('warning: port 54321'); process.stdout.write(${JSON.stringify(body)})`);
+    expect(await runStageC(cwd, repo, baseline)).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT' });
+    await writeFile(join(cwd, 'suite.mjs'), `process.stdout.write(${JSON.stringify(body.replace(' 2 passing', ' 1 passing'))})`);
+    expect(await runStageC(cwd, repo, baseline)).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT' });
+  }, 30_000);
 
   it('separates validated TAP timing from unexplained passing-suite output', async () => {
     const tap = (timing: number, total: number) => `TAP version 13\n# total: ${total}\nok 1 - fixture\n1..1\n# tests 1\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms ${timing}`;

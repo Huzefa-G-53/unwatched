@@ -167,9 +167,12 @@ export async function runMigrationAnalysis(options: MigrationAnalysisOptions): P
       collectSonarRiskNotes(repo, evidence.affectedFiles, options.sonarClient, redact),
   ]);
   const allowed = new Set(evidence.affectedFiles);
-  const instructions = `Analyze this dependency upgrade. ${untrustedData} The six fields are idempotencyKey, breakingChanges (specific testable behaviors only), affectedFiles, sonarRiskNotes, shouldDefer and deferReason (null unless deferred). Ground the plan in the supplied evidence.`;
-  const reply = await prompt(options, instructions, { candidate, evidence, releaseNotes: cleanList(release.notes, redact, 50, 8_000),
-    releaseWarnings: release.warnings, sonarRiskNotes: cleanList(sonar, redact, 30, 450) });
+  const instructions = `Analyze this dependency upgrade. ${untrustedData} Return exactly idempotencyKey, breakingChanges, affectedFiles, sonarRiskNotes, shouldDefer and deferReason (null unless deferred). Ground the plan in the supplied evidence.
+Missing or incomplete release information proves neither safety nor incompatibility. For meaningful high-risk upgrades with identifiable application usage, inspect actual call sites for observable inputs, outputs, error handling or side effects. In breakingChanges, distinguish documented changes from specific compatibility hypotheses that could be tested against the baseline. Do not invent a change or propose an import-only check.
+Missing notes alone are not a reason to stop if a meaningful isolated comparison is safe and supported by direct evidence. Eligibility for an isolated experiment is not approval to merge or publish. Preserve warranted security and human-review deferrals, explain the concrete blocker, and never infer that a passing experiment alone clears it.`;
+  const { notes, warnings, ...releaseEvidence } = release;
+  const reply = await prompt(options, instructions, { candidate, evidence, releaseNotes: cleanList(notes, redact, 50, 8_000),
+    releaseEvidence, releaseWarnings: warnings, sonarRiskNotes: cleanList(sonar, redact, 30, 450) });
   const first = readPlan(reply, candidate.idempotencyKey, allowed, redact);
   if (typeof first !== 'string') return first;
   const corrected = await prompt(options, instructions, { idempotencyKey: candidate.idempotencyKey, affectedFiles: evidence.affectedFiles, validation: first });
@@ -304,7 +307,7 @@ export async function generateBehavioralProbe(options: BehavioralProbeOptions): 
   const conventions = evidence.testRunner !== 'unknown' ? runnerConventions[evidence.testRunner] : undefined;
   if (evidence.testRunner === 'unknown' || !conventions) return { status: 'skipped', reason: 'unsupported-runner' };
   const payload = { plan, callSites: evidence.callSites, runner: { name: evidence.testRunner, conventions } };
-  const instructions = `Write targeted tests for pre-upgrade behavior without changing source or relying on network, credentials, or mutable machine state. ${untrustedData} Return exactly fileExtension, code, and testCaseNames. Allowed extensions: ${extensions.join(', ')}.`;
+  const instructions = `Write targeted assertions for observable pre-upgrade behavior grounded in the supplied application call sites. Check actual behavior, not merely whether a package imports; do not manufacture a regression or assert speculative upstream behavior. Do not change source or rely on network, credentials, or mutable machine state. ${untrustedData} Return exactly fileExtension, code, and testCaseNames. Allowed extensions: ${extensions.join(', ')}.`;
   const prepared = await prepareProbe(options, stem, evidence.testRunner,
     async () => readProbe(await prompt(options, instructions, payload), redact), redact);
   const { probe, argv, path } = prepared;

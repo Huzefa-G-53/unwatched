@@ -58,6 +58,8 @@ export interface UpgradePipelineInput extends Pick<PrLifecycleInput, 'runtime' |
   baselineInstaller?: MigrationEngineeringInput['installer'];
   confirmWriterTreeStopped?: MigrationEngineeringInput['confirmWriterTreeStopped'];
   fetchImpl?: typeof fetch;
+  /** Anonymous upstream research only; never changes publishPr. */
+  publicReleaseResearch?: boolean;
   githubClient?: PrLifecycleInput['githubClient'];
   sonarClient?: PrLifecycleInput['sonarClient'] & Partial<Pick<ReturnType<typeof createSonarQubeClient>, 'getProjectMeasures'>>;
   managedRepositories?: readonly GitHubRepository[];
@@ -206,13 +208,6 @@ function hasAnalystMethods(client: UpgradePipelineInput['sonarClient']): client 
   return typeof client?.getProjectMeasures === 'function';
 }
 
-function localReleaseFetch(fetchImpl: typeof fetch | undefined): typeof fetch {
-  return (resource, init) => {
-    if (fetchImpl && URL.parse(String(resource))?.origin === 'https://registry.npmjs.org') return fetchImpl(resource, init);
-    return Promise.resolve(new Response(null, { status: 503 }));
-  };
-}
-
 function analystOptions(ctx: Context, entry: ManagedWorktree): MigrationAnalystWorkflowOptions {
   const { input, pinned, credentials } = ctx;
   const githubToken = input.githubToken ?? process.env.GITHUB_TOKEN;
@@ -223,8 +218,9 @@ function analystOptions(ctx: Context, entry: ManagedWorktree): MigrationAnalystW
     redactEvidence: text => redactSonarQubeCredential(sonarClient ?? input.sonarClient, (githubClient ?? input.githubClient)?.redact(text) ?? text),
     ...(hasAnalystMethods(sonarClient) ? { sonarClient } : {}),
     ...(input.publishPr === false ? { sonarDisabled: true } : {}),
-    releaseOptions: { ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}), ...(githubToken && input.publishPr !== false ? { githubToken } : {}),
-      ...(input.publishPr === false ? { fetchImpl: localReleaseFetch(input.fetchImpl) } : {}) } };
+    releaseOptions: { ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+      ...(input.publishPr === false ? { access: input.publicReleaseResearch ? 'public' : 'registry-fixture' }
+        : githubToken ? { githubToken } : {}) } };
 }
 
 async function prepareBaseline(ctx: Context, path: string): Promise<string | undefined> {

@@ -166,7 +166,7 @@ it('resumes a hard-killed shift through promotion without replaying analysis', a
         } else if (name === 'widget-failed') {
           reply({ rootCauseCategory: 'REPAIR_EXHAUSTED', recommendation: 'DEFER_UPGRADE', conciseReason: 'Fixture install failure' });
         } else if (name === 'widget' && count === 2) {
-          reply({ decision: 'APPROVE', verdict: { classification: 'NOISE_FALSE_POSITIVE', confidence: 0.95, evidence: [stageCitation('RAW_UPGRADE')], repairGuidance: null, deferReason: null }, findings: [] });
+          reply({ decision: 'APPROVE', verdict: { classification: 'NOISE_FALSE_POSITIVE', confidence: 0.95, evidence: [stageCitation('RAW_UPGRADE', 'suite-only')], repairGuidance: null, deferReason: null }, findings: [] });
         } else {
           res.writeHead(400).end();
         }

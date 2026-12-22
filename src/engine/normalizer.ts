@@ -35,9 +35,41 @@ function nodeSpecTiming(text: string): string {
   return body.replace(resultTiming, '$1<DURATION>$2') + footer[0].replace(/(ℹ duration_ms )\d+(?:\.\d+)?/, '$1<DURATION>');
 }
 
+function mochaSpecTiming(text: string): string {
+  const lines = text.split('\n');
+  const summary = /^  ([1-9]\d*) passing \((\d+(?:\.\d+)?)(?:ms|s|m)\)$/;
+  const passingCase = /^ {4}(?: {2})*[✓√] \S/;
+  const caseTiming = / \(\d+(?:\.\d+)?(?:ms|s|m)\)$/;
+  let footer = -1;
+  let cases = 0;
+  for (const [index, line] of lines.entries()) {
+    if (/^  \d+ (?:pending|failing)(?: |$)/.test(line)) return text;
+    const match = summary.exec(line);
+    if (match) {
+      if (footer !== -1 || !Number.isSafeInteger(Number(match[1])) || cases !== Number(match[1]) || lines[index - 1] !== '') return text;
+      footer = index;
+    } else if (passingCase.test(line)) {
+      if (footer !== -1) return text;
+      cases++;
+    }
+  }
+  if (footer === -1) return text;
+  // Spec only prints per-case timing for slower cases; crossing that threshold
+  // changes whether the suffix exists. Never rewrite lines outside the reporter rows.
+  lines[footer] = lines[footer]!.replace(caseTiming, ' (<DURATION>)');
+  for (let i = 0; i < footer; i++) {
+    const line = lines[i]!;
+    if (passingCase.test(line)) lines[i] = line.replace(caseTiming, '');
+  }
+  return lines.join('\n');
+}
+
 export function normalizeSuiteTiming(stdout: string): string {
   const text = stripVTControlCharacters(stdout).replaceAll('\r\n', '\n');
-  if (!/^TAP version 13$/m.test(text) || !/^1\.\.\d+$/m.test(text) || extractExecutedTestCount(text) === null) return nodeSpecTiming(text);
+  if (!/^TAP version 13$/m.test(text) || !/^1\.\.\d+$/m.test(text) || extractExecutedTestCount(text) === null) {
+    const spec = nodeSpecTiming(text);
+    return spec === text ? mochaSpecTiming(text) : spec;
+  }
   return text.replace(/(^  +---\n)(  +duration_ms: )\d+(?:\.\d+)?(?=\n)/gm, '$1$2<DURATION>')
     .replace(/(^# todo \d+\n# duration_ms )\d+(?:\.\d+)?(?=\n*$)/m, '$1<DURATION>');
 }
