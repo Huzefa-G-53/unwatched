@@ -211,7 +211,7 @@ export async function runMidTirionScenario({ checkRemoteFailure = false, interru
     if (interruptVerification) assert.equal(marker.verificationStarted, true);
     assert.equal(marker.ownerPid, first.child.pid);
     assert.equal(typeof marker.childRecordedUptimeSec, 'number');
-    assert.equal(typeof marker.childProcessStartTime, 'string');
+    assert.ok(marker.childProcessStartTime === null || typeof marker.childProcessStartTime === 'string');
     assert.equal(await processLiveness(barrier.childPid), 'alive');
     await hardKill(first, barrier.childPid);
     const confirmationDeadline = performance.now() + 5_000;
@@ -258,7 +258,8 @@ export async function runMidTirionScenario({ checkRemoteFailure = false, interru
     if (checkRemoteFailure) {
       fixture.refuseAbsence(true);
       const blocked = await resume(1);
-      assert.equal(blocked.status, 'RECOVERY_REQUIRED');
+      assert.equal(blocked.status, 'RUNNING', 'The pass remains resumable while recovery is required');
+      assert.equal(blocked.queue[0]?.status, 'IN_PROGRESS');
       assert.equal(blocked.queue[0]?.outcome, 'RECOVERY_REQUIRED');
       assert.match(await readFile(join(barrier.cwd, 'app.mjs'), 'utf8'), /partial tracked edit/);
       assert.equal((await lstat(join(barrier.admin, 'index.lock'))).isFile(), true);

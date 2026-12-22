@@ -84,6 +84,7 @@ type Containment = boolean | import('./stage-command.js').VerificationProcess;
 
 const compileError = /\b(?:error TS\d+|failed to compile|compilation failed|transform failed|build failed with \d+ errors?)\b/i;
 const runtimeError = /\b(?:ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ERR_REQUIRE_ESM|ERR_PACKAGE_PATH_NOT_EXPORTED|uncaught exception|unhandled rejection|fatal error|cannot (?:find|resolve) (?:module|package))\b/i;
+const incompleteMochaProbe = /\bMocha did not load the locked probe\b/i;
 const compileErrorPrefix = /^(?:SyntaxError|TransformError|TSError):/i;
 const runtimeErrorPrefix = /^(?:TypeError|ReferenceError|RangeError):/i;
 
@@ -202,6 +203,11 @@ function classify(evidence: TestEvidence, comparison: ReturnType<typeof compareO
   const failed = evidence.checks.filter((check) => !passed(check));
   const output = failed.map((check) => stripVTControlCharacters(`${check.stderr}\n${check.stdout}`));
   if (failed.some(check => check.timedOut || check.exitCode === null || check.signal)) return { classification: 'RUNTIME_CRASH', category: 'EXECUTION_INCOMPLETE' };
+  const probeOutput = evidence.checks[1]
+    ? stripVTControlCharacters(`${evidence.checks[1].stderr}\n${evidence.checks[1].stdout}`) : '';
+  if (evidence.checks[1] && incompleteMochaProbe.test(probeOutput)) {
+    return { classification: 'RUNTIME_CRASH', category: 'EXECUTION_INCOMPLETE' };
+  }
   if (output.some(text => matchesDiagnostic(text, compileError, compileErrorPrefix))) return { classification: 'COMPILE_FAIL', category: 'COMPILE_FAILURE' };
   if (output.some(text => matchesDiagnostic(text, runtimeError, runtimeErrorPrefix))) return { classification: 'RUNTIME_CRASH', category: 'RUNTIME_FAILURE' };
   if (!evidence.existingTestsPassed) return { classification: 'BEHAVIORAL_REGRESSION', category: 'SUITE_FAILED' };
