@@ -1,8 +1,12 @@
-import { link, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { engineerGit } from '../src/agents/engineer-audit.js';
+import { checkoutFingerprint, engineerGit } from '../src/agents/engineer-audit.js';
+import { sha256 } from '../src/agents/analyst-safety.js';
+import { parseTargetRepoConfig, parseUpgradeCandidate, WIP_CAP } from '../src/contracts/schemas.js';
+import { acquirePinnedWorktree } from '../src/engine/worktree-manager.js';
+import { upgradeReceipts } from '../src/workflows/upgrade-receipts.js';
 import type { TirionExecutor } from '../src/agents/tirion-runner.js';
 import { runCommand } from '../src/engine/process-runner.js';
 import { BRANCH_PREFIX, upgradeKey } from '../src/engine/upgrade-identity.js';
@@ -15,12 +19,18 @@ import { checkUpgradeMemory, recordUpgradeMemory } from '../src/workflows/upgrad
 import { runUpgradePipeline, toUpgradeReportEntry } from '../src/workflows/upgrade-pipeline.js';
 import type { UpgradePipelineInput } from '../src/workflows/upgrade-pipeline.js';
 
+import { generateShiftReport } from '../src/workflows/shift-report.js';
+import { runShiftPass } from '../src/workflows/shift-coordinator.js';
+import { runOvernightShift } from '../src/workflows/overnight-shift.js';
+import { reviewerCitation } from './fixtures/reviewer-evidence.js';
+
 const secrets = ['fixture-github-private-value', 'fixture-sonar-private-value', 'fixture-omega-private-value'] as const;
 const markers = ['RAW-DIFF-MARKER', 'RAW-PROMPT-MARKER', 'RAW-TRANSCRIPT-MARKER'];
 const approved = { decision: 'APPROVE', verdict: { classification: 'NOISE_FALSE_POSITIVE', confidence: 0.95,
   evidence: [secrets[1]], repairGuidance: null, deferReason: null }, findings: [] };
 const candidate = { repoId: 'fixture', packageName: 'widget', currentVersion: '1.0.0', targetVersion: '2.0.0', semverDiff: 'major' as const,
   idempotencyKey: upgradeKey('fixture', 'widget', '2.0.0'), advisoryCount: 0, priorityScore: 1 };
+const baseCandidate = candidate;
 const branch = `${BRANCH_PREFIX}${candidate.idempotencyKey.slice(4)}`;
 const date = '2026-01-02T00:00:00.000Z';
 const ok = { exitCode: 0, stdout: '', stderr: '', durationMs: 1, timedOut: false };
@@ -61,29 +71,47 @@ function githubFixture(head: () => Promise<string>) {
 }
 
 type Mode = 'clean' | 'repair' | 'repair-fail' | 'cheat' | 'defer' | 'install-fail' | 'baseline-fail';
-async function fixture(root: string, mode: Mode = 'clean', options: { probe?: boolean; gate?: 'ERROR' | 'STALE' } = {}) {
+async function writeFixtureLock(cwd: string, version: string) {
+  await writeFile(join(cwd, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: {
+    '': { dependencies: { widget: version } }, 'node_modules/widget': { version },
+  } }));
+}
+
+async function fixture(root: string, mode: Mode = 'clean', options: {
+  probe?: boolean; silentRegression?: boolean; gate?: 'ERROR' | 'STALE'; suiteOutput?: 'timing' | 'application'; repoId?: string; emptyGitTemplate?: boolean;
+} = {}) {
+  const repoId = options.repoId ?? 'fixture';
+  const candidate = parseUpgradeCandidate({ ...baseCandidate, repoId, idempotencyKey: upgradeKey(repoId, 'widget', '2.0.0') }, 'offline candidate');
   const source = join(root, 'source');
   const bare = join(root, 'remote.git');
-  const repo = { id: 'fixture', name: 'Fixture', localPath: source, repoUrl: 'https://github.com/fixture/widget-app', baseBranch: 'main',
-    testCommand: `"${process.execPath}" --test suite.mjs`, sonarProjectKey: 'fixture-app', maxOpenPrs: 3 };
-  await mkdir(source);
-  await engineerGit(source, 'init', '-b', 'main');
+  const repo = { id: repoId, name: 'Fixture', localPath: source, repoUrl: 'https://github.com/fixture/widget-app', baseBranch: 'main',
+    testCommand: `"${process.execPath}" ${options.suiteOutput ? '' : '--test '}suite.mjs`, sonarProjectKey: 'fixture-app', maxOpenPrs: 3 };
+  await mkdir(source, { recursive: true });
+  await engineerGit(source, 'init', '-b', 'main', ...(options.emptyGitTemplate ? ['--template='] : []));
   await engineerGit(source, 'init', '--bare', bare);
   await engineerGit(source, 'remote', 'add', 'origin', bare);
   await engineerGit(source, 'config', 'user.name', 'Fixture');
   await engineerGit(source, 'config', 'user.email', 'fixture@example.invalid');
   await writeFile(join(source, '.gitignore'), 'node_modules/\n');
   await writeFile(join(source, 'package.json'), JSON.stringify({ dependencies: { widget: '1.0.0' }, scripts: { test: 'node --test suite.mjs' } }));
-  await writeFile(join(source, 'app.mjs'), `export const value = '${mode === 'clean' ? 'fixed' : 'original'}';\n`);
-  await writeFile(join(source, 'suite.mjs'), `import { test } from 'node:test';
+  if (options.silentRegression) await writeFile(join(source, 'app.mjs'), `import { readFileSync } from 'node:fs';
+export const value = JSON.parse(readFileSync(new URL('./package.json', import.meta.url))).dependencies.widget === '2.0.0' ? 'regressed' : 'fixed';
+export const loadWidget = () => import('widget');\n`);
+  else await writeFile(join(source, 'app.mjs'), `export const value = '${mode === 'clean' ? 'fixed' : 'original'}';\nexport const loadWidget = () => import('widget');\n`);
+  const scriptedTap = `import { readFileSync } from 'node:fs';
+const upgrade = JSON.parse(readFileSync('package.json')).dependencies.widget === '2.0.0';
+console.log('TAP version 13\\n# total: ' + (${options.suiteOutput === 'application'} && upgrade ? 43 : 42)
+  + '\\nok 1 - fixture\\n1..1\\n# tests 1\\n# pass 1\\n# fail 0\\n# cancelled 0\\n# skipped 0\\n# todo 0\\n# duration_ms ' + (upgrade ? 2 : 1));`;
+  await writeFile(join(source, 'suite.mjs'), options.suiteOutput ? scriptedTap : `import { test } from 'node:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { value } from './app.mjs';
 test('behavior', () => {
   console.log(${JSON.stringify(markers[0])});
   if (!existsSync('node_modules/baseline-ready')) throw new Error('Pinned fixture must be installed');
   const upgrade = JSON.parse(readFileSync('package.json')).dependencies.widget === '2.0.0';
-  if (${mode === 'baseline-fail'} || (upgrade && value !== 'fixed')) throw new Error(${JSON.stringify(secrets.join(' '))});
+  if (${mode === 'baseline-fail'} || (${!options.silentRegression} && upgrade && value !== 'fixed')) throw new Error(${JSON.stringify(secrets.join(' '))});
 });`);
+  await writeFixtureLock(source, '1.0.0');
   await engineerGit(source, 'add', '--all');
   await engineerGit(source, 'commit', '-m', 'baseline');
   const baseRef = (await engineerGit(source, 'rev-parse', 'HEAD')).trim();
@@ -95,17 +123,22 @@ test('behavior', () => {
   const sonarClient = { getPullRequestAnalysis: vi.fn(async () => ({ pullRequestKey: '7', branch: 'upgrade', commitSha: options.gate === 'STALE' ? baseRef : await head(),
     analysisDate: date, qualityGateStatus: gate } as const)), getQualityGateDetails: vi.fn(async () => ({ status: gate as 'OK' | 'ERROR', conditions: [] })),
     getProjectIssues: vi.fn(async () => []) } satisfies NonNullable<UpgradePipelineInput['sonarClient']>;
-  const plan = { idempotencyKey: candidate.idempotencyKey, affectedFiles: [], sonarRiskNotes: [],
+  const plan = { idempotencyKey: candidate.idempotencyKey, affectedFiles: mode === 'repair' ? ['app.mjs'] : [], sonarRiskNotes: [],
     breakingChanges: options.probe ? ['Preserve behavior'] : [], shouldDefer: mode === 'defer', deferReason: mode === 'defer' ? secrets[0] : null };
   const omegaRunner = vi.fn<OmegaPromptRunner>().mockResolvedValueOnce({ content: JSON.stringify(plan),
     usage: { inputTokens: 7, outputTokens: 3, totalTokens: 12 } });
   if (options.probe) omegaRunner.mockResolvedValueOnce({ content: JSON.stringify({ fileExtension: '.test.mjs', testCaseNames: ['remains stable'],
-    code: "import { test } from 'node:test';\nimport { equal } from 'node:assert/strict';\nimport { value } from '../../app.mjs';\ntest('remains stable', () => equal(typeof value, 'string'));\n" }) });
-  omegaRunner.mockResolvedValue({ content: JSON.stringify(mode === 'install-fail' || mode === 'repair-fail'
-    ? { rootCauseCategory: 'REPAIR_EXHAUSTED', recommendation: 'DEFER_UPGRADE', conciseReason: secrets.join(' ') } : approved) });
+    code: "import { test } from 'node:test';\nimport { equal } from 'node:assert/strict';\nimport { value } from '../../app.mjs';\ntest('remains stable', () => equal(" + (options.silentRegression ? "value, 'fixed'" : "typeof value, 'string'") + "));\n" }) });
+  omegaRunner.mockImplementation(async (_agent, prompt) => ({ content: JSON.stringify(mode === 'install-fail' || mode === 'repair-fail'
+    ? { rootCauseCategory: 'REPAIR_EXHAUSTED', recommendation: 'DEFER_UPGRADE', conciseReason: secrets.join(' ') }
+    : { ...approved, verdict: { ...approved.verdict, evidence: [options.probe
+      ? reviewerCitation(prompt, mode === 'repair' ? 'REPAIRED_UPGRADE' : 'RAW_UPGRADE')
+      : (mode === 'repair' ? 'REPAIRED_UPGRADE' : 'RAW_UPGRADE') + ': CLEAN_UPGRADE; existing suite passed; no locked probe was run',
+    ...approved.verdict.evidence] } }) }));
   let checkout: string | undefined;
   const installer = vi.fn<NonNullable<UpgradePipelineInput['installer']>>(async cwd => {
     checkout = cwd;
+    if (mode !== 'install-fail') await writeFixtureLock(cwd, '2.0.0');
     return mode === 'install-fail' ? { ...ok, exitCode: 17, stderr: `${markers[2]} ${secrets.join(' ')}` } : ok;
   });
   const tirionExecutor = vi.fn<TirionExecutor>(async (_command, _args, run) => {
@@ -137,11 +170,38 @@ async function assertNoRawState(root: string, output: unknown) {
   for (const marker of [...secrets, ...markers]) expect(serialized).not.toContain(marker);
 }
 
+function permissionDenied(stopped: boolean) {
+  return { ...ok, exitCode: 1, stdout: JSON.stringify({ schema_version: 1, exit_code: 1, exit_classification: 'permission_fail',
+    detail: [...secrets, ...markers].join(' ') }), ...(stopped ? { safeToReplay: true as const } : {}) };
+}
+
 async function worktrees(input: UpgradePipelineInput) {
   return (await engineerGit(input.repo.localPath, 'worktree', 'list', '--porcelain')).split('\n').filter(line => line.startsWith('worktree '));
 }
 
 describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
+  it('resumes a legacy checkpoint in its original descriptive checkout', async () => {
+    const { input, github, omegaRunner } = await fixture(root, 'defer');
+    const repo = parseTargetRepoConfig(input.repo, 'repo');
+    const candidate = parseUpgradeCandidate(input.candidate, 'candidate');
+    const source = await realpath(repo.localPath);
+    const parent = input.worktreeRoot!;
+    const id = JSON.stringify([input.runId, candidate.idempotencyKey]);
+    // Fixture for the original persisted binding and WORKTREE_STARTED payload, not the new layout.
+    const owner = sha256(JSON.stringify([id, repo, source, candidate, input.baseRef, input.maxRetries, false,
+      true, parent, WIP_CAP, null, null, input.polling?.timeoutMs, input.polling?.pollIntervalMs, null]));
+    const legacy = await acquirePinnedWorktree({ repo, candidate, worktreeRoot: join(parent, sha256(id)), baseRef: input.baseRef, owner });
+    const receipts = await upgradeReceipts(input.runtime, [source, legacy.worktreePath], id, owner, secrets);
+    await receipts.write('WORKTREE_STARTED', {});
+    await receipts.write('WORKTREE_READY', { branch: legacy.branchName, fingerprint: await checkoutFingerprint(legacy.worktreePath),
+      startedAt: new Date().toISOString() });
+    expect(await runUpgradePipeline({ ...input, publishPr: false, keepWorktreeOnExit: true })).toMatchObject({ status: 'DEFERRED' });
+    expect(input.baselineInstaller).toHaveBeenCalledExactlyOnceWith(legacy.worktreePath);
+    expect(omegaRunner).toHaveBeenCalledOnce();
+    expect(github.fetchImpl).not.toHaveBeenCalled();
+    expect(await readdir(parent)).toEqual([sha256(id)]);
+  });
+
   let root: string;
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'nightshift stage 4b '));
@@ -159,7 +219,8 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
     let elapsed = 0;
     const result = await runUpgradePipeline({ ...input, now: () => Date.parse(date) + elapsed,
       afterPhase: phase => { if (phase === 'ANALYST_COMPLETED') elapsed = 250; } });
-    expect(result).toMatchObject({ status: 'PROMOTED_READY', attemptsUsed, probeDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+    const verificationBoundaries = (await stateContents(join(root, 'state'))).match(/"boundary":"(?:MATERIALIZE|INSTALL|VERIFY|PROBE|UNKNOWN)"/g);
+    expect(result, `Clean verification boundaries: ${verificationBoundaries?.join(', ') ?? 'none'}`).toMatchObject({ status: 'PROMOTED_READY', attemptsUsed, probeDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
       sonar: { status: 'OK', analyzedHeadSha: result.headSha, matchesExpectedHead: true }, review: { decision: 'APPROVE' } });
     expect(github.counts).toEqual({ create: 1, promote: 1 });
     expect(gitOps.push).toHaveBeenCalledOnce();
@@ -173,6 +234,78 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
     expect(report).toMatchObject({ durationMs: result.durationMs, tokenUsage: result.tokenUsage });
     expect(report).toMatchObject({ status: 'PROMOTED_READY', prUrl: 'https://github.com/fixture/widget-app/pull/7', attemptsUsed });
     await assertNoRawState(root, [result, report]);
+  });
+
+  it.each([
+    ['timing', 'CLEAN_UPGRADE', 'RUNNER_NOISE'],
+    ['application', 'DEFERRED_UNEXPLAINED_OUTPUT', 'UNEXPLAINED_SUITE_OUTPUT'],
+  ] as const)('gates repair and publication on resolved suite output: %s', async (suiteOutput, status, category) => {
+    const { input, github, tirionExecutor, gitOps } = await fixture(root, 'clean', { suiteOutput });
+    const result = await runUpgradePipeline({ ...input, publishPr: suiteOutput !== 'timing' });
+    expect(result).toMatchObject({ status, attemptsUsed: 0, engineeringDiagnostics: { raw: {
+      category, suite: 'passed', suiteCount: 1, probe: 'not-run', probeSkipReason: 'no-testable-breaking-changes',
+    } } });
+    expect(tirionExecutor).not.toHaveBeenCalled();
+    if (suiteOutput === 'application') {
+      expect(gitOps.push).not.toHaveBeenCalled();
+      expect(github.counts).toEqual({ create: 0, promote: 0 });
+    }
+  });
+
+  it('restores a permission failure and continues the shift after isolating empty metadata directories', async () => {
+    const first = await fixture(root, 'repair', { emptyGitTemplate: true });
+    const second = await fixture(join(root, 'next'), 'clean', { repoId: 'healthy' });
+    first.tirionExecutor.mockImplementation(async (_command, _args, { cwd }) => {
+      const before = await checkoutFingerprint(cwd);
+      const hooks = resolve(cwd, (await engineerGit(cwd, 'rev-parse', '--git-path', 'hooks')).trim());
+      await Promise.all([mkdir(join(cwd, '.agents')), mkdir(join(cwd, '.tirion')), mkdir(hooks)]);
+      expect(await checkoutFingerprint(cwd)).toBe(before);
+      return permissionDenied(true);
+    });
+    const runId = 'c8dec036-373e-401b-ae0f-a93d21080f6a';
+    const runsRoot = join(root, 'runs');
+    const candidate = { ...first.input.candidate, priorityScore: 100 };
+    await expect(runUpgradePipeline({ ...first.input, candidate, runId: `${runId}-1`, publishPr: false,
+      afterPhase: phase => { if (phase === 'ENGINEER_COMPLETED') throw new Error('interrupted after durable permission receipt'); },
+    })).rejects.toThrow('worktree retained');
+    first.input.runtime = await runtimeAt(root);
+    const shift = await runShiftPass({ cwd: root, runsRoot, localOnly: true, maxRetries: 1, repos: [first.input.repo, second.input.repo],
+      discover: async repo => [repo.id === 'fixture' ? candidate : second.input.candidate],
+      pipelineOptions: async (_state, item) => item.repoKey === 'fixture' ? first.input : second.input,
+    }, runId);
+    expect(shift.state).toMatchObject({ status: 'COMPLETED', queue: [
+      { status: 'FAILED', outcome: 'REPAIR_SETUP_ISOLATED' }, { status: 'COMPLETED', outcome: 'CLEAN_UPGRADE' },
+    ] });
+    expect(first.tirionExecutor).toHaveBeenCalledOnce();
+    expect(second.installer).toHaveBeenCalledOnce();
+    expect(first.gitOps.push).not.toHaveBeenCalled();
+    expect(await worktrees(first.input)).toHaveLength(1);
+    const artifacts = await generateShiftReport({ runsRoot, runId, outside: [], offlineTestEvidence: true });
+    const report = JSON.parse(await readFile(artifacts.json.path, 'utf8'));
+    expect(report.upgrades).toContainEqual(expect.objectContaining({ status: 'REPAIR_SETUP_ISOLATED', engineeringDiagnostics: {
+      baselineCount: 1, raw: expect.objectContaining({ category: 'SUITE_FAILED', probe: 'not-run' }),
+      repairs: [{ exitCode: 1, kind: 'exit', transport: 'permission-denied', transportAttempts: 1, boundary: 'repair-transport' }],
+    } }));
+    expect(await readFile(artifacts.html.path, 'utf8')).toContain('permission-denied');
+    await assertNoRawState(root, report);
+  });
+
+  it.each(['unconfirmed-writer', 'metadata-content', 'dependency-drift'] as const)('requires recovery after permission denial with %s', async kind => {
+    const { input, tirionExecutor, gitOps } = await fixture(root, 'repair');
+    tirionExecutor.mockImplementation(async (_command, _args, { cwd }) => {
+      if (kind === 'metadata-content') {
+        await mkdir(join(cwd, '.tirion'));
+        await writeFile(join(cwd, '.tirion', 'settings.json'), '{}');
+      }
+      if (kind === 'dependency-drift') await writeFile(join(cwd, 'node_modules', 'baseline-ready'), 'changed');
+      return permissionDenied(kind !== 'unconfirmed-writer');
+    });
+    const options = { ...input, publishPr: false };
+    for (let run = 0; run < 2; run++) expect(await runUpgradePipeline(options)).toMatchObject({ status: 'RECOVERY_REQUIRED',
+      engineeringDiagnostics: { repairs: [expect.objectContaining({ transport: 'permission-denied', transportAttempts: 1 })] } });
+    expect(tirionExecutor).toHaveBeenCalledOnce();
+    expect(gitOps.push).not.toHaveBeenCalled();
+    expect(await worktrees(input)).toHaveLength(2);
   });
 
   it('defers and checks exact cross-run memory before acquiring a worktree', async () => {
@@ -263,10 +396,27 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
     expect(await runUpgradePipeline({ ...input, runtime: await runtimeAt(root) })).toEqual(resumed);
   });
 
+  it('does not reset a persisted candidate deadline when resuming after operator shutdown', async () => {
+    const { input, installer, omegaRunner } = await fixture(root);
+    let now = 1_800_000_000_000;
+    const signal = new AbortController();
+    const common = { ...input, publishPr: false, candidateClock: () => now };
+    const paused = await runUpgradePipeline({ ...common, signal: signal.signal, candidateBudgetMs: 50,
+      afterPhase: async phase => { if (phase === 'WORKTREE_READY') signal.abort(); } });
+    expect(paused.status).toBe('OPERATOR_SHUTDOWN');
+    expect(await worktrees(input)).toHaveLength(2);
+    now += 51;
+    const resumed = await runUpgradePipeline({ ...common, runtime: await runtimeAt(root), candidateBudgetMs: 5000 });
+    expect(resumed.status).toBe('CANDIDATE_TIMEOUT');
+    expect(await worktrees(input)).toHaveLength(1);
+    expect(installer).not.toHaveBeenCalled();
+    expect(omegaRunner).not.toHaveBeenCalled();
+  });
+
   it('reconciles an existing draft after interruption and requires a fresh exact-head gate', async () => {
     const { input, github, installer, omegaRunner, sonarClient } = await fixture(root);
     sonarClient.getQualityGateDetails.mockRejectedValueOnce(new Error('temporary offline Sonar failure'));
-    expect(await runUpgradePipeline(input)).toMatchObject({ status: 'LIFECYCLE_FAILED' });
+    expect(await runUpgradePipeline(input)).toMatchObject({ status: 'KEPT_DRAFT_REMOTE_READ_FAILED' });
     expect(github.counts).toEqual({ create: 1, promote: 0 });
     expect(await worktrees(input)).toHaveLength(2);
     expect(await runUpgradePipeline({ ...input, runtime: await runtimeAt(root) })).toMatchObject({ status: 'PROMOTED_READY' });
@@ -288,6 +438,60 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
     expect(await worktrees(input)).toHaveLength(2);
   });
 
+  it.each(['RETRY_WITH_HINT', 'ESCALATE_HUMAN'] as const)('uses independent retry diagnosis: %s', async recommendation => {
+    const { input, omegaRunner, tirionExecutor, github } = await fixture(root, 'repair', { probe: true });
+    const normalRepair = tirionExecutor.getMockImplementation()!;
+    tirionExecutor.mockImplementationOnce(async () => ({ exitCode: 0, stdout: '', stderr: '', timedOut: false, durationMs: 1 }));
+    omegaRunner.mockImplementation(async (_agent, prompt) => {
+      const evidence = JSON.parse(prompt) as { failureCodes?: string[] };
+      if (!evidence.failureCodes?.includes('VERIFIED_REPAIR_FAILED')) {
+        return { content: JSON.stringify({ ...approved, decision: 'REJECT', verdict: { ...approved.verdict,
+          evidence: [reviewerCitation(prompt, 'REPAIRED_UPGRADE'), ...approved.verdict.evidence] } }) };
+      }
+      return { content: JSON.stringify({ rootCauseCategory: 'BREAKING_API', recommendation,
+        conciseReason: 'The existing behavior still fails.', actionableHint: 'Use the replacement widget API.', }) };
+    });
+    tirionExecutor.mockImplementation(async (command, args, options) => {
+      expect(options.stdin).toContain('Use the replacement widget API.');
+      expect(options.stdin).toContain('BREAKING_API');
+      return normalRepair(command, args, options);
+    });
+    const result = await runUpgradePipeline({ ...input, maxRetries: 2 });
+    const stopped = recommendation === 'ESCALATE_HUMAN';
+    expect(result).toMatchObject(stopped ? { status: 'REPAIR_FAILED', attemptsUsed: 1 } : {
+      status: 'KEPT_DRAFT_REVIEW_REJECTED', attemptsUsed: 2,
+      stages: { repaired: { classification: 'CLEAN_UPGRADE' } },
+      review: { decision: 'REJECT', llmInvoked: true, deterministicGatePassed: true },
+    });
+    if (stopped) expect(result.diagnosis?.recommendation).toBe('ESCALATE_HUMAN');
+    expect(tirionExecutor).toHaveBeenCalledTimes(stopped ? 1 : 2);
+    expect(omegaRunner.mock.calls.filter(([, prompt]) => prompt.includes('"VERIFIED_REPAIR_FAILED"'))).toHaveLength(1);
+    expect(omegaRunner).toHaveBeenCalledTimes(stopped ? 3 : 4);
+    expect(omegaRunner.mock.calls.map(([agent, prompt], index) => {
+      if (index < 2) return 'instructions' in agent && agent.instructions;
+      return 'instructions' in agent && String(agent.instructions).includes('Schema correction') ? 'correction'
+        : prompt.includes('"VERIFIED_REPAIR_FAILED"') ? 'retry diagnosis' : 'final review';
+    }).slice(2)).toEqual(stopped ? ['retry diagnosis'] : ['retry diagnosis', 'final review']);
+    expect(github.counts).toEqual({ create: stopped ? 0 : 1, promote: 0 });
+  });
+
+  it('blocks publication when the verified repair depends on modified node_modules', async () => {
+    const { input, tirionExecutor, github, gitOps } = await fixture(root, 'repair', { probe: true });
+    tirionExecutor.mockImplementation(async (_command, _args, options) => {
+      await writeFile(join(options.cwd, 'node_modules', 'engineer-only'), 'not installed from lockfile');
+      await writeFile(join(options.cwd, 'app.mjs'), `import { readFileSync } from 'node:fs';
+readFileSync(new URL('./node_modules/engineer-only', import.meta.url));
+export const value = 'fixed';`);
+      return ok;
+    });
+    const result = await runUpgradePipeline(input);
+    expect(result.stages?.repaired?.classification).toBe('CLEAN_UPGRADE');
+    expect(result.status).not.toBe('PROMOTED_READY');
+    expect((await stateContents(join(root, 'state'))).includes('"boundary":"VERIFY"')).toBe(true);
+    expect(gitOps.push).not.toHaveBeenCalled();
+    expect(github.counts).toEqual({ create: 0, promote: 0 });
+  });
+
   it('can resume a pushed upgrade when PR capacity becomes available', async () => {
     const { input, github, installer, gitOps } = await fixture(root);
     github.occupy(true);
@@ -296,6 +500,60 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
     expect(await worktrees(input)).toHaveLength(2);
     github.occupy(false);
     expect(await runUpgradePipeline(capped)).toMatchObject({ status: 'PROMOTED_READY' });
+    expect(installer).toHaveBeenCalledOnce();
+    expect(gitOps.push).toHaveBeenCalledOnce();
+    expect(github.counts).toEqual({ create: 1, promote: 1 });
+  });
+
+  it('reports a silent regression from persisted pipeline and shift evidence', async () => {
+    const { input, github } = await fixture(root, 'repair', { probe: true, silentRegression: true });
+    const runsRoot = join(root, 'runs');
+    const shift = await runShiftPass({ cwd: root, repos: [input.repo], runsRoot,
+      discover: async () => [input.candidate], pipelineOptions: async () => input });
+    expect(shift.state.queue[0]?.outcome).toBe('PROMOTED_READY');
+    expect(github.counts).toEqual({ create: 1, promote: 1 });
+    const artifacts = await generateShiftReport({ runsRoot, runId: shift.runId, outside: [], offlineTestEvidence: true });
+    const report = JSON.parse(await readFile(artifacts.json.path, 'utf8'));
+    expect(report).toMatchObject({ metrics: { silentRegressions: 1, repaired: 1, ready: 1 }, upgrades: [{
+      behavioralEvidence: { original: { suite: 'passed', probe: 'passed' }, raw: { suite: 'passed', probe: 'failed' },
+        repaired: { suite: 'passed', probe: 'passed' }, probeDetectedChange: true, probeIntegrity: 'verified' },
+      evidence: { cleanInstall: 'Passed on verified head' }, readyForReview: true,
+    }] });
+    const entry = report.upgrades[0];
+    expect(entry.behavioralEvidence.cleanInstall).toMatchObject({ head: entry.headSha, probeDigest: entry.probeDigest, tree: expect.stringMatching(/^[a-f0-9]{40}$/) });
+    expect(entry.sonarGate).toMatchObject({ status: 'OK', analyzedHeadSha: entry.headSha, matchesExpectedHead: true });
+    const html = await readFile(artifacts.html.path, 'utf8');
+    expect(html).toContain('Offline test evidence');
+    expect(html).toContain('Silent regression · probe detected a change');
+    await assertNoRawState(root, report);
+    if (process.env.NIGHTSHIFT_WRITE_OFFLINE_REPORT === '1') {
+      const path = join(process.cwd(), '.artifacts', 'report-integration');
+      await mkdir(path, { recursive: true });
+      await writeFile(join(path, 'morning-report.html'), html);
+    }
+  });
+
+  it('carries a capacity-limited pipeline across overnight passes without reengineering', async () => {
+    const { input, github, installer, gitOps } = await fixture(root);
+    github.occupy(true);
+    let elapsed = 0;
+    const pipelineIds: string[] = [];
+    const result = await runOvernightShift({ cwd: root, repos: [input.repo], wipCap: 1,
+      durationMs: 2000, intervalMs: 1000, marginMs: 0, monotonicNow: () => elapsed,
+      discover: async () => [input.candidate], pipelineOptions: async (_state, item) => {
+        pipelineIds.push(item.pipelineRunId);
+        return input;
+      }, sleep: async ms => {
+        if (!elapsed) {
+          expect(await worktrees(input)).toHaveLength(2);
+          expect(github.counts).toEqual({ create: 0, promote: 0 });
+          github.occupy(false);
+        }
+        elapsed += ms;
+      } });
+    expect(result.reason).toBe('DEADLINE');
+    expect(pipelineIds).toHaveLength(2);
+    expect(new Set(pipelineIds).size).toBe(1);
     expect(installer).toHaveBeenCalledOnce();
     expect(gitOps.push).toHaveBeenCalledOnce();
     expect(github.counts).toEqual({ create: 1, promote: 1 });

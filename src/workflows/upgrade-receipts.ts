@@ -11,6 +11,7 @@ import { assertStateContainsNoCredentials, checkStoreFiles } from '../integratio
 export const upgradePhases = ['WORKTREE_READY', 'BASELINE_PREPARED', 'ANALYST_COMPLETED', 'ENGINEERING_STARTED', 'ENGINEER_COMPLETED', 'PUBLICATION_STARTED',
   'PR_LIFECYCLE_COMPLETED', 'DIAGNOSIS_COMPLETED', 'PIPELINE_FINALIZED'] as const;
 export type UpgradePhase = (typeof upgradePhases)[number];
+type ReceiptPhase = UpgradePhase | 'CANDIDATE_DEADLINE' | 'WORKTREE_STARTED' | 'WORKTREE_ACQUISITION_FAILED' | 'BASELINE_PREPARATION_STARTED' | 'BASELINE_PREPARATION_STOPPED' | 'ANALYST_STARTED' | `RETRY_DIAGNOSIS-${number}`;
 export class UpgradeRecoveryRequired extends Error {
   constructor() { super('Upgrade state cannot be safely recovered'); }
 }
@@ -24,13 +25,13 @@ export async function upgradeReceipts(runtime: OmegaRuntime, roots: readonly str
   const check = () => checkStoreFiles(checkpoint, [`${checkpoint}.checkpoints.jsonl`, `${checkpoint}.${process.pid}.tmp`]);
   const { app, checkpointer } = runtime;
   const id = sha256(identity);
-  const thread = (phase: UpgradePhase) => `nightshift-upgrade-${id}-${phase}`;
-  const usageByPhase = new Map<UpgradePhase, ReturnType<typeof parseTokenUsage>>();
+  const thread = (phase: ReceiptPhase) => `nightshift-upgrade-${id}-${phase}`;
+  const usageByPhase = new Map<ReceiptPhase, ReturnType<typeof parseTokenUsage>>();
   let pendingUsage: ReturnType<typeof parseTokenUsage> = null;
   function tokenUsage() {
     return [...usageByPhase.values(), pendingUsage].reduce((total, usage) => addTokenUsage(total, usage), null);
   }
-  async function read(phase: UpgradePhase) {
+  async function read(phase: ReceiptPhase) {
     await check();
     const head = await app.getWorkflowState(thread(phase), { checkpointer });
     if (!head) return undefined;
@@ -42,7 +43,7 @@ export async function upgradeReceipts(runtime: OmegaRuntime, roots: readonly str
     usageByPhase.set(phase, parseTokenUsage(data.tokenUsage));
     return data;
   }
-  async function write(phase: UpgradePhase, data: JsonObject) {
+  async function write(phase: ReceiptPhase, data: JsonObject) {
     await check();
     if (pendingUsage) data = { ...data, tokenUsage: { ...pendingUsage } };
     const json = JSON.stringify(data);
@@ -55,7 +56,7 @@ export async function upgradeReceipts(runtime: OmegaRuntime, roots: readonly str
     const completed = await app.runWorkflow(workflow, {}, { checkpointer, threadId: thread(phase) });
     if (completed.status !== 'succeeded' || !await read(phase)) throw new UpgradeRecoveryRequired();
     pendingUsage = null;
-    await afterPhase?.(phase);
+    for (const publicPhase of upgradePhases) if (phase === publicPhase) await afterPhase?.(publicPhase);
   }
   async function lock<T>(work: () => Promise<T>): Promise<T> {
     await check();

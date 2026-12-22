@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { MAX_RETRIES, parseMigrationPlan, parseProbeManifest, parseStageExperimentResult, parseTargetRepoConfig,
   parseUpgradeCandidate } from '../contracts/schemas.js';
 import type { MigrationPlan, StageExperimentResult, TargetRepoConfig, UpgradeCandidate } from '../contracts/schemas.js';
+import { parseTestCommand } from '../engine/stage-command.js';
 import { extractExecutedTestCount } from '../engine/anti-cheat.js';
 import { normalizeOutput } from '../engine/normalizer.js';
 import type { AntiCheatReport, AntiCheatViolationCode } from '../engine/anti-cheat.js';
@@ -13,15 +14,20 @@ import type { BaselineExperiment } from '../engine/stage-runner.js';
 import type { SonarIssue } from '../integrations/sonarqube-client.js';
 import { isPackageName, upgradeDifference } from '../engine/upgrade-identity.js';
 import { isCommit, isSafeRelativePath } from './analyst-safety.js';
-import { auditUpgrade, assertInitialCheckout, authorizeWorktree, checkoutFingerprint, effectiveLockfile, fatalReport, hasRepairChanges, probeIntact, reject } from './engineer-audit.js';
+import { auditUpgrade, assertInitialCheckout, authorizeWorktree, checkoutFingerprint, effectiveLockfile, engineerGit, fatalReport, hasRepairChanges, probeIntact, reject } from './engineer-audit.js';
 import type { AuditContext, NpmLockfile } from './engineer-audit.js';
 import { buildRegressionRepairPrompt, buildSonarRepairPrompt } from './engineer-prompts.js';
 import type { SonarFailingCondition } from './engineer-prompts.js';
 import { analystEvidenceNormalizer } from './migration-analyst.js';
 import type { BehavioralProbeResult } from './migration-analyst.js';
 import { hasTirionSonarBinding, repairRedactor, runTirionRepair } from './tirion-runner.js';
-import type { TirionExecutor } from './tirion-runner.js';
+import type { TirionExecutor, TirionRepairResult } from './tirion-runner.js';
+import type { UpgradeStageResult } from '../engine/stage-runner.js';
+import type { EngineeringDiagnostics, RepairDiagnostics, StageDiagnostics } from '../engine/verification-diagnostics.js';
+import { ProcessTerminationUnconfirmed } from '../engine/process-tree.js';
 import { installedDependencyFingerprint } from './repair-execution-inputs.js';
+
+import { candidateBudget } from '../execution-budget.js';
 
 export interface EngineeringInput {
   worktreePath: string;
@@ -44,7 +50,15 @@ export interface EngineeringInput {
   redactEvidence?: (text: string) => string;
 }
 
+export interface RetryAdvice {
+  rootCauseCategory: string;
+  recommendation: 'RETRY_WITH_HINT' | 'DEFER_UPGRADE' | 'ESCALATE_HUMAN';
+  conciseReason: string;
+  actionableHint?: string;
+}
+
 export interface MigrationEngineeringInput extends EngineeringInput {
+  diagnoseRetry?: (attempt: number, raw: StageExperimentResult, repaired: StageExperimentResult, codes: readonly string[]) => Promise<RetryAdvice>;
   installer?: Installer;
   /** Revalidate the independently stored archive immediately before rollback. */
   verifyRecoveryArchive?: () => Promise<void>;
@@ -63,7 +77,8 @@ export interface SonarGateRepairInput extends EngineeringInput {
 }
 
 export type EngineerStatus = 'CLEAN_UPGRADE' | 'INSTALL_FAIL' | 'REPAIRED' | 'REPAIR_FAILED' | 'SONAR_REPAIRED'
-  | 'SONAR_REPAIR_FAILED' | 'CHEAT_ABORT' | 'INVALID_INPUT' | 'SETUP_FAILED' | 'CHECKPOINT_FAILED' | 'RECOVERY_REQUIRED';
+  | 'SONAR_REPAIR_FAILED' | 'CHEAT_ABORT' | 'INVALID_INPUT' | 'SETUP_FAILED' | 'CHECKPOINT_FAILED' | 'RECOVERY_REQUIRED'
+  | 'DEFERRED_UNEXPLAINED_OUTPUT' | 'REPAIR_SETUP_ISOLATED';
 type FailureReason = 'BUDGET_EXHAUSTED' | 'RAW_AUDIT_FAILED' | 'EXECUTION_SETUP' | 'WORKTREE_SETUP'
   | 'CHECKPOINT_UNAVAILABLE' | 'MUTATION_UNCERTAIN' | 'INVALID_HANDOFF';
 
@@ -81,6 +96,8 @@ export interface EngineeringResult {
   failureReason?: FailureReason | undefined;
   /** Sonar repair verifies only local behavior. The exact PR head needs fresh cloud analysis. */
   cloudGateVerified?: false;
+  diagnostics?: EngineeringDiagnostics;
+  unchangedSetupDependencies?: string;
 }
 
 export interface EngineerObservation {
@@ -92,13 +109,17 @@ export interface EngineerObservation {
   stage?: StageExperimentResult | undefined;
   audit?: AntiCheatReport | undefined;
   invoked?: boolean;
+  diagnostics?: StageDiagnostics | undefined;
+  repairDiagnostics?: RepairDiagnostics | undefined;
+  /** Only a completed journal step may promote this to an isolated failure. */
+  unchangedSetupDependencies?: string | undefined;
   lockfile?: NpmLockfile | undefined;
   failureReason?: FailureReason | undefined;
 }
 export type EngineerPhase = 'stage-b' | 'regression' | 'sonar';
 export type EngineerStep = (phase: EngineerPhase, attempt: number,
-  execute: (onSpawn?: (pid: number) => Promise<void>, beforeVerification?: () => Promise<void>,
-    beforeSpawn?: () => Promise<void>) => Promise<EngineerObservation>) => Promise<EngineerObservation>;
+  execute: (onSpawn?: NonNullable<import('../engine/process-runner.js').ProcessOptions['onSpawn']>,
+    beforeVerification?: (editVerified?: boolean) => Promise<void>, beforeSpawn?: () => Promise<void>, resumeVerification?: boolean) => Promise<EngineerObservation>) => Promise<EngineerObservation>;
 
 export class EngineerCheckpointError extends Error {
   constructor(readonly recoveryRequired = false) { super('Engineering progress could not be safely restored'); }
@@ -124,7 +145,7 @@ export function validateEngineerInput(input: EngineeringInput, sonar?: SonarGate
 function validateBaseline(baseline: BaselineExperiment, repo: TargetRepoConfig, redact: Context['redact']): void {
   const original = parseStageExperimentResult(baseline.result);
   if (original.stage !== 'ORIGINAL' || original.classification !== 'BASELINE_PASS' || !original.existingTestsPassed
-    || !original.probeTestsPassed || baseline.testCommand !== repo.testCommand || baselineExecutionIncomplete(baseline)
+    || (baseline.probeCommandArgs && !original.probeTestsPassed) || baseline.testCommand !== repo.testCommand || baselineExecutionIncomplete(baseline)
     || typeof baseline.normalizedOutput !== 'string' || redact(repo.testCommand) !== repo.testCommand) throw new Error();
 }
 
@@ -170,7 +191,10 @@ async function prepare(input: EngineeringInput, validated: ReturnType<typeof val
   const baseline: BaselineExperiment = evidence ? { ...input.baseline, normalizedOutput: evidence.normalizedOutput, normalizeEvidence: normalize }
     : { ...input.baseline, normalizedOutput: redact(input.baseline.normalizedOutput), normalizeEvidence: input.baseline.normalizeEvidence
       ? normalize : (text, root) => normalizeLegacy(text, root, redact) };
-  return { ...worktree, candidate, probe, repo, plan, redact, input, baseline,
+  const tracked = new Set((await engineerGit(worktree.cwd, 'ls-tree', '-r', '--name-only', '-z', worktree.pinned)).split('\0'));
+  const allowedRepairFiles = new Set(plan.affectedFiles.filter(path => isSafeRelativePath(path) && tracked.has(path)));
+  const configuredVerificationFiles = new Set(parseTestCommand(repo.testCommand).map(path => path.replace(/^\.\//, '')).filter(path => tracked.has(path)));
+  return { ...worktree, candidate, probe, repo, plan, redact, input, baseline, allowedRepairFiles, configuredVerificationFiles,
     baselineCount: evidence ? suiteCount(evidence) : baseline.existingTestCount ?? extractExecutedTestCount(storedSuite(baseline.normalizedOutput)) };
 }
 
@@ -182,29 +206,30 @@ function safeStage(stage: StageExperimentResult, context: Context): StageExperim
   return { ...stage, normalizedDiffSummary: context.redact(stage.normalizedDiffSummary).slice(0, 4000) };
 }
 
-function clean(stage: StageExperimentResult): boolean {
-  return stage.classification === 'CLEAN_UPGRADE' && stage.existingTestsPassed && stage.probeTestsPassed;
+function clean(stage: UpgradeStageResult, locked: boolean): boolean {
+  return stage.classification === 'CLEAN_UPGRADE' && stage.existingTestsPassed && (!locked || stage.probeTestsPassed);
 }
 
 function suiteCount(evidence?: { suiteStdout?: string | undefined; suiteStderr?: string | undefined }): number | null {
   return extractExecutedTestCount(evidence?.suiteStdout ?? '') ?? extractExecutedTestCount(evidence?.suiteStderr ?? '');
 }
 
-function countFrom(stage: StageExperimentResult): number | null {
+function countFrom(stage: UpgradeStageResult): number | null {
   return suiteCount(readUpgradeEvidence(stage));
 }
 
-function rawStatus(stage: StageExperimentResult, report: AntiCheatReport, maxRetries: number): EngineerObservation['status'] {
+function rawStatus(stage: UpgradeStageResult, report: AntiCheatReport, maxRetries: number, locked: boolean): EngineerObservation['status'] {
   if (fatalReport(report)) return 'CHEAT_ABORT';
-  if (stage.classification === 'INSTALL_FAIL') return 'INSTALL_FAIL';
   if (readUpgradeEvidence(stage)?.executionIncomplete) return 'SETUP_FAILED';
+  if (stage.classification === 'INSTALL_FAIL') return 'INSTALL_FAIL';
   if (!report.passed) return 'REPAIR_FAILED';
-  if (clean(stage)) return 'CLEAN_UPGRADE';
+  if (stage.classification === 'UNEXPLAINED_SUITE_OUTPUT') return 'DEFERRED_UNEXPLAINED_OUTPUT';
+  if (clean(stage, locked)) return 'CLEAN_UPGRADE';
   return maxRetries ? 'CONTINUE' : 'REPAIR_FAILED';
 }
 
 async function rawUpgrade(context: Context, installer: Installer | undefined,
-  collect: (text: string) => void): Promise<EngineerObservation> {
+  collect: (text: string) => void, contain: boolean | import('../engine/stage-command.js').VerificationProcess): Promise<EngineerObservation> {
   const started = performance.now();
   const observation = (status: EngineerObservation['status'], extra: Partial<EngineerObservation> = {}): EngineerObservation =>
     ({ status, durationMs: performance.now() - started, ...extra });
@@ -220,18 +245,19 @@ async function rawUpgrade(context: Context, installer: Installer | undefined,
     if (!preflight.passed) { rejectedPreflight = preflight; return false; }
     await boundary.pin();
     return true;
-  }, boundary.check);
-  const report = await auditUpgrade(context, true, clean(stage) ? countFrom(stage) : undefined);
+  }, boundary.check, contain);
+  const report = await auditUpgrade(context, true, stage.existingTestsPassed ? countFrom(stage) : undefined);
   if (rejectedPreflight) {
     report.passed = false;
     report.violations.unshift(...rejectedPreflight.violations.filter(({ code }) => !report.violations.some((item) => item.code === code)));
   }
   await boundary.finish(report);
-  const status = rawStatus(stage, report, input.maxRetries);
+  const status = rawStatus(stage, report, input.maxRetries, !!probe);
   collect(context.redact(readUpgradeEvidence(stage)?.normalizedOutput ?? '').slice(0, 2000));
   const failureReason = status === 'SETUP_FAILED' ? 'EXECUTION_SETUP'
     : status === 'REPAIR_FAILED' ? report.passed ? 'BUDGET_EXHAUSTED' : 'RAW_AUDIT_FAILED' : undefined;
-  return { ...observation(status, { stage: safeStage(stage, context), audit: report, failureReason, lockfile: context.requiredLockfile }),
+  return { ...observation(status, { stage: stage.classification === 'UNEXPLAINED_SUITE_OUTPUT' ? undefined : safeStage(stage, context),
+    diagnostics: readUpgradeEvidence(stage)?.diagnostics, audit: report, failureReason, lockfile: context.requiredLockfile }),
     ...(status === 'CLEAN_UPGRADE' ? { candidateTestCount: countFrom(stage) } : {}) };
 }
 
@@ -272,54 +298,84 @@ async function invokeRepair(context: Context, prompt: string, onInvoke: () => vo
     await installedDependencyFingerprint(cwd) === dependencies;
   const sleep = input.transportSleep ?? delay;
   onInvoke();
+  let transportAttempts = 0;
   for (const pause of [5000, 15000, undefined]) {
     await beforeSpawn?.();
-    const result = await runTirionRepair({ ...input, worktreePath: cwd, prompt, ...(onSpawn ? { onSpawn } : {}) });
+    transportAttempts++;
+    let result: TirionRepairResult;
+    try { result = await runTirionRepair({ ...input, worktreePath: cwd, prompt, ...(onSpawn ? { onSpawn } : {}) }); }
+    catch (error) {
+      if (!(error instanceof ProcessTerminationUnconfirmed)) throw error;
+      const repairDiagnostics: RepairDiagnostics = { exitCode: null, kind: 'unconfirmed', transportAttempts, boundary: 'repair-transport' };
+      return { audit: before, invoked: true, uncertain: true, repairDiagnostics };
+    }
+    const repairDiagnostics: RepairDiagnostics = { exitCode: result.exitCode, kind: result.kind, transportAttempts,
+      boundary: result.kind === 'launch-failed' ? 'repair-launch' : 'repair-transport',
+      ...(result.transportFailure ? { transport: result.transportFailure } : {}) };
     const retryable = result.transportFailure !== 'permission-denied' &&
       (result.kind === 'native-timeout' || result.kind === 'signal' || result.exitCode === 75 || result.transportFailure === 'connection-lost');
     const transient = retryable && result.safeToReplay === true;
     const uncertain = result.kind === 'uncertain-exit' || (retryable && !transient);
-    if (uncertain) return { audit: before, invoked: true, uncertain };
+    if (uncertain) return { audit: before, invoked: true, uncertain, repairDiagnostics };
     const audit = await auditUpgrade(context);
-    if (fatalReport(audit) || !transient) return { result, audit, invoked: true };
-    if (!await unchanged()) return { audit, invoked: true, uncertain: true };
-    if (pause === undefined) return { result, audit, invoked: true, exhausted: true };
+    if (result.transportFailure === 'permission-denied') {
+      if (!result.writerStopped || !audit.passed || !await unchanged() || !await probeIntact(cwd, probe)) {
+        return { audit, invoked: true, uncertain: true, repairDiagnostics };
+      }
+      return { result, audit, invoked: true, repairDiagnostics, unchangedSetupDependencies: dependencies };
+    }
+    if (fatalReport(audit) || !transient) return { result, audit, invoked: true, repairDiagnostics };
+    if (!await unchanged()) return { audit, invoked: true, uncertain: true, repairDiagnostics };
+    if (pause === undefined) return { result, audit, invoked: true, exhausted: true, repairDiagnostics };
     await sleep(pause);
-    if (!await unchanged()) return { audit, invoked: true, uncertain: true };
+    if (!await unchanged()) return { audit, invoked: true, uncertain: true, repairDiagnostics };
   }
   throw new Error('Invalid transport retry state');
 }
 
 async function verifyAttempt(context: Context, prompt: string, success: EngineerStatus,
-  exhausted: EngineerStatus, last: boolean, onInvoke: () => void, onSpawn?: (pid: number) => Promise<void>, beforeVerification?: () => Promise<void>,
-  beforeSpawn?: () => Promise<void>): Promise<EngineerObservation> {
+  exhausted: EngineerStatus, last: boolean, onInvoke: () => void, onSpawn?: NonNullable<import('../engine/process-runner.js').ProcessOptions['onSpawn']>,
+  beforeVerification?: (editVerified?: boolean) => Promise<void>, beforeSpawn?: () => Promise<void>, resumeVerification = false): Promise<EngineerObservation> {
   const started = performance.now();
   let invoked = false;
+  let repairDiagnostics: RepairDiagnostics | undefined;
+  let diagnostics: StageDiagnostics | undefined;
   const finish = (status: EngineerObservation['status'], audit: AntiCheatReport,
     stage?: StageExperimentResult, failureReason?: FailureReason): EngineerObservation =>
-    ({ status, audit, stage, failureReason, invoked, durationMs: performance.now() - started });
+    ({ status, audit, stage, failureReason, invoked, durationMs: performance.now() - started, repairDiagnostics, diagnostics });
   const retry = last ? exhausted : 'CONTINUE';
   const failure = last ? 'BUDGET_EXHAUSTED' : undefined;
   const { cwd, baseline, repo } = context;
-  const execution = await invokeRepair(context, prompt, () => { invoked = true; onInvoke(); }, onSpawn, beforeSpawn);
-  const { result: process, audit: after } = execution;
+  const execution = resumeVerification ? undefined : await invokeRepair(context, prompt, () => { invoked = true; onInvoke(); }, onSpawn, beforeSpawn);
+  const process = execution?.result;
+  const after = execution?.audit ?? await auditUpgrade(context);
+  if (resumeVerification) { invoked = true; onInvoke(); }
+  repairDiagnostics = execution?.repairDiagnostics;
+  if (execution?.uncertain) return finish('RECOVERY_REQUIRED', after, undefined, 'MUTATION_UNCERTAIN');
   if (fatalReport(after)) return finish('CHEAT_ABORT', after);
-  if (execution.uncertain || !process) return finish('RECOVERY_REQUIRED', after, undefined, 'MUTATION_UNCERTAIN');
-  if (execution.exhausted || process.transportFailure === 'permission-denied' || process.exitCode === null || process.exitCode === 2 || process.exitCode === 3 || process.exitCode === 75) {
-    return finish('SETUP_FAILED', after, undefined, 'EXECUTION_SETUP');
+  if (!resumeVerification) {
+    if (!process) return finish('RECOVERY_REQUIRED', after, undefined, 'MUTATION_UNCERTAIN');
+    if (execution?.exhausted || process.transportFailure === 'permission-denied' || process.exitCode === null || process.exitCode === 2 || process.exitCode === 3 || process.exitCode === 75) {
+      return { ...finish('SETUP_FAILED', after, undefined, 'EXECUTION_SETUP'), unchangedSetupDependencies: execution?.unchangedSetupDependencies };
+    }
   }
   if (!after.passed) return finish(retry, after, undefined, failure);
   const boundary = verificationBoundary(context);
   await boundary.pin();
-  await beforeVerification?.();
-  const stage = await runStageC(cwd, repo, baseline, baseline.probeCommandArgs, boundary.check);
+  const editVerified = resumeVerification || process?.exitCode === 0;
+  await beforeVerification?.(editVerified);
+  const contain = onSpawn ? { onSpawn, ...(beforeSpawn ? { beforeSpawn } : {}) } : Boolean(candidateBudget.getStore());
+  const stage = await runStageC(cwd, repo, baseline, baseline.probeCommandArgs, boundary.check, contain);
   const candidateTestCount = countFrom(stage);
   const report = await auditUpgrade(context, false, candidateTestCount);
   await boundary.finish(report);
-  const safe = safeStage(stage, context);
+  diagnostics = readUpgradeEvidence(stage)?.diagnostics;
+  if (repairDiagnostics) repairDiagnostics = { ...repairDiagnostics, boundary: 'repair-verification' };
+  const safe = stage.classification === 'UNEXPLAINED_SUITE_OUTPUT' ? undefined : safeStage(stage, context);
   if (fatalReport(report)) return finish('CHEAT_ABORT', report, safe);
   if (readUpgradeEvidence(stage)?.executionIncomplete) return finish('SETUP_FAILED', report, safe, 'EXECUTION_SETUP');
-  const locallyVerified = process.exitCode === 0 && clean(stage) && report.passed;
+  if (stage.classification === 'UNEXPLAINED_SUITE_OUTPUT' && report.passed) return finish('DEFERRED_UNEXPLAINED_OUTPUT', report);
+  const locallyVerified = editVerified && clean(stage, !!context.probe) && report.passed;
   if (locallyVerified && (success !== 'SONAR_REPAIRED' || await hasRepairChanges(context))) return { ...finish(success, report, safe), candidateTestCount };
   return finish(retry, report, safe, failure);
 }
@@ -340,23 +396,26 @@ interface LoopOptions {
   phase: 'regression' | 'sonar';
   used: number;
   step: EngineerStep;
-  prompt: (previous?: EngineerObservation, lastStage?: StageExperimentResult) => string;
+  prompt: (previous?: EngineerObservation, lastStage?: StageExperimentResult, advice?: RetryAdvice, attempt?: number) => string;
+  diagnose?: (attempt: number, previous: EngineerObservation) => Promise<RetryAdvice | undefined>;
 }
 
-async function repairLoop(context: Context, { phase, used, step, prompt }: LoopOptions): Promise<EngineeringResult> {
+async function repairLoop(context: Context, { phase, used, step, prompt, diagnose }: LoopOptions): Promise<EngineeringResult> {
   const sonar = phase === 'sonar';
   const success = sonar ? 'SONAR_REPAIRED' : 'REPAIRED';
   const exhausted = sonar ? 'SONAR_REPAIR_FAILED' : 'REPAIR_FAILED';
   let previous: EngineerObservation | undefined;
   let lastStageCResult: StageExperimentResult | undefined;
   let attempts = 0;
+  const repairs: RepairDiagnostics[] = [];
+  let repairStage: StageDiagnostics | undefined;
   let bindingChecked = false;
   try {
     for (let number = used + 1; number <= context.input.maxRetries; number++) {
       let invoked = false;
       let observed: EngineerObservation | undefined;
       try {
-        observed = await step(phase, number, async (onSpawn, beforeVerification, beforeSpawn) => {
+        observed = await step(phase, number, async (onSpawn, beforeVerification, beforeSpawn, resumeVerification) => {
           if (sonar && number === used + 1) {
             const preflight = await auditUpgrade(context);
             if (fatalReport(preflight)) return { status: 'CHEAT_ABORT', audit: preflight, durationMs: 0 };
@@ -366,26 +425,36 @@ async function repairLoop(context: Context, { phase, used, step, prompt }: LoopO
             try { await assertInitialCheckout(context.cwd, context.head, context.probe); }
             catch { return { status: 'SETUP_FAILED', failureReason: 'WORKTREE_SETUP', durationMs: 0 }; }
           }
-          if (!bindingChecked && !context.input.executor) {
+          if (!resumeVerification && !bindingChecked && !context.input.executor) {
             if (!await hasTirionSonarBinding(context.cwd, context.input.sonarServerName)) {
-              return { status: 'SETUP_FAILED', failureReason: 'EXECUTION_SETUP', durationMs: 0 };
+              return { status: 'SETUP_FAILED', failureReason: 'EXECUTION_SETUP', durationMs: 0,
+                repairDiagnostics: { exitCode: null, kind: 'launch-failed', transportAttempts: 0, boundary: 'repair-launch' } };
             }
             bindingChecked = true;
           }
-          return verifyAttempt(context, prompt(previous, lastStageCResult), success, exhausted, number === context.input.maxRetries,
-            () => { invoked = true; }, onSpawn, beforeVerification, beforeSpawn);
+          const advice = previous ? await diagnose?.(number - 1, previous) : undefined;
+          if (advice && advice.recommendation !== 'RETRY_WITH_HINT') {
+            return { status: exhausted, stage: previous?.stage, audit: previous?.audit, durationMs: 0 };
+          }
+          return verifyAttempt(context, prompt(previous, lastStageCResult, advice, number), success, exhausted, number === context.input.maxRetries,
+            () => { invoked = true; }, onSpawn, beforeVerification, beforeSpawn, resumeVerification);
         });
       } finally {
         if (invoked || observed?.invoked) attempts++;
       }
       previous = observed;
+      if (previous.repairDiagnostics) repairs.push(previous.repairDiagnostics);
+      repairStage = previous.diagnostics ?? repairStage;
       lastStageCResult = previous.stage ?? lastStageCResult;
       if (previous.status !== 'CONTINUE') return { status: previous.status, attempts, stageCResult: previous.stage,
         lastStageCResult, antiCheatReport: previous.audit, lastAntiCheatReport: previous.audit, failureReason: previous.failureReason,
+        diagnostics: { repairs, ...(repairStage ? { repaired: repairStage } : {}), ...(sonar ? { sonarRepair: true } : {}) },
+        ...(previous.unchangedSetupDependencies ? { unchangedSetupDependencies: previous.unchangedSetupDependencies } : {}),
         candidateTestCount: previous.candidateTestCount, ...(previous.checkoutBinding ? { checkoutBinding: previous.checkoutBinding } : {}) };
     }
   } catch (error) {
-    return { ...failure(error, attempts > 0), attempts, lastStageCResult, lastAntiCheatReport: previous?.audit };
+    return { ...failure(error, attempts > 0), attempts, lastStageCResult, lastAntiCheatReport: previous?.audit,
+      diagnostics: { repairs, ...(repairStage ? { repaired: repairStage } : {}), ...(sonar ? { sonarRepair: true } : {}) } };
   }
   return { status: exhausted, attempts, lastStageCResult, lastAntiCheatReport: previous?.audit, failureReason: 'BUDGET_EXHAUSTED' };
 }
@@ -400,27 +469,32 @@ export async function runMigrationEngineering(input: MigrationEngineeringInput, 
   try {
     const context = await prepare(input, validated);
     let diagnostics = '';
-    const raw = await step('stage-b', 0, (onSpawn, beforeVerification) => {
+    const raw = await step('stage-b', 0, (onSpawn, beforeVerification, beforeSpawn) => {
       mutated = true;
       const install: Installer = async path => {
         const result = await (input.installer ?? installRawDependencies)(path, onSpawn);
         await beforeVerification?.();
         return result;
       };
-      return rawUpgrade(context, install, text => { diagnostics = text; });
+      return rawUpgrade(context, install, text => { diagnostics = text; },
+        onSpawn ? { onSpawn, ...(beforeSpawn ? { beforeSpawn } : {}) } : Boolean(candidateBudget.getStore()));
     });
     const stageBResult = raw.stage;
-    if (raw.status !== 'CONTINUE') return { status: raw.status, attempts: 0, stageBResult,
+    const evidence = { baselineCount: context.baselineCount ?? null, ...(raw.diagnostics ? { raw: raw.diagnostics } : {}) };
+    if (raw.status !== 'CONTINUE') return { status: raw.status, attempts: 0, stageBResult, diagnostics: evidence,
       antiCheatReport: raw.audit, lastAntiCheatReport: raw.audit, failureReason: raw.failureReason, candidateTestCount: raw.candidateTestCount,
       ...(raw.checkoutBinding ? { checkoutBinding: raw.checkoutBinding } : {}) };
     if (!stageBResult) throw new EngineerCheckpointError();
     context.requiredLockfile = raw.lockfile;
-    const repaired = await repairLoop(context, { phase: 'regression', used: 0, step, prompt: (prior, lastStage) => buildRegressionRepairPrompt({
+    const repaired = await repairLoop(context, { phase: 'regression', used: 0, step,
+      diagnose: async (attempt, previous) => previous.stage ? input.diagnoseRetry?.(attempt, stageBResult, previous.stage, codes(previous.audit)) : undefined,
+      prompt: (prior, lastStage, advice, attempt) => buildRegressionRepairPrompt({
+      advice, attempt, expectedBehavior: context.baseline.result.normalizedDiffSummary,
       candidate: context.candidate, plan: { breakingChanges: context.plan.breakingChanges.slice(0, 12).map(context.redact),
         affectedFiles: context.plan.affectedFiles.slice(0, 20).map(context.redact) }, stageB: stageBResult,
       diagnostics, priorDiagnostics: lastStage?.normalizedDiffSummary ?? '', violationCodes: codes(prior?.audit), redactEvidence: context.redact,
     }) });
-    return { ...repaired, stageBResult, lastAntiCheatReport: repaired.lastAntiCheatReport ?? raw.audit };
+    return { ...repaired, diagnostics: { ...evidence, ...repaired.diagnostics }, stageBResult, lastAntiCheatReport: repaired.lastAntiCheatReport ?? raw.audit };
   } catch (error) { return { ...failure(error, mutated), attempts: 0 }; }
 }
 
@@ -432,7 +506,7 @@ export async function runSonarGateRepairLoop(input: SonarGateRepairInput, step: 
     const context = await prepare(input, validated, input.draftHead);
     context.requiredLockfile = input.requiredLockfile;
     if (!await probeIntact(context.cwd, context.probe)) return { status: 'CHEAT_ABORT', attempts: 0, antiCheatReport: badProbe(), cloudGateVerified: false };
-    const repaired = await repairLoop(context, { phase: 'sonar', used: input.attemptsUsed, step, prompt: () => buildSonarRepairPrompt({ ...input, redactEvidence: context.redact }) });
+    const repaired = await repairLoop(context, { phase: 'sonar', used: input.attemptsUsed, step, prompt: (_prior, _stage, _advice, attempt) => buildSonarRepairPrompt({ ...input, analysisHead: input.draftHead, attempt, redactEvidence: context.redact }) });
     return { ...repaired, cloudGateVerified: false };
   } catch (error) { return { ...failure(error, false), attempts: 0, cloudGateVerified: false }; }
 }

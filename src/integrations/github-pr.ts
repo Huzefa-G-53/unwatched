@@ -1,3 +1,4 @@
+import { requireSafeTls } from '../config/tls-policy.js';
 import { credentialRedactor } from '../agents/analyst-safety.js';
 import type { MigrationPlan, ProbeManifest, StageExperimentResult, UpgradeCandidate } from '../contracts/schemas.js';
 import { BRANCH_PREFIX } from '../engine/upgrade-identity.js';
@@ -61,16 +62,31 @@ function parsePr(raw: unknown, target: GitHubRepository, redact: (text: string) 
 }
 function publicPr({ body: _body, sameRepository: _sameRepository, ...pr }: LocatedPr): GitHubPullRequest { return pr; }
 
+import { candidateBudget, candidateCheckpoint, combineSignals } from '../execution-budget.js';
+import { remoteReadAttempt, retryRead, transientHttpRead } from './remote-read.js';
+
 export function createGitHubPrClient({ token, fetchImpl = fetch }: { token: string; fetchImpl?: typeof fetch }) {
   const redact = credentialRedactor([token]);
   async function request(path: string, method = 'GET', payload?: object): Promise<unknown> {
-    try {
-      const response = await fetchImpl(new URL(path, endpoint), { method, redirect: 'error', signal: AbortSignal.timeout(15_000),
+    requireSafeTls();
+    const message = 'GitHub PR request failed';
+    const send = async (signal: AbortSignal) => {
+      signal.throwIfAborted();
+      const response = await fetchImpl(new URL(path, endpoint), { method, redirect: 'error', signal,
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
           ...(payload ? { 'Content-Type': 'application/json' } : {}) }, ...(payload ? { body: JSON.stringify(payload) } : {}) });
-      if (!response.ok) throw new Error('HTTP failure');
-      return await readBoundedJson(response);
-    } catch { throw new Error('GitHub PR request failed'); }
+      if (!response.ok) {
+        const transient = method === 'GET' ? transientHttpRead(response, message) : undefined;
+        void response.body?.cancel().catch(() => undefined);
+        throw transient ?? new Error(message);
+      }
+      return readBoundedJson(response);
+    };
+    try {
+      if (method === 'GET') return await retryRead(() => remoteReadAttempt(send, 15_000, message));
+      candidateCheckpoint();
+      return await send(combineSignals(AbortSignal.timeout(15_000), candidateBudget.getStore()?.signal)!);
+    } catch { throw new Error(message); }
   }
   async function list(target: GitHubRepository, head?: string): Promise<LocatedPr[]> {
     const pulls = repoPath(target);
@@ -157,7 +173,7 @@ export function buildMigrationPrBody(input: {
   return [identity, '', `Upgrade **${clean(candidate.packageName)}** from ${clean(candidate.currentVersion)} to ${clean(candidate.targetVersion)}.`, '',
     '### Breaking changes', ...(migrationPlan.breakingChanges.length ? migrationPlan.breakingChanges.slice(0, 10).map((change) => `- ${clean(change)}`) : ['- None identified in the migration plan.']), '',
     '### Verification', ...input.stages.map(({ stage, classification, existingTestsPassed, probeTestsPassed }) =>
-      `- ${stage}: ${classification}; suite ${existingTestsPassed ? 'passed' : 'not passed'}, probe check ${probeTestsPassed ? 'passed' : 'not passed'}.`),
+      `- ${stage}: ${classification}; suite ${existingTestsPassed ? 'passed' : 'not passed'}, probe ${!input.probeManifest ? 'not run' : probeTestsPassed ? 'passed' : 'not passed'}.`),
     ...(input.probeManifest ? [`- Locked probe SHA-256: ${input.probeManifest.probeSha256}`] : []),
     `- Anti-cheat: ${input.antiCheatPassed ? 'passed' : 'not passed'}.`, `- SonarQube PR gate: ${input.sonarStatus ?? 'pending'}.`,
     `- Independent review: ${input.reviewStatus ?? 'pending'}.`,

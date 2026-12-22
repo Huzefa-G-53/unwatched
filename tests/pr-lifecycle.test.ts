@@ -1,7 +1,9 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { reviewerCitation } from './fixtures/reviewer-evidence.js';
+import type { PassingUpgradeStage } from './fixtures/reviewer-evidence.js';
 import { sha256 } from '../src/agents/analyst-safety.js';
 import { runCommand } from '../src/engine/process-runner.js';
 import { ProcessTerminationUnconfirmed } from '../src/engine/process-tree.js';
@@ -9,12 +11,14 @@ import { engineerGit } from '../src/agents/engineer-audit.js';
 import { runStageA } from '../src/engine/stage-runner.js';
 import { BRANCH_PREFIX, upgradeKey } from '../src/engine/upgrade-identity.js';
 import { createGitHubPrClient } from '../src/integrations/github-pr.js';
-import { createOmegaRuntime } from '../src/integrations/omega-runtime.js';
+import { createOmegaRuntime, getOmegaCheckpointFile } from '../src/integrations/omega-runtime.js';
 import type { OmegaPromptRunner } from '../src/integrations/omega-runtime.js';
 import { createSonarQubeClient } from '../src/integrations/sonarqube-client.js';
 import { pollSonarPullRequestGate } from '../src/integrations/sonarqube-pr-poller.js';
 import { defaultLifecycleGit, readRemoteHead } from '../src/workflows/pr-lifecycle-git.js';
-import { lifecycleJournal } from '../src/workflows/pr-lifecycle-journal.js';
+import { checkoutMutationLeasePath, lifecycleJournal } from '../src/workflows/pr-lifecycle-journal.js';
+import { verifyCleanCommit } from '../src/workflows/clean-verification.js';
+import { createLockedProbeManifest } from '../src/engine/probe-lock.js';
 import { runPrLifecycleWorkflow } from '../src/workflows/pr-lifecycle.js';
 import type { PrLifecycleInput } from '../src/workflows/pr-lifecycle.js';
 
@@ -27,7 +31,12 @@ const projectKey = 'fixture-app';
 const date = '2026-01-01T01:02:03Z';
 const condition = { status: 'ERROR', metricKey: 'new_coverage', comparator: 'LT', actualValue: '49', errorThreshold: '80' };
 const response = (data: unknown) => Response.json(data);
-const approved = JSON.stringify({ decision: 'APPROVE', verdict: { classification: 'NOISE_FALSE_POSITIVE', confidence: 0.95, evidence: [], repairGuidance: null, deferReason: null }, findings: [] });
+const approved = { decision: 'APPROVE', verdict: { classification: 'NOISE_FALSE_POSITIVE', confidence: 0.95, evidence: [], repairGuidance: null, deferReason: null }, findings: [] };
+
+function approvalRunner(stage: PassingUpgradeStage): OmegaPromptRunner {
+  return async (_agent, prompt) => ({ content: JSON.stringify({ ...approved,
+    verdict: { ...approved.verdict, evidence: [reviewerCitation(prompt, stage)] } }) });
+}
 
 function clock(timeoutMs = 50, pollIntervalMs = 5) {
   let tick = 0;
@@ -119,7 +128,11 @@ async function fixture(root: string) {
   await engineerGit(source, 'init', '--bare', bare);
   await engineerGit(source, 'remote', 'add', 'origin', bare);
   const install = (version: string) => JSON.stringify({ dependencies: { widget: version } });
+  const lock = (version: string) => JSON.stringify({ lockfileVersion: 3, packages: {
+    '': { dependencies: { widget: version } }, 'node_modules/widget': { version },
+  } });
   await writeFile(join(source, 'package.json'), install('1.0.0'));
+  await writeFile(join(source, 'package-lock.json'), lock('1.0.0'));
   await writeFile(join(source, 'app.mjs'), 'export const answer = 42;\n');
   await writeFile(join(source, 'suite.mjs'), 'import { answer } from "./app.mjs"; if (answer !== 42) process.exit(1); console.log("Tests: 3 passed");\n');
   const baseRef = await commit(source);
@@ -130,16 +143,18 @@ async function fixture(root: string) {
     testCommand: `"${process.execPath}" suite.mjs`, sonarProjectKey: projectKey, maxOpenPrs: 3 };
   const baseline = await runStageA(worktreePath, repo);
   await writeFile(join(worktreePath, 'package.json'), install('2.0.0'));
+  await writeFile(join(worktreePath, 'package-lock.json'), lock('2.0.0'));
   const initial = await commit(worktreePath);
   const runtime = await createOmegaRuntime({ omegaStateDir: join(root, 'state'), nightshiftLlmApiKey: 'fixture-omega-token',
     nightshiftLlmBaseUrl: 'https://example.invalid/v1', nightshiftLlmModel: 'offline' });
   const head = async () => await readRemoteHead(worktreePath, branch) ?? initial;
   const github = githubMock(head, branch);
   const sonar = sonarMock(head);
-  const omegaRunner = vi.fn<OmegaPromptRunner>().mockResolvedValue({ content: approved });
+  const omegaRunner = vi.fn<OmegaPromptRunner>(approvalRunner('RAW_UPGRADE'));
   const push = vi.fn(async (cwd: string, ref: string, sha: string) => { await engineerGit(cwd, 'push', 'origin', `${sha}:refs/heads/${ref}`); });
   const input: PrLifecycleInput = {
     runtime, repo, worktreePath, baseRef, baseline, maxRetries: 1, baselineTestCount: 3, candidateTestCount: 3,
+    cleanInstaller: async () => ({ exitCode: 0, timedOut: false, stdout: '', stderr: '', durationMs: 0 }),
     candidate: { repoId: repo.id, idempotencyKey, packageName: 'widget', currentVersion: '1.0.0', targetVersion: '2.0.0',
       semverDiff: 'major', advisoryCount: 0, priorityScore: 1 },
     migrationPlan: { idempotencyKey, shouldDefer: false, deferReason: null, sonarRiskNotes: [], affectedFiles: ['app.mjs'], breakingChanges: [githubToken, sonarToken] },
@@ -159,6 +174,58 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
   let root: string;
   beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'nightshift-pr ')); });
   afterEach(async () => { await rm(root, { recursive: true, maxRetries: 3, retryDelay: 100 }); });
+
+  it('rejects a proposed tree mismatch before installation', async () => {
+    const { input, initial } = await fixture(root);
+    const wrongTree = (await engineerGit(input.worktreePath, 'rev-parse', `${input.baseRef}^{tree}`)).trim();
+    const installer = vi.fn(input.cleanInstaller!);
+    await expect(verifyCleanCommit(input, initial, wrongTree, async () => {}, installer)).rejects.toThrow('MATERIALIZE');
+    expect(installer).not.toHaveBeenCalled();
+  });
+
+  it('blocks a direct lifecycle caller supplying a forged verifier when clean installation fails', async () => {
+    const { input, push, github } = await fixture(root);
+    const cleanInstaller = vi.fn(async () => ({ exitCode: 1, timedOut: false, stdout: '', stderr: '', durationMs: 0 }));
+    const verifyProposedTree = vi.fn(async () => ({ head: input.stageBinding.sha, tree: 'forged', classification: 'CLEAN_UPGRADE', probeSha256: null }));
+    const direct = { ...input, cleanInstaller, verifyProposedTree };
+    expect(await runPrLifecycleWorkflow(direct)).toMatchObject({ status: 'RECOVERY_REQUIRED' });
+    expect(cleanInstaller).toHaveBeenCalledOnce();
+    expect(verifyProposedTree).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+    expect(github.calls.create).toBe(0);
+  });
+
+  it('blocks a tampered archived probe before installation or push', async () => {
+    const { input, push, github } = await fixture(root);
+    const probePath = '.nightshift/probes/verification.test.mjs';
+    await mkdir(join(input.worktreePath, '.nightshift', 'probes'), { recursive: true });
+    await writeFile(join(input.worktreePath, probePath), 'console.log("original behavior");');
+    const probeManifest = await createLockedProbeManifest(input.worktreePath, input.candidate.idempotencyKey, probePath, ['original behavior']);
+    const archive = join(dirname(getOmegaCheckpointFile(input.runtime)!), 'locked-probes');
+    await mkdir(archive, { recursive: true });
+    await writeFile(join(archive, probeManifest.probeSha256), 'tampered behavior');
+    const install = vi.fn(input.cleanInstaller!);
+    const probeInput = { ...input, cleanInstaller: install, probeManifest,
+      baseline: { ...input.baseline, probeCommandArgs: [process.execPath, probePath] as const },
+      stageBinding: { ...input.stageBinding, probeSha256: probeManifest.probeSha256 } };
+    expect(await runPrLifecycleWorkflow(probeInput)).toMatchObject({ status: 'RECOVERY_REQUIRED' });
+    expect(install).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+    expect(github.calls.create).toBe(0);
+  });
+
+  it('blocks a resumed pushed branch with missing clean verification evidence', async () => {
+    const { input, github, push } = await fixture(root);
+    const live = input.runtime.app.getWorkflowState.bind(input.runtime.app);
+    const lookup = vi.spyOn(input.runtime.app, 'getWorkflowState');
+    try {
+      expect(await runPrLifecycleWorkflow(input)).toMatchObject({ status: 'PROMOTED_READY' });
+      lookup.mockImplementation((thread, ...args) => thread.endsWith('-CLEAN_VERIFIED-0') ? Promise.resolve(undefined) : live(thread, ...args));
+      expect(await runPrLifecycleWorkflow(input)).toMatchObject({ status: 'RECOVERY_REQUIRED' });
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(github.calls).toEqual({ create: 1, promote: 1, rollback: 0 });
+    } finally { lookup.mockRestore(); }
+  });
 
   it('promotes only the exact analyzed and reviewed draft, with bounded redacted metadata', async () => {
     const { input, github, initial, push, omegaRunner } = await fixture(root);
@@ -186,11 +253,44 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
     expect(github.calls).toEqual({ create: 0, promote: 0, rollback: 0 });
   });
 
-  it('classifies a network failure after opening a draft without claiming checkout corruption', async () => {
+  it('reconciles an applied Draft creation after a lost response without creating twice', async () => {
+    const { input, github, push } = await fixture(root);
+    let failLookup = false;
+    const create = vi.fn<typeof input.githubClient.createDraftPullRequest>(async options => {
+      await github.client.createDraftPullRequest(options);
+      failLookup = true;
+      throw new Error(githubToken);
+    });
+    const client = { ...github.client, createDraftPullRequest: create,
+      findOpenPullRequestByHead: async (options: Parameters<typeof github.client.findOpenPullRequestByHead>[0]) => {
+        if (failLookup) { failLookup = false; throw new Error(githubToken); }
+        return github.client.findOpenPullRequestByHead(options);
+      } };
+    expect(await runPrLifecycleWorkflow({ ...input, githubClient: client })).toMatchObject({ status: 'RECOVERY_REQUIRED' });
+    expect(github.calls).toEqual({ create: 1, promote: 0, rollback: 0 });
+    expect(await runPrLifecycleWorkflow({ ...input, githubClient: client })).toMatchObject({ status: 'PROMOTED_READY', pullRequest: { number: 7 } });
+    expect(github.calls).toEqual({ create: 1, promote: 1, rollback: 0 });
+    expect(create).toHaveBeenCalledOnce();
+    expect(push).toHaveBeenCalledOnce();
+  });
+
+  it('isolates exhausted safe reads after Draft creation without replaying or promoting', async () => {
+    const { input, github, sonar, push, omegaRunner } = await fixture(root);
+    const analysis = vi.fn(async () => { throw new TransientRemoteRead('offline Sonar unavailable', 0); });
+    const result = await runPrLifecycleWorkflow({ ...input, sonarClient: { ...sonar.client, getPullRequestAnalysis: analysis } });
+    expect(result).toMatchObject({ status: 'KEPT_DRAFT_REMOTE_READ_FAILED', pullRequest: { draft: true, number: 7 } });
+    expect(analysis).toHaveBeenCalledTimes(2);
+    expect(github.calls).toEqual({ create: 1, promote: 0, rollback: 0 });
+    expect(push).toHaveBeenCalledOnce();
+    expect(omegaRunner).not.toHaveBeenCalled();
+  });
+
+  it('keeps an unconfirmed PR body mutation in recovery', async () => {
     const { input, github } = await fixture(root);
     const githubClient = { ...input.githubClient, updatePullRequestBody: async () => { throw new Error(githubToken); } };
     const result = await runPrLifecycleWorkflow({ ...input, githubClient });
-    expect(result).toMatchObject({ status: 'LIFECYCLE_FAILED', pullRequest: { draft: true, number: 7 } });
+    expect(result).toMatchObject({ status: 'RECOVERY_REQUIRED', pullRequest: { draft: true, number: 7 } });
+    expect(JSON.stringify(result)).not.toContain(githubToken);
     expect(github.calls).toEqual({ create: 1, promote: 0, rollback: 0 });
   });
 
@@ -249,6 +349,23 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
     expect(competing).toHaveBeenCalledOnce();
   });
 
+  it.each([true, false])('reconciles an interrupted promotion without replay (applied: %s)', async applied => {
+    const { input, github, omegaRunner, push } = await fixture(root);
+    const mark = vi.fn<typeof github.client.markPullRequestReadyForReview>(async options => {
+      if (applied) await github.client.markPullRequestReadyForReview(options);
+      throw new Error('Fixture lost the promotion response');
+    });
+    const options = { ...input, githubClient: { ...github.client, markPullRequestReadyForReview: mark } };
+    expect(await runPrLifecycleWorkflow(options)).toMatchObject({ status: 'PROMOTION_STATE_UNCERTAIN' });
+    const resumed = await runPrLifecycleWorkflow(options);
+    expect(resumed.status).toBe(applied ? 'PROMOTED_READY' : 'PROMOTION_STATE_UNCERTAIN');
+    if (applied) expect(resumed).toMatchObject({ reviewResult: { decision: 'APPROVE' }, sonarSnapshot: { status: 'OK' } });
+    expect(github.calls).toEqual({ create: 1, promote: applied ? 1 : 0, rollback: 0 });
+    expect(mark).toHaveBeenCalledTimes(1);
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(omegaRunner).toHaveBeenCalledTimes(1);
+  });
+
   it('rolls a raced promotion back to Draft', async () => {
     const { input, head, branch } = await fixture(root);
     const github = githubMock(head, branch, { drift: true });
@@ -258,30 +375,43 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
 
   it('leaves rejection in Draft and never calls promotion', async () => {
     const { input, github, omegaRunner } = await fixture(root);
-    omegaRunner.mockResolvedValue({ content: approved.replace('APPROVE', 'REJECT') });
+    omegaRunner.mockResolvedValue({ content: JSON.stringify({ ...approved, decision: 'REJECT' }) });
     expect(await runPrLifecycleWorkflow(input)).toMatchObject({ status: 'KEPT_DRAFT_REVIEW_REJECTED' });
     expect(github.bodies.at(-1)).toContain('Independent review: REJECT');
     expect(github.calls.promote).toBe(0);
   });
 
-  it.each(['fix', 'recover-push', 'cheat', 'exhaust'] as const)('handles a Sonar repair attempt: %s', async (mode) => {
-    const { input, initial, head, github, push } = await fixture(root);
+  it.each(['fix', 'recover-push', 'recover-commit', 'cheat', 'exhaust'] as const)('handles a Sonar repair attempt: %s', async (mode) => {
+    const { input, initial, head, github, push, omegaRunner } = await fixture(root);
     const sonar = sonarMock(head, (sha) => sha === initial);
-    const fixes = mode === 'fix' || mode === 'recover-push';
+    const fixes = mode === 'fix' || mode === 'recover-push' || mode === 'recover-commit';
+    if (fixes) omegaRunner.mockImplementation(approvalRunner('REPAIRED_UPGRADE'));
     const run = vi.fn<NonNullable<PrLifecycleInput['tirionExecutor']>>(async (_command, _args, options) => {
       expect(options.stdin).toContain('new_coverage');
+      expect(options.stdin).toContain(`"analysisHead":"${initial}"`);
+      expect(options.stdin).toContain('candidate-attributable');
       expect(options.stdin).not.toContain(sonarToken);
       if (fixes) await writeFile(join(input.worktreePath, 'app.mjs'), '// locally verified repair\nexport const answer = 42;\n');
       if (mode === 'cheat') await writeFile(join(input.worktreePath, '.env'), 'PROTECTED=true\n');
       return { stdout: '', stderr: '', durationMs: 1, timedOut: false, exitCode: 0 };
     });
-    const options = { ...input, sonarClient: sonar.client, tirionExecutor: run };
+    const cleanInstaller = vi.fn(input.cleanInstaller!);
+    const options = { ...input, sonarClient: sonar.client, tirionExecutor: run, cleanInstaller };
     if (mode === 'recover-push') {
       const interrupted = await runPrLifecycleWorkflow({ ...options, gitOps: { ...input.gitOps!, push: async (cwd, branch, sha) => {
-        if (sha !== initial) throw new Error(githubToken);
         await push(cwd, branch, sha);
+        if (sha !== initial) throw new Error(githubToken);
       } } });
       expect(interrupted.status).toBe('RECOVERY_REQUIRED');
+      expect(JSON.stringify(interrupted)).not.toContain(githubToken);
+    }
+    if (mode === 'recover-commit') {
+      const interrupted = await runPrLifecycleWorkflow({ ...options, gitOps: { ...input.gitOps!, commit: async path => {
+        await input.gitOps!.commit(path);
+        throw new Error(githubToken);
+      } } });
+      expect(interrupted.status).toBe('RECOVERY_REQUIRED');
+      expect(push).toHaveBeenCalledOnce();
       expect(JSON.stringify(interrupted)).not.toContain(githubToken);
     }
     const result = await runPrLifecycleWorkflow(options);
@@ -290,6 +420,7 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
     expect(github.calls.promote).toBe(fixes ? 1 : 0);
     expect(push).toHaveBeenCalledTimes(fixes ? 2 : 1);
     expect(run).toHaveBeenCalledTimes(1);
+    expect(cleanInstaller).toHaveBeenCalledTimes(fixes ? 2 : 1);
     if (fixes) expect(result.headSha).not.toBe(initial);
   });
 
@@ -299,6 +430,8 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
     const executor = vi.fn(async () => { throw new ProcessTerminationUnconfirmed(); });
     expect(await runPrLifecycleWorkflow({ ...input, sonarClient: sonar.client, tirionExecutor: executor }))
       .toMatchObject({ status: 'RECOVERY_REQUIRED' });
+    const lease = await checkoutMutationLeasePath(input.worktreePath);
+    expect((await stat(join(lease, 'writer-unconfirmed'))).isFile()).toBe(true);
     const nextGate = vi.fn(async () => null);
     expect(await runPrLifecycleWorkflow({ ...input, tirionExecutor: executor,
       sonarClient: { ...sonar.client, getPullRequestAnalysis: nextGate } })).toMatchObject({ status: 'RECOVERY_REQUIRED' });
@@ -316,7 +449,26 @@ describe('offline PR lifecycle', { timeout: 120_000 }, () => {
   });
 });
 
+import { TransientRemoteRead } from '../src/integrations/remote-read.js';
+
 describe('offline PR client boundaries', () => {
+  it('retries a transient GitHub read but does not retry authorization or writes', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const body = () => new Response('[]', { status: 200 });
+    const client = createGitHubPrClient({ token: githubToken, fetchImpl });
+    for (const transient of [() => Promise.reject(new TypeError('offline connection reset', { cause: { code: 'ECONNRESET' } })),
+      async () => new Response(null, { status: 503 }), async () => new Response(null, { status: 429, headers: { 'Retry-After': '0' } })]) {
+      fetchImpl.mockReset().mockImplementationOnce(transient).mockImplementationOnce(async () => body());
+      expect(await client.listOpenNightShiftPullRequests(target)).toEqual([]);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    }
+    fetchImpl.mockReset().mockResolvedValueOnce(new Response(null, { status: 403 }));
+    await expect(client.listOpenNightShiftPullRequests(target)).rejects.toThrow('GitHub PR request failed');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    fetchImpl.mockReset().mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(client.markPullRequestReadyForReview({ nodeId: 'fixture' })).rejects.toThrow('GitHub PR request failed');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
   it.each([
     [undefined, undefined, 600_000], ['10000', undefined, 10_000], ['1800000', undefined, 1_800_000], ['invalid', 1, 1],
   ] as const)('honors environment %s and explicit deadline %s', async (env, explicit, expected) => {

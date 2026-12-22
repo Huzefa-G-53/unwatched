@@ -1,11 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { addAbortListener } from 'node:events';
+import { boundedRead, candidateBudget, combineSignals } from '../execution-budget.js';
 import { mkdtemp, rmdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { ChatCompletionsCompatibleProvider, createWorkflowCheckpointer } from '@future-agi/omega-core';
 import { FileMemoryStore } from '@future-agi/omega-memory';
 import { createOmega, runAgent } from '@future-agi/omega-sdk';
 import type { AppConfig } from '../config/loader.js';
+import { requireSafeTls } from '../config/tls-policy.js';
 import { httpUrl } from '../contracts/validation.js';
 import { AtomicOmegaToolJournal } from './omega-tool-journal.js';
 import { CheckedOmegaRunStore } from './omega-checkpoints.js';
@@ -18,7 +19,10 @@ const PROVIDER_ID = 'nightshift-llm';
 const LIVE_TIMEOUT_MS = 20_000;
 const LIVE_PROMPT = 'Reply with exactly: OK';
 
-const noRedirectFetch: typeof fetch = (input, init) => fetch(input, { ...init, redirect: 'error' });
+const noRedirectFetch: typeof fetch = async (input, init) => {
+  requireSafeTls();
+  return fetch(input, { ...init, redirect: 'error' });
+};
 
 async function ensureWritable(directory: string): Promise<void> {
   await stateDirectory(directory, true);
@@ -108,21 +112,11 @@ export interface OmegaPromptOptions {
   runner?: OmegaPromptRunner;
 }
 
-async function untilAborted<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
-  signal.throwIfAborted();
-  let listener: ReturnType<typeof addAbortListener> | undefined;
-  const aborted = new Promise<never>((_, reject) => {
-    listener = addAbortListener(signal, () => reject(new Error('Omega prompt timed out or was cancelled')));
-  });
-  try {
-    return await Promise.race([aborted, work()]);
-  } finally {
-    listener?.[Symbol.dispose]();
-  }
-}
-
 export async function runOmegaPrompt(options: OmegaPromptOptions): Promise<string> {
-  const { runtime, name, instructions, prompt, maxTurns, signal, runner = runAgent } = options;
+  const { runtime, name, instructions, prompt, maxTurns, runner = runAgent } = options;
+  const budget = candidateBudget.getStore();
+  budget?.checkpoint();
+  const signal = combineSignals(options.signal, budget?.signal);
   const { provider } = runtime;
   if (!provider) throw new Error('OpenAI-compatible LLM endpoint is not configured');
   const work = () => runner({ name, instructions, model: provider.id, memory: false }, prompt, {
@@ -132,7 +126,9 @@ export async function runOmegaPrompt(options: OmegaPromptOptions): Promise<strin
   });
   let result: Awaited<ReturnType<OmegaPromptRunner>>;
   try {
-    result = signal ? await untilAborted(signal, work) : await work();
+    // The agent has no tools, delegation, or memory. Ignore late provider replies and usage.
+    result = signal ? await boundedRead(signal, work) : await work();
+    budget?.checkpoint();
   } catch {
     throw new Error(signal?.aborted ? 'Omega prompt timed out or was cancelled' : 'Omega prompt failed');
   }

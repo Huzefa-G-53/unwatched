@@ -67,11 +67,14 @@ describe('discovery', () => {
   });
 
   it('uses separate npm argument arrays and passes only sanitized environment values', async () => {
-    const run = vi.fn().mockResolvedValueOnce(outdated).mockResolvedValueOnce(emptyAudit);
+    const run = vi.fn().mockResolvedValueOnce({ ...emptyAudit, stdout: 'true\n' }).mockResolvedValueOnce(outdated).mockResolvedValueOnce(emptyAudit);
     vi.stubEnv('NIGHTSHIFT_LLM_API_KEY', 'synthetic');
     try {
       await expect(discoverDependencies(repo, run)).resolves.toHaveLength(4);
-      expect(run.mock.calls.map(([file, args]) => [file, args])).toEqual([['npm', ['outdated', '--json']], ['npm', ['audit', '--json']]]);
+      expect(run.mock.calls.map(([file, args]) => [file, args])).toEqual([
+        ['npm', ['config', 'get', 'strict-ssl', '--offline', '--logs-max=0', '--no-update-notifier']],
+        ['npm', ['outdated', '--json', '--strict-ssl=true']], ['npm', ['audit', '--json', '--strict-ssl=true']],
+      ]);
       expect(run.mock.calls[0]?.[2]).toMatchObject({ cwd: '.' });
       expect(run.mock.calls[0]?.[2]?.env).not.toHaveProperty('NIGHTSHIFT_LLM_API_KEY');
     } finally {

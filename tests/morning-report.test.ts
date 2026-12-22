@@ -26,7 +26,10 @@ function upgrade(overrides: Partial<UpgradeReportEntry> = {}): UpgradeReportEntr
     stageSummary: { original: 'BASELINE_PASS', rawUpgrade: 'BEHAVIORAL_REGRESSION', repairedUpgrade: 'CLEAN_UPGRADE', normalizedDiffSummary: 'Restored the widget output shape.' },
     antiCheatPassed: true, antiCheatViolations: [],
     sonarGate: { status: 'OK', analyzedHeadSha: head, matchesExpectedHead: true },
-    reviewerSummary: { decision: 'REGRESSION_FIXABLE', canPromoteToReady: true, confidence: 0.9, blockerCount: 0, summary: 'Locked probe passed.' },
+    behavioralEvidence: { original: { suite: 'passed', probe: 'passed' }, raw: { suite: 'passed', probe: 'failed' },
+      repaired: { suite: 'passed', probe: 'passed' }, probeDetectedChange: true, probeIntegrity: 'verified',
+      cleanInstall: { head, tree: 'a'.repeat(40), probeDigest, result: 'passed' } },
+    reviewerSummary: { decision: 'NOISE_FALSE_POSITIVE', canPromoteToReady: true, confidence: 0.9, blockerCount: 0, summary: 'Locked probe passed.' },
     seenCount: 1, firstSeenAt, lastSeenAt: firstSeenAt,
     ...overrides,
   };
@@ -117,24 +120,26 @@ describe('Stage 5 executive morning report', () => {
     const markdown = renderMorningReportMarkdown(input);
     const html = renderMorningReportHtml(input);
     expect(markdown).toContain('**Ready PRs:** 1');
-    expect(markdown).toContain('**Repaired Regressions:** 2');
-    expect(markdown).toContain('**Clean Upgrades:** 1');
-    expect(markdown).toContain('**Needs Human Attention:** 2');
+    expect(markdown).toContain('**Repairs verified:** 2');
+    expect(markdown).toContain('**Local successes:** 1');
+    expect(markdown).toContain('**Needs attention:** 3');
     expect(markdown).toContain('**Deferred:** 1');
-    expect(markdown).toContain('**Cheat Aborts:** 1');
+    expect(markdown).toContain('Aborted by anti');
     expect(markdown).toContain(`SonarQube Gate: **OK · matches PR head** · analyzed ${head.slice(0, 12)} (${head})`);
     expect(html).toContain(`SonarQube Gate: OK · matches PR head · analyzed <code title="${head}">${head.slice(0, 12)}</code>`);
     for (const output of [markdown, html]) {
-      for (const text of ['Ready to Merge', 'Needs Your Attention', 'Suggested Next Steps', 'Deferred / Skipped',
-        'Local results', 'Overnight Shift Log Highlights', prUrl, probeDigest.slice(0, 12), 'Agent 3 verdict',
+      for (const text of ['Ready for Review', 'Needs Your Attention', 'Behavioral regressions', 'SonarQube remediation',
+        'Local results', 'Recovery and reliability', prUrl, probeDigest.slice(0, 12), 'IndependentReviewer verdict',
         'Seen 4 times', firstSeenAt, lastSeenAt, '00:10', '23:00', '22:58', '$1.25 USD', '65%, minimum 80%']) {
         expect(output).toContain(text);
       }
       expect(output.indexOf('22:58')).toBeLessThan(output.lastIndexOf('00:10'));
       expect(output.indexOf('Resumed from')).toBeLessThan(output.indexOf('No new changes.'));
-      expect(output.match(/Blocked on the upstream adapter\./g)).toHaveLength(1);
+      expect(output).toContain('Blocked on the upstream adapter.');
+      expect(output.match(/Seen 4 times/g)).toHaveLength(1);
     }
-    expect(html).toContain('<details><summary>Stage A → B → C proof</summary>');
+    expect(html).toContain('<caption>Stage A → Stage B → Stage C</caption>');
+    expect(html).toContain('<details class="detail" id="upgrade-1">');
     expect(html).toContain('TEST_SUPPRESSION_ADDED (tests/widget.test.ts:12)');
     expect(html).not.toMatch(/<(script|link)\b/i);
   });
@@ -148,7 +153,7 @@ describe('Stage 5 executive morning report', () => {
     const markdown = renderMorningReportMarkdown(input);
     const html = renderMorningReportHtml(input);
     expect(markdown).toContain('**Ready PRs:** 0');
-    expect(markdown).toContain('## Ready to Merge\n\nNo PRs were verified as ready for review.');
+    expect(markdown).toContain('## Ready for Review\n\nNo PRs were verified as ready for review.');
     expect(html).toContain('<dt>Ready PRs</dt><dd>0</dd>');
     expect(html).toContain('Promotion not verified');
     if (sonarGate.analyzedHeadSha) {
@@ -161,11 +166,11 @@ describe('Stage 5 executive morning report', () => {
   it('does not list a promotion when review or anti-cheat disagrees with the published status', () => {
     const input = shift([
       upgrade({ antiCheatPassed: false }),
-      upgrade({ reviewerSummary: { ...noReview, canPromoteToReady: false } }),
+      upgrade({ idempotencyKey: 'review-blocked', reviewerSummary: { ...noReview, canPromoteToReady: false } }),
     ]);
     const html = renderMorningReportHtml(input);
     expect(html).toContain('<dt>Ready PRs</dt><dd>0</dd>');
-    expect(html.match(/Promotion not verified/g)).toHaveLength(2);
+    expect(html.match(/<span class="badge warn">Promotion not verified<\/span>/g)).toHaveLength(2);
   });
 
   it('escapes XSS and Markdown injection, rejects unsafe hrefs, and escapes valid href attributes', () => {
@@ -202,7 +207,7 @@ describe('Stage 5 executive morning report', () => {
     const input = { ...shift(), totalPasses: 0, totalCostUsd: 0, durationMs: null };
     expect(renderMorningReportMarkdown(input)).toContain('Cost: $0 USD');
     const html = renderMorningReportHtml(input);
-    for (const text of ['0 passes completed', 'duration not recorded', 'No deferrals recorded', 'No timeline events recorded']) {
+    for (const text of ['0 passes recorded', 'duration not recorded', 'Nothing flagged for human attention', 'No timeline events recorded']) {
       expect(html).toContain(text);
     }
   });

@@ -4,6 +4,7 @@ import { dirname, join, relative } from 'node:path';
 import { defineWorkflow, toolStep } from '@future-agi/omega-core';
 import type { JsonObject, ToolDefinition } from '@future-agi/omega-core';
 import { parseMigrationPlan, parseProbeManifest, parseStageExperimentResult } from '../contracts/schemas.js';
+import { isMochaProbeCommand } from '../engine/mocha-probe.js';
 import { resolveSafeProbePath, verifyProbeLock } from '../engine/probe-lock.js';
 import { getOmegaCheckpointFile, measureOmegaUsage, omegaUsageObserver, parseTokenUsage } from '../integrations/omega-runtime.js';
 import { baselineEvidenceNormalizer, analystRedactor, generateBehavioralProbe, MigrationAnalystError, runMigrationAnalysis, validateAnalystInputs } from '../agents/migration-analyst.js';
@@ -22,7 +23,9 @@ const PLAN = 'impact-analysis';
 const PROBE = 'behavioral-probe';
 const skipped = ['deferred', 'no-testable-breaking-changes', 'unsupported-runner'] as const;
 
-async function archiveDirectory(options: MigrationAnalystWorkflowOptions): Promise<string> {
+type ProbeArchiveContext = Pick<MigrationAnalystWorkflowOptions, 'runtime' | 'repo' | 'worktreePath'>;
+
+async function archiveDirectory(options: ProbeArchiveContext): Promise<string> {
   const checkpoint = getOmegaCheckpointFile(options.runtime);
   if (!checkpoint || options.runtime.checkpointer.durability !== 'sync') throw new Error();
   const root = await realpath(options.worktreePath);
@@ -39,12 +42,12 @@ async function archiveDirectory(options: MigrationAnalystWorkflowOptions): Promi
   return archive;
 }
 
-export async function verifyArchivedProbe(options: MigrationAnalystWorkflowOptions, manifest: ReturnType<typeof parseProbeManifest>, verifyLive = true): Promise<void> {
+export async function verifyArchivedProbe(options: ProbeArchiveContext, manifest: ReturnType<typeof parseProbeManifest>, verifyLive = true): Promise<void> {
   await readExact(join(await archiveDirectory(options), manifest.probeSha256), manifest.probeSha256);
   if (verifyLive && !(await verifyProbeLock(options.worktreePath, manifest)).valid) throw new Error('Locked probe cannot be verified');
 }
 
-export async function restoreArchivedProbe(options: MigrationAnalystWorkflowOptions, manifest: ReturnType<typeof parseProbeManifest>) {
+export async function restoreArchivedProbe(options: ProbeArchiveContext, manifest: ReturnType<typeof parseProbeManifest>) {
   const probe = parseProbeManifest(manifest, 'archived probe');
   if (!probe.probeFilePath.startsWith('.nightshift/probes/') || !isSafeRelativePath(probe.probeFilePath)) throw new Error('Invalid archived probe path');
   const bytes = await readExact(join(await archiveDirectory(options), probe.probeSha256), probe.probeSha256);
@@ -117,6 +120,7 @@ function probePayload(probe: BehavioralProbeResult): JsonObject {
   if (probe.status === 'skipped') return { ...probe };
   return { status: 'passed', probeManifest: { ...probe.probeManifest }, stageAResult: { ...probe.stageAResult },
     probeCommandArgs: [...probe.probeCommandArgs], normalizedOutput: probe.baseline.normalizedOutput, testCommand: probe.baseline.testCommand,
+    ...(probe.baseline.suiteComparison ? { suiteComparison: { ...probe.baseline.suiteComparison } } : {}),
     ...(probe.baseline.existingTestCount === undefined ? {} : { existingTestCount: probe.baseline.existingTestCount }) };
 }
 
@@ -135,8 +139,14 @@ async function restoreProbe(options: MigrationAnalystWorkflowOptions, archive: s
   await readExact(join(archive, manifest.probeSha256), manifest.probeSha256);
   if (!(await verifyProbeLock(options.worktreePath, manifest)).valid) throw new Error();
   const argv = [args[0], ...args.slice(1)] as const;
+  const suite = object(probe.suiteComparison);
+  const suiteComparison = typeof suite?.exact === 'string' && typeof suite.stable === 'string' &&
+    [suite.exact, suite.stable].every(value => /^[a-f0-9]{64}$/.test(value)) ? { exact: suite.exact, stable: suite.stable } : undefined;
+  if (probe.suiteComparison !== undefined && !suiteComparison) throw new Error();
   return { status: 'passed', probeManifest: manifest, stageAResult: result, probeCommandArgs: argv,
-    baseline: { result, normalizedOutput: probe.normalizedOutput, testCommand: probe.testCommand, probeCommandArgs: argv,
+    baseline: { result, normalizedOutput: probe.normalizedOutput, testCommand: probe.testCommand, probeCommandArgs: argv, probeCaseNames: manifest.testCaseNames,
+      ...(suiteComparison ? { suiteComparison } : {}),
+      ...(isMochaProbeCommand(argv) ? { probeTestCaseNames: manifest.testCaseNames } : {}),
       normalizeEvidence: baselineEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken), options.digestBaseline),
       ...(typeof probe.existingTestCount === 'number' && Number.isSafeInteger(probe.existingTestCount) && probe.existingTestCount >= 0
         ? { existingTestCount: probe.existingTestCount } : {}) } };

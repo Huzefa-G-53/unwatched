@@ -1,4 +1,7 @@
 import type { TokenUsage } from '../integrations/omega-runtime.js';
+import { decodeEngineeringDiagnostics } from '../engine/verification-diagnostics.js';
+import type { EngineeringDiagnostics } from '../engine/verification-diagnostics.js';
+import type { WorktreeFailure } from '../engine/worktree-manager.js';
 import { isCommit } from '../agents/analyst-safety.js';
 import type { DiagnosisResult, IndependentReviewResult } from '../agents/independent-reviewer.js';
 import type { EngineeringResult } from '../agents/migration-engineer.js';
@@ -10,6 +13,12 @@ import type { UpgradeMemoryCheck } from './upgrade-memory.js';
 import { validatedPrUrl } from './upgrade-memory.js';
 
 const quarantineReasons = new Map<string, string>([
+  ['CANDIDATE_TIMEOUT', 'The candidate deadline expired; no unresolved mutation was found.'],
+  ['REVIEW_TIMEOUT', 'The independent reviewer did not respond before its deadline.'],
+  ['REMOTE_READ_FAILED', 'Remote verification could not be read; no unconfirmed mutation was found.'],
+  ['KEPT_DRAFT_REMOTE_READ_FAILED', 'The existing draft was retained because remote verification could not be read.'],
+  ['REPAIR_SETUP_ISOLATED', 'Tirion denied permission before a verified repair. Review the headless permission policy before trying another run.'],
+  ['BASELINE_PREPARATION_FAILED', 'Baseline dependency preparation failed before analysis.'],
   ['LIFECYCLE_FAILED', 'The pull request lifecycle did not complete.'],
   ['PROMOTION_STATE_UNCERTAIN', 'The remote promotion could not be confirmed.'],
   ['INVALID_HANDOFF', 'The upgrade handoff was rejected.'],
@@ -23,15 +32,21 @@ export function quarantineReason(status: unknown): string | undefined {
 export const reportStatuses = ['PROMOTED_READY', 'KEPT_DRAFT_SONAR_FAILED', 'KEPT_DRAFT_SONAR_TIMEOUT',
   'KEPT_DRAFT_REVIEW_REJECTED', 'CLEAN_UPGRADE', 'REPAIRED', 'DEFERRED', 'REPAIR_FAILED', 'INSTALL_FAIL', 'CHEAT_ABORT',
   'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'RECOVERY_REQUIRED', 'LIFECYCLE_FAILED', 'PROMOTION_STATE_UNCERTAIN',
-  'INVALID_HANDOFF', 'KEPT_DRAFT_HEAD_DRIFT'] as const satisfies readonly UpgradeReportStatus[];
-export type UpgradePipelineStatus = UpgradeReportStatus | LifecycleStatus | 'SKIPPED_BY_MEMORY' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED';
+  'INVALID_HANDOFF', 'KEPT_DRAFT_HEAD_DRIFT', 'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED', 'CANDIDATE_TIMEOUT', 'REVIEW_TIMEOUT', 'REMOTE_READ_FAILED', 'KEPT_DRAFT_REMOTE_READ_FAILED'] as const satisfies readonly UpgradeReportStatus[];
+export type UpgradePipelineStatus = UpgradeReportStatus | LifecycleStatus | 'SKIPPED_BY_MEMORY' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED'
+  | 'CANDIDATE_TIMEOUT' | 'OPERATOR_SHUTDOWN' | 'REMOTE_READ_FAILED' | 'KEPT_DRAFT_REMOTE_READ_FAILED';
 export interface UpgradePipelineResult {
   recoveredRegressionAttempts?: number[];
+  behaviorCases?: string[];
+  cleanInstall?: NonNullable<PrLifecycleResult['cleanInstall']>;
+  sonarComparison?: NonNullable<PrLifecycleResult['sonarComparison']>;
   runId: string;
   candidate: UpgradeCandidate;
   repoName: string;
   baseRef: string;
   status: UpgradePipelineStatus;
+  worktreeFailure?: WorktreeFailure;
+  engineeringDiagnostics?: EngineeringDiagnostics;
   recordedAt: string;
   durationMs?: number;
   tokenUsage?: TokenUsage | null;
@@ -56,6 +71,8 @@ export function engineeringReceipt(result: EngineeringResult): EngineeringResult
   const { status, attempts, stageBResult, stageCResult, lastStageCResult, antiCheatReport, lastAntiCheatReport, failureReason } = result;
   const audit = antiCheatReport ?? lastAntiCheatReport;
   return { status, attempts, ...(failureReason ? { failureReason } : {}),
+    ...(result.diagnostics ? { diagnostics: decodeEngineeringDiagnostics(result.diagnostics) } : {}),
+    ...(status === 'REPAIR_SETUP_ISOLATED' && result.unchangedSetupDependencies ? { unchangedSetupDependencies: result.unchangedSetupDependencies } : {}),
     ...(result.recoveredRegressionAttempts ? { recoveredRegressionAttempts: result.recoveredRegressionAttempts } : {}),
     ...(result.candidateTestCount === undefined ? {} : { candidateTestCount: result.candidateTestCount }),
     ...(stageBResult ? { stageBResult: stageReceipt(stageBResult) } : {}),
@@ -75,6 +92,8 @@ export function lifecycleReceipt(result: PrLifecycleResult): Partial<UpgradePipe
   const { status, attemptsUsed, headSha, pullRequest, sonarSnapshot, reviewResult } = result;
   const url = validatedPrUrl(pullRequest?.url);
   return { status, attemptsUsed, headSha: isCommit(headSha) ? headSha : null,
+    ...(result.cleanInstall ? { cleanInstall: result.cleanInstall } : {}),
+    ...(result.sonarComparison ? { sonarComparison: result.sonarComparison } : {}),
     ...(url && pullRequest && Number.isSafeInteger(pullRequest.number) && pullRequest.number > 0 ? { pr: { url, number: pullRequest.number } } : {}),
     ...(sonarSnapshot ? { sonar: { status: sonarSnapshot.status, analyzedHeadSha: isCommit(sonarSnapshot.analyzedHeadSha) ? sonarSnapshot.analyzedHeadSha : null,
       matchesExpectedHead: sonarSnapshot.matchesExpectedHead,
@@ -90,6 +109,7 @@ export function toUpgradeReportEntry(result: UpgradePipelineResult): UpgradeRepo
   const { idempotencyKey, packageName, currentVersion, targetVersion } = candidate;
   return { idempotencyKey, packageName, currentVersion, targetVersion, repoName, status, headSha, attemptsUsed, durationMs: result.durationMs ?? null, tokenUsage: result.tokenUsage ?? null,
     ...(pr ? { prUrl: pr.url, prNumber: pr.number } : {}), ...(probeDigest ? { probeDigest } : {}),
+    ...(result.engineeringDiagnostics ? { engineeringDiagnostics: decodeEngineeringDiagnostics(result.engineeringDiagnostics) } : {}),
     stageSummary: { ...(stages?.original ? { original: stages.original.classification } : {}),
       ...(stages?.raw ? { rawUpgrade: stages.raw.classification } : {}), ...(stages?.repaired ? { repairedUpgrade: stages.repaired.classification } : {}) },
     antiCheatPassed: antiCheat?.passed ?? null, antiCheatViolations: antiCheat?.violations ?? [],

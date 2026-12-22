@@ -19,9 +19,12 @@ import type { UpgradePipelineInput, UpgradePipelineStatus } from './upgrade-pipe
 
 import { candidateShiftEvent, safeShiftError, shiftEvents } from '../runs/shift-logger.js';
 import type { ShiftEvent } from '../runs/shift-logger.js';
+import { CANDIDATE_BUDGET_MS } from '../execution-budget.js';
 
 export interface ShiftOptions {
   admitCandidate?: () => boolean;
+  remainingShiftMs?: () => number;
+  signal?: AbortSignal;
   event?: ShiftEvent;
   cwd: string;
   runsRoot?: string;
@@ -104,16 +107,24 @@ async function executeQueue(options: ShiftOptions, setup: Setup, store: Store, s
     const event = candidateShiftEvent(options.event, item.candidate);
     const input = await pipelineInput(options, setup, state, item, event);
     if (!canStart()) return saveCutoff(setup, store, state);
+    if (options.signal) input.signal = options.signal;
+    if (options.now && !input.candidateClock) input.candidateClock = options.now;
+    const remaining = options.remainingShiftMs?.();
+    if (remaining !== undefined) input.candidateBudgetMs = Math.max(1, Math.floor(Math.min(remaining, input.candidateBudgetMs ?? CANDIDATE_BUDGET_MS)));
     item.status = 'IN_PROGRESS';
+    if (item.outcome === 'OPERATOR_SHUTDOWN') delete item.outcome;
     mark(state, setup.timestamp(), 'UPGRADE_STARTED');
     await store.write(state);
     await event?.('UPGRADE_STARTED', { pinned: item.pinnedBaseRef });
     const outcome = await shiftEvents.run(event, () => executeUpgrade(input));
     const reason = quarantineReason(outcome.status);
     item.outcome = outcome.status;
+    if (outcome.status === 'RECOVERY_REQUIRED' && outcome.worktreeFailure) item.worktreeFailure = outcome.worktreeFailure;
+    else delete item.worktreeFailure;
     if (reason) item.failureReason = reason;
     await event?.(outcome.status === 'WIP_LIMIT' ? 'SKIPPED_WIP' : outcome.status, {
-      status: outcome.status, ...(reason ? { reason } : {}), ...(outcome.pr ? { pr: outcome.pr.number } : {}),
+      status: outcome.status, ...(reason ? { reason } : {}), ...(item.worktreeFailure ? { worktreeFailure: item.worktreeFailure } : {}),
+      ...(outcome.pr ? { pr: outcome.pr.number } : {}),
       ...(outcome.review?.classification ? { verdict: outcome.review.classification } : {}),
       ...(outcome.tokenUsage ? outcome.tokenUsage : {}),
     });
@@ -132,7 +143,7 @@ async function executeQueue(options: ShiftOptions, setup: Setup, store: Store, s
       ...(entry.reviewerSummary.blockerCount === null ? {} : { blockerCount: entry.reviewerSummary.blockerCount }),
       evidence: recordedUpgradeEvidence(outcome, entry) };
     mark(state, setup.timestamp(), outcome.status);
-    if (outcome.status === 'RECOVERY_REQUIRED') {
+    if (outcome.status === 'RECOVERY_REQUIRED' || outcome.status === 'OPERATOR_SHUTDOWN') {
       await store.write(state);
       return { runId: state.runId, state };
     }
@@ -180,6 +191,20 @@ export async function runShiftPass(options: ShiftOptions, runId = randomUUID()) 
     await store.write(state);
     await options.event?.('DISCOVERY', { candidates: queue.length, repos: discovery.reposScanned, failures: discovery.failures });
     return state.mode === 'dry-run' ? complete(env, store, state) : executeQueue(options, env, store, state);
+  });
+}
+
+// Only the overnight scheduler continues a waiting pass owned by this process.
+export async function continueWaitingShiftPass(options: ShiftOptions, runId: string) {
+  const env = await setup(options);
+  const store = await shiftStateStore(env.root, runId, env.outside);
+  return store.lock(async () => {
+    const state = await store.read();
+    if (!state || state.configBinding !== env.configBinding || state.ownerPid !== process.pid ||
+      state.queue.some(item => item.status === 'IN_PROGRESS') || !state.queue.some(item => item.status === 'SKIPPED_WIP')) {
+      throw new Error('Shift pass is not eligible for capacity continuation');
+    }
+    return executeQueue(options, env, store, state);
   });
 }
 

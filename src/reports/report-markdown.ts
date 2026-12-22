@@ -1,7 +1,9 @@
 import { escapeMarkdown as md, markdownLinkTarget, safePrLink } from './report-safety.js';
 import { utcClock } from './report-timeline.js';
 import type { ShiftTimelineEvent, UpgradeReportEntry } from './report-types.js';
-import { entryStatus, entryTitle, gateLabel, issueLines, proofLines, seenLine, shiftLines, stageLines, type PreparedReport } from './report-view.js';
+import { behavior, unavailable } from './report-evidence.js';
+import { entryStatus, entryTitle, gateLabel, issueLines, metricRows, nextAction, proofLines, queueAction, recoveryLines,
+  seenLine, shiftLines, sonarHistory, type PreparedReport } from './report-view.js';
 
 function bullets(lines: readonly string[]): string {
   return lines.map(line => `- ${md(line)}`).join('\n');
@@ -21,18 +23,29 @@ function gate(entry: UpgradeReportEntry): string {
 }
 
 function finding(entry: UpgradeReportEntry): string {
+  const proof = behavior(entry);
+  const final = proof.stages[entry.stageSummary.repairedUpgrade ? 2 : 1];
   return [
     `### ${md(entryTitle(entry))}`,
     '',
     `**${md(entryStatus(entry))}** · ${pr(entry)}`,
     '',
     gate(entry),
-    bullets([...stageLines(entry), ...proofLines(entry), ...issueLines(entry), seenLine(entry)]),
+    bullets([...proofLines(entry), ...issueLines(entry), `Final suite: ${final?.suite ?? unavailable}; locked probe: ${final?.probe ?? unavailable}`,
+      `Clean install: ${proof.cleanInstall}`, `Probe integrity: ${proof.integrity}`, seenLine(entry), `Next: ${nextAction(entry)}`]),
   ].join('\n');
 }
 
-function deferredFinding(entry: UpgradeReportEntry): string {
-  return `- **${md(entryTitle(entry))}** — ${md(entry.diagnosis ?? 'No deferral reason recorded.')} ${md(seenLine(entry))}`;
+function comparison(entry: UpgradeReportEntry): string {
+  const proof = behavior(entry);
+  const row = (label: string, values: readonly string[]) => `| ${[label, ...values].map(md).join(' | ')} |`;
+  return [`### ${md(entryTitle(entry))}`, '',
+    proof.silent ? '**Silent regression · probe detected a change**' : 'Behavioral regression; attribution requires suite and probe evidence.',
+    ...(proof.repaired ? ['', 'Stage progression: regression caught in Stage B and repaired in Stage C'] : []),
+    '', row('Check', proof.stages.map(stage => stage.label)), '| --- | --- | --- | --- |',
+    row('Classification', proof.stages.map(stage => stage.result)), row('Existing suite', proof.stages.map(stage => stage.suite)),
+    row('Locked probe', proof.stages.map(stage => stage.probe)), row('Observation', proof.stages.map(stage => stage.observation)), '',
+    bullets([`Affected behavior: ${proof.affectedBehavior}`, `Clean install: ${proof.cleanInstall}`, `Probe integrity: ${proof.integrity}`])].join('\n');
 }
 
 function section(entries: readonly UpgradeReportEntry[], empty: string, format = finding): string {
@@ -44,20 +57,27 @@ function timelineLine(event: ShiftTimelineEvent): string {
   return `- **${md(utcClock(event.timestamp))}** · ${md(event.category)}${run}: ${md(event.message)}`;
 }
 
-export function markdownReport({ report, groups, kpis, nextSteps }: PreparedReport): string {
+export function markdownReport({ report, groups, behaviorRows, queueOnly, anchors }: PreparedReport): string {
   const recoveries = report.crashRecoveries.length;
   return [
-    `# Executive Morning Report — ${md(report.shiftId)}`,
-    '', bullets(shiftLines(report)),
+    `# NightShift Morning Report — ${md(report.shiftId)}`,
+    '', ...(report.offlineTestEvidence ? ['**Offline test evidence — not a production run**', '']
+      : report.synthetic ? ['**Synthetic preview · not a production run**', ''] : []),
+    `**${md(report.runStatus)}** · ${md(report.briefing)}`, '', '## Run overview', '', bullets(shiftLines(report)),
     ...(recoveries ? ['', `> **Crash recovery:** ${recoveries} ${recoveries === 1 ? 'resume' : 'resumes'} recorded. See the shift log for checkpoints.`] : []),
-    '', ...kpis.map(([label, count]) => `- **${md(label)}:** ${md(count)}`),
-    '', '## Ready to Merge', '', section(groups.ready, 'No PRs were verified as ready for review.'),
-    '', '## Needs Your Attention', '', section(groups.attention, 'Nothing flagged for human attention.'),
-    '', '### Suggested Next Steps', '', nextSteps.length ? bullets(nextSteps) : 'No follow-up recorded.',
-    '', '## Deferred / Skipped', '', section(groups.deferred, 'No deferrals recorded.', deferredFinding),
-    ...(groups.local.length ? ['', '## Local results — not marked Ready', '', section(groups.local, '')] : []),
-    '', '## Overnight Shift Log Highlights', '', 'Times are UTC.', '',
+    '', ...metricRows(report.metrics).map(([label, count]) => `- **${md(label)}:** ${md(count ?? unavailable)}`),
+    '', '## Behavioral regressions', '', section(behaviorRows, 'No behavioral regression was recorded.', comparison),
+    '', '## Ready for Review', '', section(groups.ready, 'No PRs were verified as ready for review.'),
+    '', '## Needs Your Attention', '', section([...groups.attention, ...groups.deferred], queueOnly.length ? '' : 'Nothing flagged for human attention.'),
+    ...queueOnly.map(row => `- ${md(`${row.repoName} / ${row.packageName}: ${row.currentVersion} → ${row.targetVersion} · ${row.outcome ?? row.status}${row.reason ? ` · ${row.reason}` : ''} · ${queueAction(row)}`)}`),
+    '', '## Local results — not published', '', section(groups.local, 'No local-only successes recorded.'),
+    '', '## SonarQube remediation', '', section([...anchors.keys()].filter(entry => entry.sonarComparison || !['NONE', 'UNRECORDED'].includes(entry.sonarGate.status)),
+      'No PR analysis evidence was recorded.', entry => `- **${md(entryTitle(entry))}:** ${md(gateLabel(entry))} · ${md(entry.sonarGate.analyzedHeadSha ?? unavailable)}\n${sonarHistory(entry).map(line => `  - ${md(line)}`).join('\n')}`),
+    '', '## Recovery and reliability', '', 'Times are UTC. Recorded wall-clock duration includes interruption gaps.', '',
+    ...recoveryLines(report).map(line => `- ${md(line)}`),
     report.timeline.length ? report.timeline.map(timelineLine).join('\n') : 'No timeline events recorded.',
-    '',
+    '', '## Agent activity and resource usage', '', bullets(report.activity),
+    ...(report.upgrades.some(entry => !entry.current) ? ['', '## Earlier findings', '', section([...anchors.keys()].filter(entry =>
+      report.upgrades.some(row => row.anchor === anchors.get(entry) && !row.current)), '', finding)] : []), '',
   ].join('\n');
 }

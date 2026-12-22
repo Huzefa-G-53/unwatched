@@ -6,6 +6,7 @@ import { FileMemoryStore } from '@future-agi/omega-memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runCli } from '../src/cli.js';
 import { loadConfig } from '../src/config/loader.js';
+import type { discoverDependencies } from '../src/engine/discovery.js';
 import { runCommand } from '../src/engine/process-runner.js';
 import type { CommandRunner } from '../src/engine/process-runner.js';
 import { checkOmegaHealth, createOmegaRuntime, runOmegaPrompt } from '../src/integrations/omega-runtime.js';
@@ -25,6 +26,12 @@ const repo = {
   baseBranch: 'release', testCommand: 'npm test', sonarProjectKey: 'fixture_project', maxOpenPrs: 1,
 };
 const processResult = (stdout = leaked) => ({ exitCode: 0, stdout, stderr: leaked, durationMs: 0, timedOut: false });
+const doctorProcessResult = (command: string, args: readonly string[]) => {
+  if (command === 'npm') return processResult(args[0] === 'config' && args[2] === 'strict-ssl' ? 'true\n' : '11.0.0\n');
+  if (command === 'git') return processResult(args.includes('--version') ? 'git version 2.56.0\n' : 'true\r\n\r\n');
+  if (command === 'tirion' && args[0] === '--version') return processResult('tirion 0.5.0\n');
+  return processResult();
+};
 const noLeaks = (output: string) => {
   for (const credential of credentials) expect(output).not.toContain(credential);
   expect(output).not.toContain('Authorization');
@@ -236,11 +243,33 @@ describe('SonarQube Cloud client', () => {
 });
 
 describe('doctor CLI', () => {
+  it('blocks authenticated Sonar transport and non-dry CLI discovery under unsafe process TLS', async () => {
+    const target = join(cwd, 'target');
+    await mkdir(target);
+    await setRepos([{ ...repo, localPath: target, baseBranch: 'main' }]);
+    for (const args of [['init', '-b', 'main'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', 'baseline']]) {
+      expect(await runCommand('git', args, { cwd: target })).toMatchObject({ exitCode: 0 });
+    }
+    vi.stubEnv('NODE_TLS_REJECT_UNAUTHORIZED', '0');
+    try {
+      const fetchImpl = vi.fn<typeof fetch>();
+      const client = createSonarQubeClient({ token: env.SONAR_TOKEN, fetchImpl });
+      const error = await client.validateAuth().catch((reason: unknown) => reason);
+      expect(String(error)).toContain('TLS certificate verification is disabled');
+      noLeaks(String(error));
+      expect(fetchImpl).not.toHaveBeenCalled();
+      const discover = vi.fn<typeof discoverDependencies>().mockResolvedValue([]);
+      await expect(runCli(['run', '--local-only'], cwd, discover)).rejects.toThrow('NODE_TLS_REJECT_UNAUTHORIZED');
+      expect(discover).not.toHaveBeenCalled();
+      await expect(runCli(['run', '--dry-run'], cwd, discover)).resolves.toContain('Status: COMPLETED');
+      expect(discover).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllEnvs(); }
+  });
   it('warns on missing integration settings and example checkouts, without contacting services', async () => {
     await setRepos([{ ...repo, localPath: 'absent' }], 'repos.example.json');
     const fetchImpl = vi.fn<typeof fetch>();
     const omegaRunner = vi.fn<OmegaPromptRunner>();
-    const commandRunner = vi.fn<CommandRunner>().mockResolvedValue(processResult());
+    const commandRunner = vi.fn<CommandRunner>().mockImplementation(async (command, args) => doctorProcessResult(command, args));
     const output = await runCli(['doctor', '--dry-run'], cwd, undefined, { env: {}, fetchImpl, omegaRunner, commandRunner });
     expect(output).toContain('WARN');
     expect(output).toContain('Missing: NIGHTSHIFT_LLM_BASE_URL');
@@ -250,7 +279,10 @@ describe('doctor CLI', () => {
     noLeaks(output);
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(omegaRunner).not.toHaveBeenCalled();
-    expect(commandRunner).toHaveBeenCalledExactlyOnceWith('tirion', ['--version'], expect.objectContaining({ env: {} }));
+    expect(commandRunner.mock.calls.map(([command]) => command)).toEqual(['npm', 'git', 'tirion', 'npm', 'tirion']);
+    expect(commandRunner).toHaveBeenCalledWith('tirion', ['--version'], expect.objectContaining({ env: {} }));
+    expect(output).toContain('UNVERIFIED');
+    expect(await readdir(cwd)).toEqual(['repos.example.json', 'runs']);
     const id = runId(output);
     const journal = Journal.open(cwd, id);
     expect(await journal.read()).toEqual([{
@@ -268,22 +300,25 @@ describe('doctor CLI', () => {
       .mockResolvedValueOnce(Response.json({ projectStatus: { status: 'NONE' } }))
       .mockImplementationOnce(async () => { throw new Error(leaked); });
     const omegaRunner = vi.fn<OmegaPromptRunner>().mockRejectedValue(new Error(leaked));
-    const commandRunner = vi.fn<CommandRunner>().mockImplementation(async (command) => (
-      processResult(command === 'git' ? 'true\r\n\r\n' : leaked)
-    ));
+    const commandRunner = vi.fn<CommandRunner>().mockImplementation(async (command, args) => doctorProcessResult(command, args));
     const error: unknown = await runCli(['doctor', '--live'], cwd, undefined, {
       env: { ...env, GIT_DIR: 'elsewhere', NODE_OPTIONS: leaked, PATH: 'fixture-bin' }, fetchImpl, omegaRunner, commandRunner,
     }).catch((reason: unknown) => reason);
     expect(error).toBeInstanceOf(Error);
     const output = (error as Error).message;
-    expect(output).toContain('OpenAI-compatible LLM endpoint request failed');
+    expect(output).toContain('No request was sent to the configured model provider');
+    expect(omegaRunner).not.toHaveBeenCalled();
     expect(output).toContain('main has no quality gate analysis');
     expect(output).toContain('Could not read the main quality gate');
     noLeaks(output);
     expect(fetchImpl.mock.calls.map(([url]) => new URL(String(url)).search)).toEqual([
       '', '?branch=main&projectKey=fixture_project', '?branch=main&projectKey=second_project',
     ]);
-    expect(commandRunner.mock.calls.map(([, , options]) => options.env)).toEqual(Array.from({ length: 3 }, () => ({ PATH: 'fixture-bin' })));
+    for (const [file, args, options] of commandRunner.mock.calls) {
+      if (file === 'npm' && args[0] === 'config') {
+        expect(options.env).toEqual({ PATH: 'fixture-bin', SONAR_ORG: env.SONAR_ORG, SONAR_PROJECT_KEY: env.SONAR_PROJECT_KEY });
+      } else expect(options.env).toEqual({ PATH: 'fixture-bin' });
+    }
     const events = await readFile(join(cwd, 'runs', runId(output), 'events.jsonl'), 'utf8');
     noLeaks(events);
     expect(JSON.parse(events)).toMatchObject({ command: 'doctor', type: 'doctor_completed', repoCount: 2 });
@@ -297,13 +332,12 @@ describe('doctor CLI', () => {
       .mockResolvedValueOnce(Response.json({ valid }))
       .mockResolvedValueOnce(Response.json({ projectStatus: { status: 'ERROR' } }));
     const omegaRunner = vi.fn<OmegaPromptRunner>().mockResolvedValue({ content: 'OK' });
-    const commandRunner = vi.fn<CommandRunner>().mockImplementation(async (command) => (
-      processResult(command === 'git' ? 'true\n\n' : leaked)
-    ));
+    const commandRunner = vi.fn<CommandRunner>().mockImplementation(async (command, args) => doctorProcessResult(command, args));
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const result = runCli(['doctor', '--live'], cwd, undefined, { env, fetchImpl, omegaRunner, commandRunner });
     await expect(result).rejects.toThrow(detail);
+    expect(omegaRunner).not.toHaveBeenCalled();
     expect(fetchImpl).toHaveBeenCalledTimes(valid ? 2 : 1);
     expect(log).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();
@@ -342,17 +376,31 @@ describe('doctor CLI', () => {
     await expect(readdir(cwd)).resolves.toEqual([]);
   });
 
-  it('accepts real Git checkout and linked worktree roots but rejects a nested directory', async () => {
-    const git = async (...args: string[]) => expect(await runCommand('git', args, { cwd })).toMatchObject({ exitCode: 0 });
+  it('recognizes clean Git checkout and linked worktree roots without changing the index', async () => {
+    const target = join(cwd, 'target');
+    await mkdir(join(target, 'nested'), { recursive: true });
+    const git = async (...args: string[]) => expect(await runCommand('git', args, { cwd: target })).toMatchObject({ exitCode: 0 });
     await git('init', '-b', 'main');
-    await git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', 'Fixture');
-    await git('worktree', 'add', '--detach', 'linked');
-    await mkdir(join(cwd, 'nested'));
-    await setRepos([repo, { ...repo, id: 'linked', localPath: 'linked' }, { ...repo, id: 'nested', localPath: 'nested' }]);
-    const commandRunner: CommandRunner = (command, args, options) => command === 'tirion'
-      ? Promise.resolve(processResult()) : runCommand(command, args, options);
-    await expect(runCli(['doctor'], cwd, undefined, { env: process.env, commandRunner })).rejects.toThrow(
-      /Checkout #1 +PASS[^\n]*\nCheckout #2 +PASS[^\n]*\nCheckout #3 +FAIL/,
-    );
+    await writeFile(join(target, 'package.json'), '{"scripts":{"test":"node --test"}}');
+    await writeFile(join(target, 'package-lock.json'), '{"lockfileVersion":3,"packages":{}}');
+    await writeFile(join(target, '.gitignore'), '.nyc_output/\n');
+    await git('add', 'package.json', 'package-lock.json', '.gitignore');
+    await git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'Fixture');
+    await git('worktree', 'add', '--detach', join(cwd, 'linked'));
+    const reports = join(target, '.nyc_output', 'processinfo');
+    await mkdir(reports, { recursive: true });
+    await writeFile(join(reports, 'index.json'), '{}');
+    const main = { ...repo, baseBranch: 'main', localPath: 'target' };
+    await setRepos([main, { ...main, id: 'linked', localPath: 'linked' }, { ...main, id: 'nested', localPath: 'target/nested' }]);
+    const indexPath = join(target, '.git', 'index');
+    const index = await readFile(indexPath);
+    const commandRunner: CommandRunner = (command, args, options) => command === 'git' || command === 'npm'
+      ? runCommand(command, args, options) : Promise.resolve(doctorProcessResult(command, args));
+    const output = runCli(['doctor'], cwd, undefined, { env: process.env, commandRunner });
+    await expect(output).rejects.toThrow(/Checkout #1 +PASS[\s\S]*Checkout #2 +PASS[\s\S]*Checkout #3 +FAIL/);
+    await expect(output).rejects.toThrow(/Checkout #1 cleanliness +PASS[\s\S]*Checkout #2 cleanliness +PASS/);
+    expect(await readFile(indexPath)).toEqual(index);
+    expect(await readdir(target)).toEqual(['.git', '.gitignore', '.nyc_output', 'nested', 'package-lock.json', 'package.json']);
+    expect(await readFile(join(reports, 'index.json'), 'utf8')).toBe('{}');
   }, 20_000);
 });

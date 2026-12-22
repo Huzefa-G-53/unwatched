@@ -13,6 +13,8 @@ import { withWorkflowLease } from '../src/workflows/pr-lifecycle-journal.js';
 import { linuxStartTime, processLiveness } from '../src/engine/process-identity.js';
 import { runMidTirionScenario } from './fixtures/mid-tirion-scenario.js';
 
+import { stageCitation } from './fixtures/reviewer-evidence.js';
+
 it('distinguishes a reboot, PID reuse, and a live matching or unavailable identity', async () => {
   let probes = 0;
   const identity = { recordedUptimeSec: 100, processStartTime: '123' };
@@ -35,6 +37,24 @@ it('recreates a mid-Tirion checkout only after remote absence is confirmed and p
   expect(result.log).toContain('[WORKTREE_RECREATED]');
   expect(result.markdown).toContain('Ready for review');
 }, 360_000);
+
+it.skipIf(process.platform !== 'win32')('recreates an interrupted Stage B installation using the native receipt', async () => {
+  const result = await runMidTirionScenario({ interruptInstall: true });
+  expect(result.log).toContain('[WORKTREE_RECREATED]');
+  expect(result.markdown).toContain('Ready for review');
+}, 360_000);
+
+it('resumes a native interrupted local-only repair in place without replaying the analyst or probe', async () => {
+  const result = await runMidTirionScenario({ localOnly: true });
+  expect(result.markdown).toContain('Local results — not published');
+  expect(result.markdown).toContain('Confirmed guarded recovery of repair attempt\\(s\\): 1');
+  expect(result.markdown).not.toContain('https://github.com/fixture/app/pull/');
+}, 150_000);
+
+it('resumes native Stage C verification without replaying a successful local-only edit', async () => {
+  const result = await runMidTirionScenario({ localOnly: true, interruptVerification: true });
+  expect(result.verification).toMatchObject({ status: 'REPAIRED', stage: 'CLEAN_UPGRADE', attempts: 1, recovered: [1], antiCheat: true });
+}, 150_000);
 
 it('reclaims a real process lease after hard-kill without executing child cleanup', async () => {
   const root = await mkdtemp(join(tmpdir(), 'nightshift-dead-owner-'));
@@ -145,8 +165,10 @@ it('resumes a hard-killed shift through promotion without replaying analysis', a
             shouldDefer: defer, deferReason: defer ? 'Fixture deferral' : null });
         } else if (name === 'widget-failed') {
           reply({ rootCauseCategory: 'REPAIR_EXHAUSTED', recommendation: 'DEFER_UPGRADE', conciseReason: 'Fixture install failure' });
+        } else if (name === 'widget' && count === 2) {
+          reply({ decision: 'APPROVE', verdict: { classification: 'NOISE_FALSE_POSITIVE', confidence: 0.95, evidence: [stageCitation('RAW_UPGRADE')], repairGuidance: null, deferReason: null }, findings: [] });
         } else {
-          reply({ decision: 'APPROVE', verdict: { classification: 'NOISE_FALSE_POSITIVE', confidence: 0.95, evidence: [], repairGuidance: null, deferReason: null }, findings: [] });
+          res.writeHead(400).end();
         }
         return;
       }

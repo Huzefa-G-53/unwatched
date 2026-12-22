@@ -2,6 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { engineerGit, inspectGit, untrackedFiles } from '../agents/engineer-audit.js';
 import { stateDirectory } from '../integrations/state-files.js';
+import { retryRead, TransientRemoteRead } from '../integrations/remote-read.js';
+import { runCommand } from '../engine/process-runner.js';
 import { isCommit } from '../agents/analyst-safety.js';
 import type { ProbeManifest } from '../contracts/schemas.js';
 import type { GitHubRepository } from '../integrations/github-pr.js';
@@ -17,25 +19,35 @@ function validateRemote(value: string, target: GitHubRepository) {
   if (url?.origin !== 'https://github.com' || url.username || url.password || url.search || url.hash
     || ![expected, `${expected}.git`].includes(url.pathname.toLowerCase())) throw new Error('Unapproved GitHub origin');
 }
-async function origin(cwd: string, target: GitHubRepository) {
-  const fetch = (await engineerGit(cwd, 'remote', 'get-url', '--all', 'origin')).trim();
-  const push = (await engineerGit(cwd, 'remote', 'get-url', '--push', '--all', 'origin')).trim();
+/** Inspect the configured fetch and push URLs without contacting origin. */
+export async function assertPublishingOrigin(cwd: string, target: GitHubRepository, readGit = engineerGit): Promise<void> {
+  const fetch = (await readGit(cwd, 'remote', 'get-url', '--all', 'origin')).trim();
+  const push = (await readGit(cwd, 'remote', 'get-url', '--push', '--all', 'origin')).trim();
   if (fetch.includes('\n') || push.includes('\n')) throw new Error('Ambiguous GitHub origin');
   validateRemote(fetch, target);
   validateRemote(push, target);
 }
 export async function readRemoteHead(cwd: string, branch: string): Promise<string | null> {
   const ref = `refs/heads/${branch}`;
-  const output = (await engineerGit(cwd, '-c', 'http.followRedirects=false', 'ls-remote', '--refs', 'origin', ref)).trim();
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:GIT_|LC_ALL$)/i.test(name)));
+  const output = await retryRead(async () => {
+    const observed = await runCommand('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'http.followRedirects=false',
+      'ls-remote', '--refs', 'origin', ref], { cwd, env: { ...env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 15_000 });
+    if (observed.exitCode === 0 && !observed.timedOut) return observed.stdout.trim();
+    if (observed.timedOut || /requested URL returned error: (?:502|503|504)\b|\b(?:connection reset by peer|recv failure: connection was reset)\b/i.test(observed.stderr)) {
+      throw new TransientRemoteRead('Remote Git head read failed');
+    }
+    throw new Error('Remote Git head read failed');
+  });
   if (!output) return null;
   const [head, name] = output.split('\t');
   if (!head || !isCommit(head) || name !== ref) throw new Error('Unverifiable remote head');
   return head;
 }
 export const defaultLifecycleGit: LifecycleGitOps = {
-  async remoteHead(cwd, branch, target) { await origin(cwd, target); return readRemoteHead(cwd, branch); },
+  async remoteHead(cwd, branch, target) { await assertPublishingOrigin(cwd, target); return readRemoteHead(cwd, branch); },
   async push(cwd, branch, head, target) {
-    await origin(cwd, target);
+    await assertPublishingOrigin(cwd, target);
     await engineerGit(cwd, '-c', 'http.followRedirects=false', '-c', 'core.hooksPath=/dev/null', 'push', 'origin', `${head}:refs/heads/${branch}`);
   },
   async commit(cwd) {

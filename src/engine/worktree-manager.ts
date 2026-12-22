@@ -1,5 +1,6 @@
 import { lstat, mkdir, open, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, normalize, resolve } from 'node:path';
+import { ExecutionStopped } from '../execution-budget.js';
 import { atomicStateWrite, stateDirectory, stateEntry, stateFile } from '../integrations/state-files.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { TargetRepoConfig, UpgradeCandidate } from '../contracts/schemas.js';
@@ -49,10 +50,10 @@ function managedKey(entry: WorktreeEntry, root: string): string | undefined {
   return entry.ref === `${MANAGED_REF_PREFIX}${key.slice(4)}` ? key : undefined;
 }
 
-function git(repo: TargetRepoConfig, args: readonly string[]): Promise<ProcessResult> {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)));
+function git(repo: TargetRepoConfig, args: readonly string[], maxOutputBytes?: number): Promise<ProcessResult> {
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))), LC_ALL: 'C' };
   return runCommand('git', ['-C', resolve(repo.localPath), '-c', 'core.hooksPath=/dev/null', ...args], {
-    cwd: resolve(repo.localPath), env,
+    cwd: resolve(repo.localPath), env, ...(maxOutputBytes === undefined ? {} : { maxOutputBytes }),
   });
 }
 
@@ -62,9 +63,10 @@ function requireSuccess(result: ProcessResult, action: string): void {
   throw new Error(`git ${action}: ${detail}`);
 }
 
-async function list(repo: TargetRepoConfig): Promise<WorktreeEntry[]> {
+async function list(repo: TargetRepoConfig, pinned = false): Promise<WorktreeEntry[]> {
   const result = await git(repo, ['worktree', 'list', '--porcelain', '-z']);
-  requireSuccess(result, 'worktree list');
+  if (pinned) requirePinnedGit(result);
+  else requireSuccess(result, 'worktree list');
   return parseWorktrees(result.stdout);
 }
 
@@ -259,6 +261,46 @@ export async function cleanupStaleWorktrees(repo: TargetRepoConfig, worktreeRoot
   return { ...summary, pruned: pruneMissing };
 }
 
+export const worktreeFailureMessages = {
+  PATH_LENGTH: 'Windows path budget or Git administrative path exceeded. For new runs, use a shorter configuration directory or target checkout path; keep the original paths for a saved run.',
+  BRANCH_CONFLICT: 'The upgrade branch already exists. Inspect its ownership and registrations before resuming.',
+  OWNERSHIP_MISMATCH: 'The checkout owner does not match this run. Do not reuse or remove the checkout.',
+  REGISTRATION_CONFLICT: 'The checkout path or branch has a conflicting or locked Git worktree registration. Inspect the registrations before resuming.',
+  ACCESS_OR_LOCK: 'Git or the filesystem denied access or reported a lock. Check permissions and active processes before resuming.',
+  GIT_EXECUTION_FAILED: 'Git could not complete checkout acquisition. Check the local Git installation and target repository before resuming.',
+  PARTIAL_CREATION: 'Checkout creation was not confirmed. Inspect the saved owner marker, local branch and Git registrations; do not remove them until ownership and writer termination are verified.',
+  CHECKOUT_STATE_UNCERTAIN: 'The saved checkout could not be verified. Inspect the local checkout and run state before resuming.',
+} as const;
+export type WorktreeFailure = keyof typeof worktreeFailureMessages;
+
+class WorktreeAcquisitionError extends Error {
+  constructor(readonly reason: WorktreeFailure) { super(worktreeFailureMessages[reason]); }
+}
+
+export const isWorktreeFailure = (value: unknown): value is WorktreeFailure =>
+  typeof value === 'string' && Object.hasOwn(worktreeFailureMessages, value);
+
+export function worktreeFailure(error: unknown): WorktreeFailure {
+  if (error instanceof WorktreeAcquisitionError) return error.reason;
+  if (hasCode(error, 'ENAMETOOLONG')) return 'PATH_LENGTH';
+  if (['EACCES', 'EPERM', 'EBUSY', 'ETXTBSY'].some(code => hasCode(error, code))) return 'ACCESS_OR_LOCK';
+  if (error instanceof Error && 'syscall' in error && error.syscall === 'spawn git') return 'GIT_EXECUTION_FAILED';
+  return 'CHECKOUT_STATE_UNCERTAIN';
+}
+
+function requirePinnedGit(result: ProcessResult) {
+  if (result.exitCode === 0 && !result.timedOut) return;
+  // Match fixed Git diagnostics only. No command output is copied into the error or receipts.
+  const stderr = result.stderr.slice(0, 16_384);
+  const reason = result.timedOut || result.exitCode === null ? 'CHECKOUT_STATE_UNCERTAIN'
+    : /GIT_DIR.{0,16}too (?:big|long)|filename too long|file name too long|path too long/i.test(stderr) ? 'PATH_LENGTH'
+    : /already checked out|already used by worktree|registered worktree|already registered/i.test(stderr) ? 'REGISTRATION_CONFLICT'
+    : /branch named .{1,512} already exists/i.test(stderr) ? 'BRANCH_CONFLICT'
+    : /permission denied|access (?:is )?denied|cannot lock|unable to (?:create|unlink).{0,512}\.lock|sharing violation/i.test(stderr) ? 'ACCESS_OR_LOCK'
+    : 'GIT_EXECUTION_FAILED';
+  throw new WorktreeAcquisitionError(reason);
+}
+
 export interface PinnedWorktreeInput {
   repo: TargetRepoConfig;
   candidate: UpgradeCandidate;
@@ -266,6 +308,30 @@ export interface PinnedWorktreeInput {
   baseRef: string;
   /** Durable run binding; unlike a PID this can be checked after a restart. */
   owner: string;
+  /** Absent for legacy checkpoints, which retain their original descriptive path. */
+  layout?: 'compact-v1';
+}
+
+export function pinnedWorktreePath(input: PinnedWorktreeInput): string {
+  return resolve(input.worktreeRoot, input.layout === 'compact-v1' ? `w-${input.owner.slice(0, 24)}` : input.candidate.idempotencyKey);
+}
+
+async function checkWindowsCheckoutBudget(repo: TargetRepoConfig, worktreePath: string, ref: string, base: string) {
+  if (process.platform !== 'win32') return;
+  const common = await git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  requirePinnedGit(common);
+  const admin = resolve(repo.localPath, common.stdout.trimEnd());
+  // Include Git's own worktree metadata, possible basename disambiguation and branch lock.
+  const paths = [join(worktreePath, '.git'), join(admin, 'worktrees', `${basename(worktreePath)}999999`, 'logs', 'HEAD.lock'),
+    join(admin, `${ref}.lock`)];
+  const check = (path: string) => {
+    if (path.length >= 260) throw new WorktreeAcquisitionError('PATH_LENGTH');
+  };
+  paths.forEach(check);
+  const tree = await git(repo, ['ls-tree', '-r', '-t', '-z', '--name-only', base, '--']);
+  requirePinnedGit(tree);
+  for (const name of tree.stdout.split('\0')) if (name) check(join(worktreePath, name));
+  // Passing this conservative check is not a guarantee (Git internals and installed dependencies can use other paths).
 }
 
 async function pinnedLocation(input: PinnedWorktreeInput, cleanup = false) {
@@ -274,47 +340,66 @@ async function pinnedLocation(input: PinnedWorktreeInput, cleanup = false) {
   if (key !== candidate.idempotencyKey || repo.id !== candidate.repoId || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseRef) || !/^[a-f0-9]{64}$/.test(owner)) {
     throw new Error('Invalid pinned worktree identity');
   }
-  const entries = await list(repo);
+  const entries = await list(repo, true);
   checkPlacement(await resolveRoot(input.worktreeRoot), entries);
   const root = await stateDirectory(input.worktreeRoot, true);
-  const worktreePath = join(root, key);
+  const worktreePath = pinnedWorktreePath({ ...input, worktreeRoot: root });
   const branchName = `${BRANCH_PREFIX}${key.slice(4)}`;
   const ref = `${BRANCH_REF}${branchName}`;
   const match = entries.find(entry => pathKey(entry.path) === pathKey(worktreePath));
   const foreignBranch = entries.some(entry => entry !== match && entry.ref === ref);
-  if (!cleanup && foreignBranch) throw new Error('Upgrade branch is checked out elsewhere');
-  if (match && (match.ref !== ref || pathKey(match.path) !== pathKey(worktreePath) || match.bare || match.locked || match === entries[0])) {
-    throw new Error('Conflicting worktree registration');
+  if (!cleanup && foreignBranch) throw new WorktreeAcquisitionError('REGISTRATION_CONFLICT');
+  if (match && (match.ref !== ref || match.bare || match.locked || match === entries[0])) {
+    throw new WorktreeAcquisitionError('REGISTRATION_CONFLICT');
   }
-  return { worktreePath, branchName, ref, match, foreignBranch, marker: join(root, `${key}.owner`) };
+  return { worktreePath, branchName, ref, match, foreignBranch, marker: `${worktreePath}.owner` };
 }
 
 async function hasPinnedOwner(location: Awaited<ReturnType<typeof pinnedLocation>>, owner: string): Promise<boolean> {
-  if (!await stateFile(location.marker)) return false;
-  if (await readFile(location.marker, 'utf8') !== owner) throw new Error('Worktree owner differs from durable run');
+  const entry = await stateEntry(location.marker);
+  if (!entry) return false;
+  if (!entry.isFile() || entry.nlink !== 1 || entry.size !== owner.length ||
+    !await stateFile(location.marker) || await readFile(location.marker, 'utf8') !== owner) {
+    throw new WorktreeAcquisitionError('OWNERSHIP_MISMATCH');
+  }
   return true;
 }
 
 export async function acquirePinnedWorktree(input: PinnedWorktreeInput, resumeOnly = false): Promise<ManagedWorktree> {
-  const { repo, baseRef, owner } = input;
-  const { worktreePath, branchName, match, marker, ...refs } = await pinnedLocation(input);
-  const approved = await hasPinnedOwner({ worktreePath, branchName, match, marker, ...refs }, owner);
-  if (match) {
-    if (!approved) throw new Error('Worktree ownership could not be verified');
-    await stateDirectory(worktreePath);
-    if (!await stateFile(join(worktreePath, '.git'))) throw new Error('Missing linked worktree metadata');
-  } else {
-    if (approved || resumeOnly) throw new Error('Worktree creation is uncertain');
-    await ensureUnoccupied(worktreePath);
-    const base = await git(repo, ['rev-parse', '--verify', '--end-of-options', `${baseRef}^{commit}`]);
-    requireSuccess(base, 'verify pinned commit');
-    if (base.stdout.trim() !== baseRef) throw new Error('Invalid pinned commit');
-    const handle = await open(marker, 'wx', 0o600);
-    try { await handle.writeFile(owner); await handle.sync(); }
-    finally { await handle.close(); }
-    requireSuccess(await git(repo, ['worktree', 'add', '-b', branchName, '--', worktreePath, baseRef]), 'add pinned worktree');
+  try {
+    const { repo, baseRef, owner } = input;
+    const location = await pinnedLocation(input);
+    const { worktreePath, branchName, ref, match, marker } = location;
+    const approved = await hasPinnedOwner(location, owner);
+    if (match && !approved) throw new WorktreeAcquisitionError('OWNERSHIP_MISMATCH');
+    if (resumeOnly) {
+      if (!match || !approved) throw new WorktreeAcquisitionError(approved ? 'PARTIAL_CREATION' : 'CHECKOUT_STATE_UNCERTAIN');
+      await stateDirectory(worktreePath);
+      if (!await stateFile(join(worktreePath, '.git'))) throw new WorktreeAcquisitionError('CHECKOUT_STATE_UNCERTAIN');
+    } else {
+      // A marker without a proven WORKTREE_READY may cover a Git process or a partially applied checkout.
+      if (approved) throw new WorktreeAcquisitionError('PARTIAL_CREATION');
+      if (await stateEntry(worktreePath)) throw new WorktreeAcquisitionError('REGISTRATION_CONFLICT');
+      const tip = await git(repo, ['show-ref', '--verify', '--quiet', '--', ref]);
+      if (tip.exitCode === 0 && !tip.timedOut) throw new WorktreeAcquisitionError('BRANCH_CONFLICT');
+      if (tip.exitCode !== 1 || tip.timedOut) requirePinnedGit(tip);
+      const base = await git(repo, ['rev-parse', '--verify', '--end-of-options', `${baseRef}^{commit}`]);
+      requirePinnedGit(base);
+      if (base.stdout.trim() !== baseRef) throw new WorktreeAcquisitionError('CHECKOUT_STATE_UNCERTAIN');
+      await checkWindowsCheckoutBudget(repo, worktreePath, ref, baseRef);
+      const handle = await open(marker, 'wx', 0o600).catch((error: unknown) => {
+        if (hasCode(error, 'EEXIST')) throw new WorktreeAcquisitionError('OWNERSHIP_MISMATCH');
+        throw error;
+      });
+      try { await handle.writeFile(owner); await handle.sync(); }
+      finally { await handle.close(); }
+      requirePinnedGit(await git(repo, ['worktree', 'add', '-b', branchName, '--', worktreePath, baseRef], 16_384));
+    }
+    return { worktreePath, branchName };
+  } catch (error) {
+    if (error instanceof ExecutionStopped || error instanceof WorktreeAcquisitionError) throw error;
+    throw new WorktreeAcquisitionError(worktreeFailure(error));
   }
-  return { worktreePath, branchName };
 }
 
 async function cleanupIdentity(path: string): Promise<string> {
@@ -328,7 +413,8 @@ export async function removePinnedWorktree(input: PinnedWorktreeInput, expectedH
   const location = await pinnedLocation(input, true);
   const owned = await hasPinnedOwner(location, input.owner);
   if (owned && location.foreignBranch) throw new Error('Upgrade branch is checked out elsewhere');
-  const retiredPath = `${location.worktreePath}.cleanup-${input.owner}`;
+  // The compact basename already carries the run's token; the full owner still gates all cleanup.
+  const retiredPath = `${location.worktreePath}${input.layout === 'compact-v1' ? '.retired' : `.cleanup-${input.owner}`}`;
   const receipt = `${retiredPath}.identity`;
   const hasReceipt = await stateFile(receipt);
   if (hasReceipt && !owned) throw new Error('Worktree cleanup receipt has no verified owner');

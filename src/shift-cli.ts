@@ -1,21 +1,22 @@
-import { lstat, realpath } from 'node:fs/promises';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { loadConfig } from './config/loader.js';
+import { loadConfig, missingPublishingSettings } from './config/loader.js';
+import { requireSafeTls, UnsafeTlsConfiguration } from './config/tls-policy.js';
 import { discoverDependencies } from './engine/discovery.js';
 import { parsePackageFilter } from './engine/upgrade-identity.js';
+import { worktreeFailureMessages } from './engine/worktree-manager.js';
 import { createOmegaRuntime } from './integrations/omega-runtime.js';
 import { assertStateContainsNoCredentials, stateDirectory, stateEntry, stateFile } from './integrations/state-files.js';
 import { resumeShiftRun, runShiftPass } from './workflows/shift-coordinator.js';
 import type { ShiftOptions } from './workflows/shift-coordinator.js';
 import { discoverShiftQueue } from './workflows/shift-discovery.js';
 import { atomicStateWrite } from './integrations/state-files.js';
-import { shiftStateStore } from './workflows/shift-state.js';
+import { recoveryCandidate, shiftStateStore } from './workflows/shift-state.js';
 import { generateShiftReport, prepareReportOutput, readOvernightManifest } from './workflows/shift-report.js';
-import { assertShiftRunId } from './workflows/shift-state.js';
-import { Journal } from './runs/journal.js';
+import { isLegacyRunId } from './runs/journal.js';
 import { createShiftLogger, trackShiftLogFailures, withShutdownSignal } from './runs/shift-logger.js';
-import { parseShiftDuration, runOvernightShift } from './workflows/overnight-shift.js';
+import { parseShiftDuration, readOvernightPolicy, runOvernightShift } from './workflows/overnight-shift.js';
 
 const configFlag = { config: { type: 'string' } } as const;
 const outputFlag = { 'output-dir': { type: 'string' } } as const;
@@ -59,12 +60,32 @@ export async function dispatchShiftCli(args: string[], cwd: string, discover = d
   if (command === 'discover' && !rest.includes('--config') && rest.every(arg => arg === '--dry-run')) return undefined;
   try { return await runCommand(command, rest, cwd, discover, pipelineOptions); }
   catch (error) {
-    if (error instanceof OvernightStopped) throw error;
+    if (error instanceof OvernightStopped || error instanceof ShiftCommandError || error instanceof UnsafeTlsConfiguration) throw error;
+    if (command === 'resume' || command === 'report') throw new Error('Could not complete shift command. Saved run state or configuration is incompatible.');
     throw new Error('Could not complete shift command. Check arguments, runId, configuration, and saved run state.');
   }
 }
 
 class OvernightStopped extends Error {}
+class ShiftCommandError extends Error {}
+
+function runIdKind(runId: string) {
+  if (isLegacyRunId(runId)) return 'legacy';
+  if (/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(runId)) return 'modern';
+  throw new ShiftCommandError('Invalid runId: expected a shift UUID or a legacy journal ID.');
+}
+
+async function modernStateKind(runsRoot: string, runId: string) {
+  const directory = join(runsRoot, runId);
+  if (!await stateEntry(runsRoot)) throw new ShiftCommandError('Saved shift not found.');
+  await stateDirectory(runsRoot);
+  if (!await stateEntry(directory)) throw new ShiftCommandError('Saved shift not found.');
+  await stateDirectory(directory);
+  const single = await stateFile(join(directory, 'shift.json'));
+  const overnight = await stateFile(join(directory, 'overnight.json'));
+  if (Boolean(single) === Boolean(overnight)) throw new ShiftCommandError('Saved shift state is incompatible.');
+  return overnight ? 'overnight' : 'single';
+}
 
 async function resumeLogged(runId: string, options: ShiftOptions, outside: string[], secrets: readonly (string | undefined)[]) {
   const logging = await resumeLog(options.runsRoot ?? join(options.cwd, 'runs'), outside, secrets, runId, 1);
@@ -82,26 +103,62 @@ async function resumeLog(root: string, outside: string[], secrets: readonly (str
     warning: () => failures.count() ? [`Shift log write failures: ${failures.count()}`] : [] };
 }
 
+type OvernightResult = Awaited<ReturnType<typeof runOvernightShift>>;
+
+function overnightSummary(result: OvernightResult, secrets: readonly (string | undefined)[]) {
+  const { runId, reason, logFailures, artifacts } = result;
+  const summary = [`Run: ${runId}`, `Status: ${reason}`, ...(logFailures ? [`Shift log write failures: ${logFailures}`] : []),
+    artifacts.markdown.path, artifacts.html.path, artifacts.json.path].join('\n');
+  assertStateContainsNoCredentials(summary, secrets);
+  if (reason === 'CIRCUIT_BREAKER' || reason === 'RECOVERY_REQUIRED') throw new OvernightStopped(summary);
+  return summary;
+}
+
 async function resumeOvernight(runId: string, file: string, options: ShiftOptions, outside: string[], secrets: readonly (string | undefined)[],
-  report: (id: string) => Promise<string>) {
+  outputDir: string, report: (id: string) => Promise<string>) {
   const runsRoot = options.runsRoot ?? join(options.cwd, 'runs');
+  const policy = await readOvernightPolicy(file);
+  const initial = await readOvernightManifest(runId, file);
+  const lastPass = async (passes: readonly string[]) => {
+    const last = passes.at(-1);
+    return last ? (await shiftStateStore(runsRoot, last, outside)).read() : undefined;
+  };
+  const checkMode = (savedLocalOnly: boolean | undefined) => {
+    if (!options.localOnly || savedLocalOnly === true) return;
+    throw new ShiftCommandError(savedLocalOnly === false ? 'Cannot resume a publishing shift with --local-only.'
+      : 'Cannot verify local-only mode for this saved shift.');
+  };
+  if (options.localOnly) {
+    const saved = policy ? undefined : await lastPass(initial.passes);
+    checkMode(policy?.localOnly ?? (saved ? saved.mode === 'local-only' : undefined));
+  }
+  if (policy && (initial.stop === null || initial.stop === 'SHUTDOWN' || initial.stop === 'RECOVERY_REQUIRED')) {
+    // Missing optional policy fields must remain absent for older bindings; current config defaults are not the saved policy.
+    const { wipCap: _wipCap, maxRetries: _maxRetries, only: _only, maxCandidates: _maxCandidates, ...resumeOptions } = options;
+    const resumed = await withShutdownSignal(signal => runOvernightShift({ ...resumeOptions, ...policy, secrets, signal, outputDir }, runId));
+    return overnightSummary(resumed, secrets);
+  }
   const store = await shiftStateStore(runsRoot, runId, outside);
   return store.lock(async () => {
     const manifest = await readOvernightManifest(runId, file);
+    const state = await lastPass(manifest.passes);
+    checkMode((await readOvernightPolicy(file))?.localOnly ?? (state ? state.mode === 'local-only' : undefined));
+    await prepareReportOutput(outputDir, outside, true);
     const logging = await resumeLog(runsRoot, outside, secrets, runId, manifest.passes.length);
     const { event } = logging;
     await event('RESUME_STARTED');
-    const last = manifest.passes.at(-1);
-    const state = last ? await (await shiftStateStore(runsRoot, last, outside)).read() : undefined;
-    let uncertain = false;
+    let reason = manifest.stop === 'CIRCUIT_BREAKER' || manifest.stop === 'RECOVERY_REQUIRED' ? manifest.stop : 'RESUMED';
     if (state?.status === 'RUNNING') {
       const resumed = await resumeShiftRun({ ...options, runId: state.runId, event, admitCandidate: () => false });
-      uncertain = resumed.state.queue.some(item => item.status === 'IN_PROGRESS');
+      if (resumed.state.queue.some(item => item.status === 'IN_PROGRESS')) reason = 'RECOVERY_REQUIRED';
+      else if (reason === 'RECOVERY_REQUIRED') reason = 'RESUMED';
     }
-    if (last && state?.queue.some(item => item.status === 'IN_PROGRESS')) {
-      await atomicStateWrite(file, JSON.stringify({ ...manifest, updatedAt: new Date().toISOString(), stop: uncertain ? 'RECOVERY_REQUIRED' : 'SHUTDOWN' }));
+    const uncertain = reason === 'RECOVERY_REQUIRED';
+    if (state?.queue.some(item => item.status === 'IN_PROGRESS')) {
+      const saved = JSON.parse(await readFile(file, 'utf8')) as object;
+      await atomicStateWrite(file, JSON.stringify({ ...saved, updatedAt: new Date().toISOString(), stop: uncertain ? 'RECOVERY_REQUIRED' : 'SHUTDOWN' }));
     }
-    const status = [`Run: ${runId}`, `Status: ${uncertain ? 'RECOVERY_REQUIRED' : 'RESUMED'}`];
+    const status = [`Run: ${runId}`, `Status: ${reason}`];
     await event('RESUME_COMPLETED', { uncertain });
     const result = await report(runId).catch(() => undefined);
     if (result === undefined) {
@@ -112,7 +169,10 @@ async function resumeOvernight(runId: string, file: string, options: ShiftOption
       throw new OvernightStopped(message);
     }
     await event('REPORT_WRITTEN', { resumed: true });
-    return [...status, ...logging.warning(), result].join('\n');
+    const summary = [...status, ...logging.warning(), result].join('\n');
+    assertStateContainsNoCredentials(summary, secrets);
+    if (reason === 'CIRCUIT_BREAKER' || uncertain) throw new OvernightStopped(summary);
+    return summary;
   });
 }
 
@@ -121,6 +181,7 @@ async function runCommand(command: Command, args: string[], cwd: string, discove
   const { values: parsed, positionals } = parseArgs({ args, allowPositionals: true, options: flags[command] });
   const values: Record<string, unknown> = parsed;
   const [runId] = positionals;
+  const max = maxCandidates(values['max-candidates']);
   const only = typeof values.only === 'string' ? values.only : undefined;
   parsePackageFilter(only);
   const durationMs = values.duration === undefined ? undefined : parseShiftDuration(values.duration);
@@ -128,18 +189,14 @@ async function runCommand(command: Command, args: string[], cwd: string, discove
   const intervalMs = values.interval === undefined ? 900_000 : parseShiftDuration(values.interval);
   const logFile = typeof values['log-file'] === 'string' ? resolve(cwd, rawPath(values['log-file'])) : undefined;
   if ((command === 'resume' && positionals.length !== 1) || positionals.length > (command === 'report' || command === 'resume' ? 1 : 0)) throw new Error('Invalid arguments');
+  if (runId !== undefined && runIdKind(runId) === 'legacy') {
+    if (Object.keys(values).length) throw new ShiftCommandError('Legacy journals do not support shift options.');
+    return undefined;
+  }
   const dryRun = values['dry-run'] === true;
   const selected = await configRoot(cwd, typeof values.config === 'string' ? values.config : undefined, dryRun);
   const runsRoot = join(selected.cwd, 'runs');
-  if (runId !== undefined) {
-    if (!values.config && !values['local-only'] && !values['output-dir']) {
-      Journal.open(selected.cwd, runId);
-      const runDirectory = join(runsRoot, runId);
-      if (await stateEntry(runDirectory)) await stateDirectory(runDirectory);
-      if (!await stateEntry(join(runDirectory, 'shift.json')) && !await stateEntry(join(runDirectory, 'overnight.json'))) return undefined;
-    }
-    assertShiftRunId(runId);
-  }
+  const stateKind = runId === undefined ? undefined : await modernStateKind(runsRoot, runId);
   for (const file of ['.env', 'repos.json', 'repos.example.json']) await stateFile(join(selected.cwd, file));
   const config = await loadConfig({ cwd: selected.cwd, dryRun });
   if (selected.file && selected.file !== config.repoSource) throw new Error('Conflicting config file');
@@ -157,11 +214,18 @@ async function runCommand(command: Command, args: string[], cwd: string, discove
     return [artifacts.markdown.path, artifacts.html.path, artifacts.json.path].join('\n');
   };
   if (command === 'report') return checked(await report(runId));
+  const requirePublishingSettings = () => {
+    const missing = missingPublishingSettings(config);
+    if (missing.length) throw new ShiftCommandError(`Missing publishing settings: ${missing.join(', ')}.`);
+  };
+  if (command === 'run' && !dryRun) requireSafeTls();
+  if (!pipelineOptions && command === 'run' && !dryRun && values['local-only'] !== true) requirePublishingSettings();
   let runtime: Awaited<ReturnType<typeof createOmegaRuntime>> | undefined;
-  const max = maxCandidates(values['max-candidates']);
   const options: ShiftOptions = { cwd: selected.cwd, runsRoot, repos: config.repos, discover, dryRun,
     localOnly: values['local-only'] === true, ignoreMemory: values['ignore-memory'] === true, wipCap: config.wipCap, maxRetries: config.maxRetries,
-    ...(max === undefined ? {} : { maxCandidates: max }), ...(only === undefined ? {} : { only }), pipelineOptions: pipelineOptions ?? (async () => {
+    ...(max === undefined ? {} : { maxCandidates: max }), ...(only === undefined ? {} : { only }), pipelineOptions: pipelineOptions ?? (async state => {
+      requireSafeTls();
+      if (state.mode === 'publish') requirePublishingSettings();
       runtime ??= await createOmegaRuntime(config);
       return { runtime, worktreeRoot: resolve(selected.cwd, '.worktrees/targets'), credentialValues: secrets.filter((value): value is string => Boolean(value)),
         ...(config.githubToken ? { githubToken: config.githubToken } : {}), ...(config.sonarToken ? { sonarToken: config.sonarToken } : {}),
@@ -170,22 +234,23 @@ async function runCommand(command: Command, args: string[], cwd: string, discove
   if (durationMs !== undefined) {
     const result = await withShutdownSignal(signal => runOvernightShift({ ...options, durationMs, intervalMs, signal, secrets,
       ...(logFile ? { logFile } : {}), ...(output ? { outputDir: output } : {}) }));
-    const summary = checked([`Run: ${result.runId}`, `Status: ${result.reason}`,
-      ...(result.logFailures ? [`Shift log write failures: ${result.logFailures}`] : []), result.artifacts.markdown.path,
-      result.artifacts.html.path, result.artifacts.json.path].join('\n'));
-    if (result.reason === 'CIRCUIT_BREAKER' || result.reason === 'RECOVERY_REQUIRED') throw new OvernightStopped(summary);
-    return summary;
+    return overnightSummary(result, secrets);
   }
-  if (runId) {
+  if (runId && stateKind === 'overnight') {
     const overnightFile = join(runsRoot, runId, 'overnight.json');
-    if (await stateFile(overnightFile)) {
-      await prepareReportOutput(output ?? join(runsRoot, runId), outside, true);
-      return checked(await resumeOvernight(runId, overnightFile, options, outside, secrets, report));
-    }
+    return resumeOvernight(runId, overnightFile, options, outside, secrets, output ?? join(runsRoot, runId), report);
   }
   const result = runId ? await resumeLogged(runId, options, outside, secrets) : { ...await runShiftPass(options), logWarning: [] };
-  const summary = [`Run: ${result.runId}`, `Status: ${result.state.status}`, `Queue: ${result.state.queue.length}`, ...result.logWarning,
+  const recovery = recoveryCandidate(result.state);
+  const summary = [`Run: ${result.runId}`, `Status: ${recovery ? 'RECOVERY_REQUIRED' : result.state.status}`, `Queue: ${result.state.queue.length}`, ...result.logWarning,
     ...result.state.crashRecoveries.map(entry => `Recovered from: ${entry.resumedFromStep}`)];
+  if (recovery) {
+    if (recovery.worktreeFailure) summary.push(`${recovery.worktreeFailure}: ${worktreeFailureMessages[recovery.worktreeFailure]}`);
+    const configArgs = values.config === undefined ? '' : ' --config <same-config>';
+    summary.push(`Once the recovery condition is resolved, run: npm run start -- resume ${result.runId}${configArgs}`);
+    summary.push(await report(result.runId).catch(() => `Morning Report could not be written. Retry with: npm run start -- report ${result.runId}${configArgs} --output-dir <writable-directory>`));
+    throw new ShiftCommandError(checked(summary.join('\n')));
+  }
   if (output && result.state.status === 'COMPLETED') summary.push(await report(result.runId));
   return checked(summary.join('\n'));
 }

@@ -15,6 +15,7 @@ export interface ReviewEvidence {
   stageAResult?: StageExperimentResult;
   stageBResult?: StageExperimentResult;
   stageCResult?: StageExperimentResult;
+  probeManifest?: ProbeManifest;
   sonarIssues?: readonly SonarIssue[];
   credentialValues?: readonly string[];
   /** Optional redaction for credentials held by upstream clients. */
@@ -26,7 +27,6 @@ export interface ReviewerGateInput extends ReviewEvidence {
   worktreePath: string;
   baseRef: string;
   headSha?: string;
-  probeManifest?: ProbeManifest;
   stageBinding?: { kind: 'commit' | 'tree'; sha: string; probeSha256?: string };
   baselineTestCount?: number | null;
   candidateTestCount?: number | null;
@@ -39,7 +39,7 @@ export interface ReviewerGateInput extends ReviewEvidence {
 export type BlockingCode = AntiCheatViolationCode | 'INVALID_HANDOFF' | 'HEAD_MISMATCH' | 'BASELINE_NOT_ANCESTOR'
   | 'STAGE_NOT_PASSING' | 'STAGE_BINDING_MISSING' | 'STAGE_BINDING_STALE' | 'SONAR_GATE_MISSING'
   | 'SONAR_GATE_FAILED' | 'SONAR_GATE_STALE' | 'SONAR_TARGET_MISMATCH' | 'CHECKOUT_DIRTY' | 'CHECKOUT_DRIFT' | 'GATE_UNVERIFIABLE'
-  | 'EVIDENCE_UNAVAILABLE' | 'REPLY_INVALID' | 'MODEL_FAILED' | 'CHECKPOINT_FAILED';
+  | 'EVIDENCE_UNAVAILABLE' | 'REPLY_INVALID' | 'MODEL_FAILED' | 'MODEL_TIMEOUT' | 'MODEL_CANCELLED' | 'CHECKPOINT_FAILED';
 
 export interface ReviewerGateReport {
   passed: boolean;
@@ -89,14 +89,14 @@ function validatedGate(input: ReviewerGateInput, redact: (text: string) => strin
   return { ...evidence, probe };
 }
 
-function passing(stage: StageExperimentResult | undefined, classification: string) {
-  return stage?.classification === classification && stage.existingTestsPassed && stage.probeTestsPassed;
+function passing(stage: StageExperimentResult | undefined, classification: string, locked: boolean) {
+  return stage?.classification === classification && stage.existingTestsPassed && (!locked || stage.probeTestsPassed);
 }
 
 function stageAndSonarCodes(input: ReviewerGateInput, stages: ReturnType<typeof validatedGate>['stages'], head: string, tree: string) {
   const codes: BlockingCode[] = [];
   const [a, b, c] = stages;
-  if (!passing(a, 'BASELINE_PASS') || !passing(c ?? b, 'CLEAN_UPGRADE')) codes.push('STAGE_NOT_PASSING');
+  if (!passing(a, 'BASELINE_PASS', !!input.probeManifest) || !passing(c ?? b, 'CLEAN_UPGRADE', !!input.probeManifest)) codes.push('STAGE_NOT_PASSING');
   const binding = input.stageBinding;
   if (!binding) codes.push('STAGE_BINDING_MISSING');
   else if (binding.sha !== (binding.kind === 'commit' ? head : binding.kind === 'tree' ? tree : undefined)
@@ -171,22 +171,28 @@ export function evidenceSummary(input: ReviewEvidence, redact: (text: string) =>
   return {
     candidate: { packageName: clip(candidate.packageName), currentVersion: clip(candidate.currentVersion), targetVersion: clip(candidate.targetVersion) },
     plan: { breakingChanges: plan.breakingChanges.slice(0, 10).map(clip), affectedFiles: plan.affectedFiles.slice(0, 15).map(clip) },
-    stages: stages.flatMap((stage) => stage ? [{ ...stage, normalizedDiffSummary: boundedText(stage.normalizedDiffSummary, redact, 1400) }] : []),
+    stages: stages.flatMap(stage => stage ? [{ ...stage, probeTestsPassed: !!input.probeManifest && stage.probeTestsPassed,
+      normalizedDiffSummary: boundedText(stage.normalizedDiffSummary, redact, 1400) }] : []),
     sonarIssues: input.sonarIssues?.slice(0, 8).map(({ rule, severity, component, line, message }) =>
       ({ rule: clip(rule), severity: clip(severity), component: clip(component), line: Number.isSafeInteger(line) ? line : undefined, message: clip(message) })),
   };
 }
 
-export function fitPacket<T extends object>(header: T, excerpts: readonly string[], limit = 28_000) {
+export function fitPacket<T extends object>(header: T, excerpts: readonly string[], optional: Record<string, unknown> = {}, limit = 28_000) {
   const selected: string[] = [];
   const packet = { ...header, excerpts: selected, omitted: false };
-  if (JSON.stringify(packet).length > limit) return { excerpts: [], omitted: true };
+  if (JSON.stringify(packet).length > limit) throw new Error('Required evidence exceeds budget');
+  const details: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(optional)) {
+    if (JSON.stringify({ ...packet, ...details, [key]: value }).length <= limit) details[key] = value;
+    else packet.omitted = true;
+  }
   for (const excerpt of excerpts) {
     selected.push(excerpt);
-    if (JSON.stringify(packet).length > limit) { selected.pop(); break; }
+    if (JSON.stringify({ ...packet, ...details }).length > limit) { selected.pop(); break; }
   }
-  packet.omitted = selected.length < excerpts.length;
-  return packet;
+  packet.omitted ||= selected.length < excerpts.length;
+  return { ...packet, ...details };
 }
 
 const lockfiles = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml']);
@@ -213,6 +219,8 @@ export async function collectBoundedReviewPacket(input: ReviewerGateInput, snaps
   const stats = await inspectGit(cwd, [...options, '--stat', '--stat-count=30', ...range], 16_000);
   const entries = changedEntries(files);
   const paths = entries.flat();
+  // A verified upgrade must have an observable diff. Probe metadata and Sonar issue details are optional.
+  if (!paths.length || !files.endsWith('\0') || !stats.trim()) throw new Error('Required diff evidence unavailable');
   const eligible = entries.filter((entry) => !entry.some((file) => lockfiles.has(basename(file).toLowerCase())));
   const excerpts: string[] = [];
   let remaining = 12_000;
@@ -225,9 +233,17 @@ export async function collectBoundedReviewPacket(input: ReviewerGateInput, snaps
   }
   if (eligible.length > 20) excerpts.push(omitted);
   const list = (paths: string[]) => paths.slice(0, 30).map((path) => boundedText(path, redact, 200));
-  const packet = fitPacket({ ...evidenceSummary(input, redact), sonarStatus: input.sonarGate?.status === 'OK' ? 'OK' : undefined,
-    files: files ? list(paths) : [omitted], stats: stats ? boundedText(stats, redact, 1500) : omitted,
-    untracked: list(await untrackedFiles(cwd, probe)), filesOmitted: paths.length > 30 }, excerpts);
+  const { sonarIssues, plan, ...summary } = evidenceSummary(input, redact);
+  const finalStage = summary.stages.at(-1);
+  if (!passing(summary.stages[0], 'BASELINE_PASS', !!probe) || !finalStage || !passing(finalStage, 'CLEAN_UPGRADE', !!probe)) {
+    throw new Error('Required stage evidence unavailable');
+  }
+  const requiredApprovalEvidence = `${finalStage.stage}: ${finalStage.classification}; ${probe
+    ? 'existing suite and probe gate passed' : 'existing suite passed; no locked probe was run'}`;
+  const packet = fitPacket({ ...summary, requiredApprovalEvidence, sonarStatus: input.sonarGate?.status === 'OK' ? 'OK' : undefined,
+    verifiedHeadSha: head, probeSha256: probe?.probeSha256,
+    files: list(paths), stats: boundedText(stats, redact, 1500),
+    untracked: list(await untrackedFiles(cwd, probe)), filesOmitted: paths.length > 30 }, excerpts, { plan, sonarIssues });
   if (!await reviewSnapshotMatches(snapshot)) throw new Error('Checkout changed');
   return packet;
 }

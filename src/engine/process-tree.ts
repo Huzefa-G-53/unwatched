@@ -1,10 +1,16 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import { isAbsolute, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 
+export const uncertainWriterLease = new AsyncLocalStorage<() => void>();
+
 export class ProcessTerminationUnconfirmed extends Error {
-  constructor() { super('Process tree termination could not be confirmed'); }
+  constructor() {
+    super('Process tree termination could not be confirmed');
+    uncertainWriterLease.getStore()?.();
+  }
 }
 
 export const treeCleanupMs = 5_000;

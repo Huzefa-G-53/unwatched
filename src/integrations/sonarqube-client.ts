@@ -1,3 +1,4 @@
+import { requireSafeTls } from '../config/tls-policy.js';
 import { readBoundedJson } from './bounded-json.js';
 
 export interface SonarQubeClientOptions {
@@ -151,28 +152,42 @@ function requestError(signal: AbortSignal, error: unknown): Error {
     ? 'SonarQube request timed out' : 'SonarQube request failed');
 }
 
+export class SonarResourceUnavailable extends Error {}
+
+import { remoteReadAttempt, retryRead, TransientRemoteRead, transientHttpRead, transientTransport } from './remote-read.js';
+
 function requestJson(base: URL, token: string | undefined, fetchImpl: typeof fetch) {
   return async (endpoint: string, params = new URLSearchParams(), parent?: AbortSignal): Promise<unknown> => {
+    requireSafeTls();
     const url = new URL(endpoint.slice(1), base);
     url.search = params.toString();
     const headers = new Headers({ Accept: 'application/json' });
-    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-    const signal = parent ? AbortSignal.any([parent, timeout]) : timeout;
-    let response: Response;
-    try {
-      if (token) headers.set('Authorization', `Bearer ${token}`);
-      response = await fetchImpl(url, { headers, signal, redirect: 'error' });
-    } catch (error) {
-      throw requestError(signal, error);
-    }
-    if (response.status === 401 || response.status === 403) throw new Error('SonarQube authentication or authorization failed');
-    if (!response.ok) throw new Error(`SonarQube request failed (HTTP ${response.status})`);
-    try {
-      return await readBoundedJson(response);
-    } catch (error) {
-      if (signal.aborted || !(error instanceof SyntaxError)) throw requestError(signal, error);
-      return malformed();
-    }
+    const attempt = () => remoteReadAttempt(async signal => {
+      let response: Response;
+      try {
+        if (token) headers.set('Authorization', `Bearer ${token}`);
+        response = await fetchImpl(url, { headers, signal, redirect: 'error' });
+      } catch (error) {
+        const safe = requestError(signal, error);
+        if (transientTransport(error)) throw new TransientRemoteRead(safe.message);
+        throw safe;
+      }
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => undefined);
+        if (response.status === 401 || response.status === 403) throw new Error('SonarQube authentication or authorization failed');
+        if (response.status === 404) throw new SonarResourceUnavailable('SonarQube request failed (HTTP 404)');
+        const message = `SonarQube request failed (HTTP ${response.status})`;
+        throw transientHttpRead(response, message) ?? new Error(message);
+      }
+      try { return await readBoundedJson(response); }
+      catch (error) {
+        if (transientTransport(error)) throw new TransientRemoteRead(requestError(signal, error).message);
+        if (signal.aborted || !(error instanceof SyntaxError)) throw requestError(signal, error);
+        return malformed();
+      }
+    }, REQUEST_TIMEOUT_MS, 'SonarQube request timed out', parent);
+    // PR polling owns its retry budget; do not multiply it at the transport layer.
+    return parent ? attempt() : retryRead(attempt);
   };
 }
 

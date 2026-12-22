@@ -5,6 +5,7 @@ import { checkoutFingerprint, engineerGit, probeIntact, untrackedFiles } from '.
 import { EngineerCheckpointError } from '../agents/migration-engineer.js';
 import type { EngineeringInput } from '../agents/migration-engineer.js';
 import { parseProcessIdentity, processLiveness, recordedPid } from '../engine/process-identity.js';
+import { windowsJobStopped } from '../engine/windows-job.js';
 import { previewTree } from './pr-lifecycle-git.js';
 
 export async function assertInterruptedWriterGone(marker: Record<string, unknown>,
@@ -12,10 +13,14 @@ export async function assertInterruptedWriterGone(marker: Record<string, unknown
   const { ownerPid, childPid } = marker;
   if (!recordedPid(ownerPid) || !recordedPid(childPid) || ownerPid === childPid ||
     await processLiveness(ownerPid, parseProcessIdentity(marker)) === 'alive') throw new EngineerCheckpointError(true);
+  if (marker.windowsJob !== undefined) {
+    if (await windowsJobStopped(marker.windowsJob, ownerPid, childPid, marker.processStartTime)) return;
+  }
   const child = await processLiveness(childPid, parseProcessIdentity({
     recordedUptimeSec: marker.childRecordedUptimeSec, processStartTime: marker.childProcessStartTime,
   }));
   if (child === 'rebooted') return;
+  if (marker.windowsJob !== undefined) throw new EngineerCheckpointError(true);
   if (child === 'alive') throw new EngineerCheckpointError(true);
   if (process.platform === 'win32' || child === 'reused') {
     // A dead launcher is not proof that descendants stopped. Never signal a reused PID.

@@ -1,3 +1,4 @@
+import { requireSafeTls } from '../config/tls-policy.js';
 import { upgradeDifference, isPackageName } from '../engine/upgrade-identity.js';
 import { cap, credentialRedactor, isCommit, object } from './analyst-safety.js';
 
@@ -50,10 +51,14 @@ async function boundedBody(response: Response, limit: number): Promise<string> {
 
 function createRequest({ fetchImpl = fetch, githubToken, timeoutMs }: ReleaseContextOptions): Request {
   return async (url, accept = 'application/json', limit = 2_000_000) => {
+    requireSafeTls();
     if (![registry, githubApi].includes(url.origin) || url.username || url.password) throw new Error(unavailable);
     const headers = new Headers({ Accept: accept });
     if (githubToken && url.origin === githubApi) headers.set('Authorization', `Bearer ${githubToken}`);
-    return boundedBody(await fetchImpl(url, { headers, redirect: 'error', signal: AbortSignal.timeout(cap(timeoutMs, 10_000, 30_000)) }), limit);
+    const candidate = candidateBudget.getStore();
+    candidate?.checkpoint();
+    const signal = combineSignals(AbortSignal.timeout(cap(timeoutMs, 10_000, 30_000)), candidate?.signal)!;
+    return boundedRead(signal, async () => boundedBody(await fetchImpl(url, { headers, redirect: 'error', signal }), limit));
   };
 }
 
@@ -120,6 +125,8 @@ function truncate(notes: string[], maximum: number): string[] {
   }
   return bounded;
 }
+
+import { boundedRead, candidateBudget, combineSignals } from '../execution-budget.js';
 
 export async function fetchReleaseContext(packageName: string, currentVersion: string, targetVersion: string, options: ReleaseContextOptions = {}): Promise<ReleaseContext> {
   const empty = (warning: string): ReleaseContext => ({ notes: [], warnings: [warning] });
