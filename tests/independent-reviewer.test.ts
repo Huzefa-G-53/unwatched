@@ -234,10 +234,12 @@ describe('IndependentReviewer offline linked worktrees', { timeout: 90_000 }, ()
     const escaped = '"'.repeat(300);
     input.migrationPlan = { ...input.migrationPlan, breakingChanges: Array<string>(10).fill(escaped), affectedFiles: Array<string>(15).fill(escaped) };
     input.sonarIssues = Array.from({ length: 8 }, (_, index) => ({ key: String(index), rule: escaped, severity: escaped, component: escaped, line: 1, message: escaped }));
-    const runner = fake(approve.replace('REPAIRED_UPGRADE:', 'RAW_UPGRADE:'));
+    const citation = 'RAW_UPGRADE: CLEAN_UPGRADE; existing suite passed; no locked probe was run';
+    const runner = fake(JSON.stringify({ decision: 'APPROVE', verdict: { ...verdict, evidence: [citation] }, findings: [] }));
     expect(await reviewMigration({ ...input, runner })).toMatchObject({ decision: 'APPROVE', canPromoteToReady: true });
     const packet = JSON.parse(runner.mock.calls[0]![1]);
-    expect(packet).toMatchObject({ omitted: true, sonarStatus: 'OK', stages: [{ stage: 'ORIGINAL' }, { stage: 'RAW_UPGRADE' }] });
+    expect(packet).toMatchObject({ omitted: true, sonarStatus: 'OK', requiredApprovalEvidence: citation,
+      stages: [{ stage: 'ORIGINAL', probeTestsPassed: false }, { stage: 'RAW_UPGRADE', probeTestsPassed: false }] });
     expect(packet).not.toHaveProperty('sonarIssues');
     expect(packet).not.toHaveProperty('probeSha256');
   });

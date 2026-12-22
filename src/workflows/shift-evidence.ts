@@ -3,6 +3,8 @@ import { causes } from '../agents/independent-reviewer.js';
 import { UPGRADE_OUTCOMES } from '../contracts/schemas.js';
 import { antiCheatViolationCodes } from '../engine/anti-cheat.js';
 import type { AntiCheatViolationCode } from '../engine/anti-cheat.js';
+import { decodeEngineeringDiagnostics } from '../engine/verification-diagnostics.js';
+import type { StageDiagnostics } from '../engine/verification-diagnostics.js';
 import type { StageExperimentResult } from '../contracts/schemas.js';
 import type { BehavioralEvidence, SonarComparison, StageObservation, StageSummary, UpgradeReportEntry } from '../reports/report-types.js';
 import type { UpgradePipelineResult } from './upgrade-outcome.js';
@@ -16,6 +18,7 @@ interface RecordedEvidence {
   diagnosis?: typeof causes[number];
   canPromoteToReady?: boolean;
   behavior?: BehavioralEvidence;
+  engineeringDiagnostics?: UpgradePipelineResult['engineeringDiagnostics'];
   sonarComparison?: SonarComparison;
   reviewOutcome?: 'APPROVE' | 'REJECT' | 'REQUEST_CHANGES';
   reviewCodes?: string[];
@@ -23,10 +26,12 @@ interface RecordedEvidence {
   recoveredAttempts?: number[];
 }
 
-function stageObservation(stage: StageExperimentResult, locked: boolean): StageObservation {
-  const completed = ['BASELINE_PASS', 'CLEAN_UPGRADE', 'BEHAVIORAL_REGRESSION'].includes(stage.classification);
-  const suite = stage.existingTestsPassed ? 'passed' : completed ? 'failed' : 'not-run';
-  const probe = !locked ? 'not-run' : stage.probeTestsPassed ? 'passed' : completed ? 'failed' : 'not-run';
+function stageObservation(stage: StageExperimentResult | undefined, locked: boolean, diagnostics?: StageDiagnostics): StageObservation | undefined {
+  if (!stage && !diagnostics) return undefined;
+  const completed = !!stage && ['BASELINE_PASS', 'CLEAN_UPGRADE', 'BEHAVIORAL_REGRESSION'].includes(stage.classification);
+  const state = (value: StageDiagnostics['suite']): StageObservation['suite'] => value === 'incomplete' ? 'not-run' : value;
+  const suite = diagnostics ? state(diagnostics.suite) : stage?.existingTestsPassed ? 'passed' : completed ? 'failed' : 'not-run';
+  const probe = !locked ? 'not-run' : diagnostics ? state(diagnostics.probe) : stage?.probeTestsPassed ? 'passed' : completed ? 'failed' : 'not-run';
   const observation = suite === 'passed' && probe === 'failed' ? 'Existing suite passed; the locked probe did not pass.'
     : suite === 'passed' && probe === 'passed' ? 'Existing suite and locked probe passed.'
     : suite === 'passed' ? 'Existing suite passed.' : undefined;
@@ -38,13 +43,15 @@ function recordedBehavior(result: UpgradePipelineResult): BehavioralEvidence | u
   const locked = !!result.probeDigest;
   const stages = result.stages;
   const original = stages?.original && stageObservation(stages.original, locked);
-  const raw = stages?.raw && stageObservation(stages.raw, locked);
-  const repaired = stages?.repaired && stageObservation(stages.repaired, locked);
+  const rawEvidence = result.engineeringDiagnostics?.raw;
+  const raw = stageObservation(stages?.raw, locked, rawEvidence);
+  const repaired = stageObservation(stages?.repaired, locked, result.engineeringDiagnostics?.repaired);
   const clean = result.cleanInstall;
   return {
     ...(original ? { original } : {}), ...(raw ? { raw } : {}), ...(repaired ? { repaired } : {}),
     ...(result.behaviorCases?.length ? { affectedBehavior: result.behaviorCases.join('; ').slice(0, 520) } : {}),
-    ...(original?.probe === 'passed' && raw?.suite === 'passed' && raw.probe === 'failed' ? { probeDetectedChange: true } : {}),
+    ...(original?.probe === 'passed' && raw?.suite === 'passed' &&
+      (raw.probe === 'failed' || rawEvidence?.category === 'PROBE_OUTPUT_CHANGED') ? { probeDetectedChange: true } : {}),
     ...(locked && clean?.result === 'passed' && clean.probeDigest === result.probeDigest ? { probeIntegrity: 'verified' } : {}),
     ...(clean ? { cleanInstall: clean } : {}),
   };
@@ -56,7 +63,9 @@ export function recordedUpgradeEvidence(result: UpgradePipelineResult, entry: Up
     ...(repairedUpgrade ? { repairedUpgrade } : {}) };
   const behavior = recordedBehavior(result);
   return { stageSummary,
-    ...(behavior ? { behavior } : {}), ...(result.sonarComparison ? { sonarComparison: result.sonarComparison } : {}),
+    ...(behavior ? { behavior } : {}),
+    ...(result.engineeringDiagnostics ? { engineeringDiagnostics: decodeEngineeringDiagnostics(result.engineeringDiagnostics) } : {}),
+    ...(result.sonarComparison ? { sonarComparison: result.sonarComparison } : {}),
     ...(result.review ? { reviewOutcome: result.review.decision, reviewCodes: result.review.blockingCodes, reviewerInvoked: result.review.llmInvoked } : {}),
     ...(result.recoveredRegressionAttempts?.length ? { recoveredAttempts: result.recoveredRegressionAttempts } : {}),
     ...(result.antiCheat ? { antiCheatPassed: result.antiCheat.passed } : {}),
@@ -165,7 +174,7 @@ function decodeComparison(value: unknown): SonarComparison {
 
 export function decodeUpgradeEvidence(value: unknown): RecordedEvidence {
   const row = exactObject(value, ['stageSummary', 'antiCheatPassed', 'violationCodes', 'probeDigest', 'sonar', 'diagnosis', 'canPromoteToReady',
-    'behavior', 'sonarComparison', 'reviewOutcome', 'reviewCodes', 'reviewerInvoked', 'recoveredAttempts']);
+    'behavior', 'sonarComparison', 'reviewOutcome', 'reviewCodes', 'reviewerInvoked', 'recoveredAttempts', 'engineeringDiagnostics']);
   const stageSummary = decodeStages(row.stageSummary);
   const violationCodes = decodeViolationCodes(row.violationCodes);
   const antiCheatPassed = optionalBoolean(row.antiCheatPassed);
@@ -180,6 +189,7 @@ export function decodeUpgradeEvidence(value: unknown): RecordedEvidence {
   const reviewerInvoked = optionalBoolean(row.reviewerInvoked);
   return { stageSummary, violationCodes,
     ...(row.behavior === undefined ? {} : { behavior: decodeBehavior(row.behavior) }),
+    ...(row.engineeringDiagnostics === undefined ? {} : { engineeringDiagnostics: decodeEngineeringDiagnostics(row.engineeringDiagnostics) }),
     ...(row.sonarComparison === undefined ? {} : { sonarComparison: decodeComparison(row.sonarComparison) }),
     ...(reviewOutcome ? { reviewOutcome } : {}), ...(reviewerInvoked === undefined ? {} : { reviewerInvoked }),
     ...(row.reviewCodes === undefined ? {} : { reviewCodes: list(row.reviewCodes, 30, value => text(value, 80)) }),
@@ -199,6 +209,7 @@ export function applyRecordedEvidence(entry: UpgradeReportEntry, evidence: Recor
   entry.reviewerSummary.canPromoteToReady = evidence.canPromoteToReady ?? null;
   if (evidence.diagnosis) entry.diagnosis = evidence.diagnosis;
   if (evidence.behavior) entry.behavioralEvidence = evidence.behavior;
+  if (evidence.engineeringDiagnostics) entry.engineeringDiagnostics = evidence.engineeringDiagnostics;
   if (evidence.sonarComparison) entry.sonarComparison = evidence.sonarComparison;
   if (evidence.reviewOutcome) entry.reviewerSummary.summary = [evidence.reviewOutcome, ...evidence.reviewCodes ?? []].join(' · ');
   if (evidence.reviewerInvoked !== undefined) entry.reviewerInvoked = evidence.reviewerInvoked;

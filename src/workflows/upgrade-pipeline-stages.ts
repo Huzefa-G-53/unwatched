@@ -5,6 +5,7 @@ import { analystEvidenceNormalizer, analystRedactor, baselineEvidenceNormalizer,
 import type { EngineeringResult } from '../agents/migration-engineer.js';
 import { isMochaProbeCommand } from '../engine/mocha-probe.js';
 import { extractExecutedTestCount } from '../engine/test-count.js';
+import { decodeEngineeringDiagnostics, decodeProbeSkipReason } from '../engine/verification-diagnostics.js';
 import type { CommandArgs } from '../engine/stage-command.js';
 import { baselineExecutionIncomplete, readStageAOutput, runStageA } from '../engine/stage-runner.js';
 import type { BaselineExperiment } from '../engine/stage-runner.js';
@@ -23,6 +24,7 @@ export function suiteOnlyBaseline(options: MigrationAnalystWorkflowOptions): Pro
     const normalizeEvidence = baselineEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken), true);
     const evidence = readStageAOutput(baseline, options.worktreePath, normalizeEvidence);
     return { testCommand: baseline.testCommand, normalizeEvidence, normalizedOutput: evidence?.normalizedOutput ?? '',
+      ...(evidence ? { suiteComparison: evidence.suiteComparison } : {}),
       existingTestCount: extractExecutedTestCount(evidence?.suiteStdout ?? '') ?? extractExecutedTestCount(evidence?.suiteStderr ?? ''),
       result: baselineExecutionIncomplete(baseline) ? { ...baseline.result, classification: 'BASELINE_FAIL', existingTestsPassed: false } : baseline.result };
   });
@@ -39,6 +41,7 @@ export async function analyze(options: MigrationAnalystWorkflowOptions): Promise
     const baseline = probe.status === 'passed' ? probe.baseline : await suiteOnlyBaseline(options);
     if (baseline.result.classification !== 'BASELINE_PASS' || !baseline.normalizedOutput) return { status: 'BASELINE_FAIL' };
     return { status: 'BASELINE_PASS', plan, baseline: { ...baseline, result: stageReceipt(baseline.result),
+      ...(probe.status === 'skipped' && probe.reason !== 'deferred' ? { probeSkipReason: probe.reason } : {}),
       normalizeDiagnosticEvidence: analystEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken)) },
       ...(probe.status === 'passed' ? { probe: probe.probeManifest } : {}) };
   } catch (error) {
@@ -56,17 +59,22 @@ export async function restoreAnalyst(data: Record<string, unknown>, options: Mig
   const probe = data.probe === undefined ? undefined : parseProbeManifest(data.probe, 'upgrade probe');
   const args = baseline?.probeCommandArgs;
   if (data.status !== 'BASELINE_PASS' || !baseline || plan.shouldDefer || plan.idempotencyKey !== options.candidate.idempotencyKey ||
-    result.stage !== 'ORIGINAL' || result.classification !== 'BASELINE_PASS' || !result.existingTestsPassed || !result.probeTestsPassed ||
+    result.stage !== 'ORIGINAL' || result.classification !== 'BASELINE_PASS' || !result.existingTestsPassed || (probe && !result.probeTestsPassed) ||
     baseline.testCommand !== options.repo.testCommand || typeof baseline.normalizedOutput !== 'string' ||
     !baseline.normalizedOutput.split('\n').every(digest)) throw new UpgradeRecoveryRequired();
   if (probe && (probe.idempotencyKey !== plan.idempotencyKey || !Array.isArray(args) || !args.every(arg => typeof arg === 'string') ||
     typeof args[0] !== 'string' || args.at(-1) !== probe.probeFilePath)) throw new UpgradeRecoveryRequired();
   const count = baseline.existingTestCount;
+  const suite = object(baseline.suiteComparison);
+  const suiteComparison = digest(suite?.exact) && digest(suite?.stable) ? { exact: suite.exact, stable: suite.stable } : undefined;
+  if (baseline.suiteComparison !== undefined && !suiteComparison) throw new UpgradeRecoveryRequired();
   const argv: CommandArgs | undefined = probe && Array.isArray(args) && typeof args[0] === 'string' ? [args[0], ...args.slice(1)] : undefined;
   return { status: 'BASELINE_PASS', plan, baseline: { result, testCommand: options.repo.testCommand, normalizedOutput: baseline.normalizedOutput,
     normalizeEvidence: baselineEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken), true),
     normalizeDiagnosticEvidence: analystEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken)),
-    ...(argv ? { probeCommandArgs: argv } : {}),
+    ...(suiteComparison ? { suiteComparison } : {}),
+    ...(!probe && baseline.probeSkipReason !== undefined ? { probeSkipReason: decodeProbeSkipReason(baseline.probeSkipReason) } : {}),
+    ...(argv && probe ? { probeCommandArgs: argv, probeCaseNames: probe.testCaseNames } : {}),
     ...(probe && isMochaProbeCommand(argv) ? { probeTestCaseNames: probe.testCaseNames } : {}),
     ...(typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? { existingTestCount: count } : {}) }, ...(probe ? { probe } : {}) };
 }
@@ -80,7 +88,7 @@ export interface EngineerHandoff {
   fingerprint: string;
   tree?: string;
 }
-const statuses = ['CLEAN_UPGRADE', 'REPAIRED', 'INSTALL_FAIL', 'REPAIR_FAILED', 'CHEAT_ABORT'] as const;
+const statuses = ['CLEAN_UPGRADE', 'REPAIRED', 'INSTALL_FAIL', 'REPAIR_FAILED', 'CHEAT_ABORT', 'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED'] as const;
 export function terminalEngineering(status: EngineeringResult['status']) { return statuses.some(value => value === status); }
 export function engineeredSuccess(result: EngineeringResult) { return result.status === 'CLEAN_UPGRADE' || result.status === 'REPAIRED'; }
 
@@ -91,7 +99,17 @@ export function restoreEngineer(data: Record<string, unknown>, maxRetries: numbe
   if (!raw || !status || typeof attempts !== 'number' || !Number.isInteger(attempts) || attempts < 0 || attempts > maxRetries ||
     !digest(data.fingerprint) || (data.tree !== undefined && !isCommit(data.tree))) throw new UpgradeRecoveryRequired();
   // The receipt checksum binds the sanitized observations, including anti-cheat codes.
-  const engineering = raw as unknown as EngineeringResult;
+  let diagnostics: EngineeringResult['diagnostics'];
+  try { diagnostics = raw.diagnostics === undefined ? undefined : decodeEngineeringDiagnostics(raw.diagnostics); }
+  catch { throw new UpgradeRecoveryRequired(); }
+  const engineering = { ...raw, ...(diagnostics ? { diagnostics } : {}) } as unknown as EngineeringResult;
+  if (status === 'REPAIR_SETUP_ISOLATED') {
+    const repair = diagnostics?.repairs?.[0];
+    if (attempts !== 1 || diagnostics?.repairs?.length !== 1 || repair?.transport !== 'permission-denied' || repair.kind !== 'exit' ||
+      repair.transportAttempts < 1 || repair.boundary !== 'repair-transport' || !repair.exitCode || engineering.antiCheatReport?.passed !== true ||
+      engineering.failureReason !== 'EXECUTION_SETUP' || data.tree !== undefined ||
+      !(engineering.unchangedSetupDependencies === 'absent' || digest(engineering.unchangedSetupDependencies))) throw new UpgradeRecoveryRequired();
+  }
   if (engineeredSuccess(engineering) && (!isCommit(data.tree) || engineering.antiCheatReport?.passed !== true)) throw new UpgradeRecoveryRequired();
   return { engineering, fingerprint: data.fingerprint, ...(isCommit(data.tree) ? { tree: data.tree } : {}) };
 }

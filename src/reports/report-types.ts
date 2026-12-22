@@ -7,7 +7,7 @@ export type UpgradeReportStatus = 'PROMOTED_READY' | 'KEPT_DRAFT_SONAR_FAILED' |
   | 'KEPT_DRAFT_REVIEW_REJECTED' | 'CLEAN_UPGRADE' | 'REPAIRED' | 'DEFERRED' | 'REPAIR_FAILED'
   | 'INSTALL_FAIL' | 'CHEAT_ABORT' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED' | 'RECOVERY_REQUIRED'
   | 'LIFECYCLE_FAILED' | 'PROMOTION_STATE_UNCERTAIN' | 'INVALID_HANDOFF' | 'KEPT_DRAFT_HEAD_DRIFT'
-  | 'CANDIDATE_TIMEOUT' | 'REVIEW_TIMEOUT' | 'REMOTE_READ_FAILED' | 'KEPT_DRAFT_REMOTE_READ_FAILED';
+  | 'DEFERRED_UNEXPLAINED_OUTPUT' | 'REPAIR_SETUP_ISOLATED' | 'CANDIDATE_TIMEOUT' | 'REVIEW_TIMEOUT' | 'REMOTE_READ_FAILED' | 'KEPT_DRAFT_REMOTE_READ_FAILED';
 
 export interface StageObservation {
   suite: 'passed' | 'failed' | 'not-run';
@@ -62,6 +62,7 @@ export interface UpgradeReportEntry extends Pick<UpgradeCandidate, 'idempotencyK
   stageSummary: StageSummary;
   pipelineRunId?: string;
   behavioralEvidence?: BehavioralEvidence;
+  engineeringDiagnostics?: import('../engine/verification-diagnostics.js').EngineeringDiagnostics;
   reviewerInvoked?: boolean;
   recoveredAttempts?: readonly number[];
   sonarComparison?: SonarComparison;
@@ -138,7 +139,7 @@ function evidenceKey(entry: UpgradeReportEntry): string {
     entry.antiCheatPassed, entry.antiCheatViolations.map(v => [v.code, v.filePath, v.lineNumber, v.snippet, v.message]),
     gate.status, gate.analyzedHeadSha, gate.matchesExpectedHead, gate.failingConditions ?? [], gate.newIssuesCount,
     reviewer.decision, reviewer.canPromoteToReady, reviewer.confidence, reviewer.blockerCount, reviewer.summary,
-    entry.diagnosis, entry.behavioralEvidence, entry.sonarComparison,
+    entry.diagnosis, entry.behavioralEvidence, entry.sonarComparison, entry.engineeringDiagnostics,
   ]);
 }
 

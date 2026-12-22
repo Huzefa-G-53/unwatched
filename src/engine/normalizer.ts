@@ -1,5 +1,6 @@
 import { tmpdir } from 'node:os';
 import { stripVTControlCharacters } from 'node:util';
+import { extractExecutedTestCount } from './test-count.js';
 
 function replacePath(output: string, path: string): string {
   let end = path.length;
@@ -20,6 +21,25 @@ export function normalizeOutput(raw: string, worktreePath?: string): string {
     .replace(/(?<![\w.-])(localhost|127\.0\.0\.1):(\d{1,5})(?![\w.-])/gi,
       (original: string, host: string, port: string) => Number(port) <= 65535 ? `${host}:<PORT>` : original)
     .replace(/(?<![\w.])\d+(?:\.\d+)?(?:ms|s)\b/g, '<DURATION>');
+}
+
+// Normalize only reporter timing backed by a complete summary. Application text,
+// counts, skip directives and stderr remain evidence.
+function nodeSpecTiming(text: string): string {
+  const footer = /^ℹ tests (\d+)\nℹ suites (\d+)\nℹ pass (\d+)\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms (\d+(?:\.\d+)?)\n*$/m.exec(text);
+  if (!footer || footer.index + footer[0].length !== text.length || footer[1] !== footer[3] || Number(footer[1]) < 1) return text;
+  const body = text.slice(0, footer.index);
+  const resultTiming = /^(\s*✔ [^\r\n]+ \()\d+(?:\.\d+)?ms(\))$/gm;
+  const expected = Number(footer[1]) + Number(footer[2]);
+  if (!Number.isSafeInteger(expected) || [...body.matchAll(resultTiming)].length !== expected) return text;
+  return body.replace(resultTiming, '$1<DURATION>$2') + footer[0].replace(/(ℹ duration_ms )\d+(?:\.\d+)?/, '$1<DURATION>');
+}
+
+export function normalizeSuiteTiming(stdout: string): string {
+  const text = stripVTControlCharacters(stdout).replaceAll('\r\n', '\n');
+  if (!/^TAP version 13$/m.test(text) || !/^1\.\.\d+$/m.test(text) || extractExecutedTestCount(text) === null) return nodeSpecTiming(text);
+  return text.replace(/(^  +---\n)(  +duration_ms: )\d+(?:\.\d+)?(?=\n)/gm, '$1$2<DURATION>')
+    .replace(/(^# todo \d+\n# duration_ms )\d+(?:\.\d+)?(?=\n*$)/m, '$1<DURATION>');
 }
 
 export interface NormalizedDiff { identical: boolean; summary: string }

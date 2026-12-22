@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { isCommit, inside, object, sha256 } from '../agents/analyst-safety.js';
 import { assertInitialCheckout, authorizeWorktree, effectiveLockfile, engineerGit } from '../agents/engineer-audit.js';
+import { installedDependencyFingerprint } from '../agents/repair-execution-inputs.js';
 import type { MigrationEngineeringInput } from '../agents/migration-engineer.js';
 import { reviewRedactor } from '../agents/reviewer-context.js';
 import { MAX_RETRIES, parseTargetRepoConfig, parseUpgradeCandidate, WIP_CAP } from '../contracts/schemas.js';
@@ -269,10 +270,20 @@ async function analyst(ctx: Context, entry: ManagedWorktree, options: MigrationA
   return { handoff, expected };
 }
 
+async function validateIsolatedSetup(ctx: Context, input: MigrationEngineeringInput, dependencies: unknown) {
+  if (await ctx.receipts.read('PUBLICATION_STARTED') || typeof dependencies !== 'string' ||
+    await installedDependencyFingerprint(input.worktreePath) !== dependencies || !input.verifyRecoveryArchive) throw new UpgradeRecoveryRequired();
+  await input.verifyRecoveryArchive().catch(() => { throw new UpgradeRecoveryRequired(); });
+}
+
 async function engineer(ctx: Context, input: MigrationEngineeringInput, options: MigrationAnalystWorkflowOptions, expected: unknown): Promise<EngineerHandoff> {
   const saved = await ctx.receipts.read('ENGINEER_COMPLETED');
   if (saved) {
     const recovered = restoreEngineer(saved, input.maxRetries);
+    if (recovered.engineering.diagnostics) ctx.base.engineeringDiagnostics = recovered.engineering.diagnostics;
+    if (recovered.engineering.status === 'REPAIR_SETUP_ISOLATED') {
+      await validateIsolatedSetup(ctx, input, recovered.engineering.unchangedSetupDependencies);
+    }
     if (recovered.engineering.status === 'CHEAT_ABORT') {
       await verifyAnalysis(options, input.probeManifest, false).catch(() => { throw new UpgradeRecoveryRequired(); });
     }
@@ -285,6 +296,8 @@ async function engineer(ctx: Context, input: MigrationEngineeringInput, options:
     await ctx.receipts.write('ENGINEERING_STARTED', {});
   }
   const observed = await runMigrationEngineerWorkflow(input, ctx.input.runtime);
+  if (observed.diagnostics) ctx.base.engineeringDiagnostics = observed.diagnostics;
+  if (observed.status === 'REPAIR_SETUP_ISOLATED') await validateIsolatedSetup(ctx, input, observed.unchangedSetupDependencies);
   const expectedTreeCheckout = observed.checkoutBinding;
   if (!terminalEngineering(observed.status) || !digest(expectedTreeCheckout) || expectedTreeCheckout !== await fingerprint(input.worktreePath)) {
     throw new UpgradeRecoveryRequired();
@@ -360,7 +373,7 @@ async function diagnose(ctx: Context, input: MigrationEngineeringInput, handoff:
   return result;
 }
 
-const completedStatuses = [...memoryStatuses, 'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'CANDIDATE_TIMEOUT', 'REVIEW_TIMEOUT', 'REMOTE_READ_FAILED'] as const;
+const completedStatuses = [...memoryStatuses, 'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'CANDIDATE_TIMEOUT', 'REVIEW_TIMEOUT', 'REMOTE_READ_FAILED', 'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED'] as const;
 
 async function finish(ctx: Context, saved: Record<string, unknown>): Promise<UpgradePipelineResult> {
   const result = object(saved.result);
@@ -381,6 +394,19 @@ async function finish(ctx: Context, saved: Record<string, unknown>): Promise<Upg
   if (!ctx.input.keepWorktreeOnExit && status !== 'KEPT_DRAFT_HEAD_DRIFT' && !localReviewRejected) {
     await removePinnedWorktree(ctx.pinned, head, async path => {
       await authorizeWorktree(path, ctx.pinned.repo, ctx.pinned.baseRef, head);
+      if (status === 'REPAIR_SETUP_ISOLATED') {
+        const completed = await ctx.receipts.read('ENGINEER_COMPLETED');
+        const dependencies = object(completed?.engineering)?.unchangedSetupDependencies;
+        if (await ctx.receipts.read('PUBLICATION_STARTED') || typeof dependencies !== 'string' ||
+          await installedDependencyFingerprint(path) !== dependencies) return false;
+        if (ctx.publishing) {
+          const target = upgradePublishingTarget(ctx.pinned.repo);
+          const branch = String(saved.branch);
+          const git = ctx.input.gitOps ?? defaultLifecycleGit;
+          if (await git.remoteHead(path, branch, target) !== null ||
+            await ctx.publishing.clients().githubClient.hasPullRequestByHead({ ...target, headBranch: branch })) return false;
+        }
+      }
       return (await revision(path, String(saved.branch))).head === head && await fingerprint(path) === expected;
     }).catch(() => { throw new UpgradeRecoveryRequired(); });
   }
@@ -545,6 +571,7 @@ async function executeEngineering(ctx: Context, entry: ManagedWorktree,
   const status = completedStatuses.find(value => value === engineering.status);
   if (!status) throw new UpgradeRecoveryRequired();
   const result: UpgradePipelineResult = { ...base, status, stages, attemptsUsed: engineering.attempts,
+    ...(engineering.diagnostics ? { engineeringDiagnostics: engineering.diagnostics } : {}),
     ...(engineering.recoveredRegressionAttempts ? { recoveredRegressionAttempts: engineering.recoveredRegressionAttempts } : {}),
     ...(probe ? { probeDigest: probe.probeSha256, behaviorCases: probe.testCaseNames.slice(0, 5).map(name => redact(name).slice(0, 100)) } : {}), ...(engineering.antiCheatReport ? { antiCheat: engineering.antiCheatReport } : {}) };
   if (engineeredSuccess(engineering)) return { phase: 'review', run: () => publishOrReview(ctx, entry, engineeringInput, step, result) };

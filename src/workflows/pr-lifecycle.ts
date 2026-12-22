@@ -73,9 +73,9 @@ interface Context {
 }
 
 function validCount(value: number | null | undefined) { return value == null || Number.isSafeInteger(value) && value >= 0; }
-function cleanStage(value: unknown, stage: 'RAW_UPGRADE' | 'REPAIRED_UPGRADE') {
+function cleanStage(value: unknown, stage: 'RAW_UPGRADE' | 'REPAIRED_UPGRADE', locked: boolean) {
   const parsed = parseStageExperimentResult(value);
-  if (parsed.stage !== stage || parsed.classification !== 'CLEAN_UPGRADE' || !parsed.existingTestsPassed || !parsed.probeTestsPassed) {
+  if (parsed.stage !== stage || parsed.classification !== 'CLEAN_UPGRADE' || !parsed.existingTestsPassed || (locked && !parsed.probeTestsPassed)) {
     throw new Error('Upgrade was not verified');
   }
   return parsed;
@@ -101,8 +101,8 @@ function validate(input: PrLifecycleInput) {
     || !isCommit(input.stageBinding.sha) || input.stageBinding.probeSha256 !== probe?.probeSha256
     || !['tree', 'commit'].includes(input.stageBinding.kind)) throw new Error('Invalid lifecycle handoff');
   if (outcome.stageBResult !== undefined && parseStageExperimentResult(outcome.stageBResult).stage !== 'RAW_UPGRADE') throw new Error('Invalid Stage B handoff');
-  if (outcome.status === 'CLEAN_UPGRADE' && outcome.attempts === 0 && outcome.stageCResult === undefined) cleanStage(outcome.stageBResult, 'RAW_UPGRADE');
-  else if (outcome.status === 'REPAIRED' && outcome.attempts > 0) cleanStage(outcome.stageCResult, 'REPAIRED_UPGRADE');
+  if (outcome.status === 'CLEAN_UPGRADE' && outcome.attempts === 0 && outcome.stageCResult === undefined) cleanStage(outcome.stageBResult, 'RAW_UPGRADE', !!probe);
+  else if (outcome.status === 'REPAIRED' && outcome.attempts > 0) cleanStage(outcome.stageCResult, 'REPAIRED_UPGRADE', !!probe);
   else throw new Error('Invalid lifecycle handoff');
   const cap = input.wipCap ?? WIP_CAP;
   if (!Number.isInteger(cap) || cap < 1 || cap > WIP_CAP || !input.managedRepositories.some((repo) => targetKey(repo) === targetKey(target))) {
@@ -288,7 +288,7 @@ async function reconcileVerifiedRepair(context: Context, used: number, verified:
   const pr = await input.githubClient.getPullRequest({ ...target, pullNumber: draft.pullNumber });
   if (!pr.open || !pr.draft || pr.number !== draft.pullNumber || pr.nodeId !== draft.nodeId || pr.headBranch !== branch ||
     pr.baseBranch !== input.repo.baseBranch || pr.headSha !== previous || await git.remoteHead(cwd, branch, target) !== previous) return false;
-  const repaired = cleanStage(verified.stage, 'REPAIRED_UPGRADE');
+  const repaired = cleanStage(verified.stage, 'REPAIRED_UPGRADE', !!input.probeManifest);
   if (input.probeManifest) await verifyArchivedProbe(input, input.probeManifest);
   if (typeof verified.dependencies !== 'string' || await installedDependencyFingerprint(cwd) !== verified.dependencies) return false;
   const local = await revision(cwd, branch);
@@ -332,7 +332,7 @@ async function recoverProgress(context: Context): Promise<boolean> {
     if (count !== null && (typeof count !== 'number' || !validCount(count))) return false;
     context.progress = { ...local, used, count, ...(checkoutBinding ? { checkoutBinding } : {}),
       ...(used > minimum ? { repaired: { stage: 'REPAIRED_UPGRADE', classification: 'CLEAN_UPGRADE', existingTestsPassed: true,
-        probeTestsPassed: true, normalizedDiffSummary: 'Previously verified; detailed evidence was not checkpointed.', durationMs: 0 } } : {}) };
+        probeTestsPassed: !!input.probeManifest, normalizedDiffSummary: 'Previously verified; detailed evidence was not checkpointed.', durationMs: 0 } } : {}) };
     if (prepared) {
       if (typeof prepared.previous !== 'string' || !isCommit(prepared.previous)) return false;
       const draft = await journal.read('DRAFT_PR_OPENED');
@@ -438,7 +438,7 @@ async function repair(context: Context, pr: GitHubPullRequest, sonar: SonarPrGat
   if (result.status === 'CHEAT_ABORT') return 'CHEAT_ABORT';
   if (result.status === 'RECOVERY_REQUIRED' || result.status === 'CHECKPOINT_FAILED') return 'RECOVERY_REQUIRED';
   if (result.status !== 'SONAR_REPAIRED' || !fingerprint || !result.attempts || progress.used > input.maxRetries) return 'KEPT_DRAFT_SONAR_FAILED';
-  progress.repaired = cleanStage(result.stageCResult, 'REPAIRED_UPGRADE');
+  progress.repaired = cleanStage(result.stageCResult, 'REPAIRED_UPGRADE', !!input.probeManifest);
   const checkpoint = getOmegaCheckpointFile(input.runtime);
   if (!checkpoint) return 'RECOVERY_REQUIRED';
   const tree = await previewTree(cwd, dirname(checkpoint), input.probeManifest);

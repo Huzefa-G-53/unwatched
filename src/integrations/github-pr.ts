@@ -173,7 +173,7 @@ export function buildMigrationPrBody(input: {
   return [identity, '', `Upgrade **${clean(candidate.packageName)}** from ${clean(candidate.currentVersion)} to ${clean(candidate.targetVersion)}.`, '',
     '### Breaking changes', ...(migrationPlan.breakingChanges.length ? migrationPlan.breakingChanges.slice(0, 10).map((change) => `- ${clean(change)}`) : ['- None identified in the migration plan.']), '',
     '### Verification', ...input.stages.map(({ stage, classification, existingTestsPassed, probeTestsPassed }) =>
-      `- ${stage}: ${classification}; suite ${existingTestsPassed ? 'passed' : 'not passed'}, probe check ${probeTestsPassed ? 'passed' : 'not passed'}.`),
+      `- ${stage}: ${classification}; suite ${existingTestsPassed ? 'passed' : 'not passed'}, probe ${!input.probeManifest ? 'not run' : probeTestsPassed ? 'passed' : 'not passed'}.`),
     ...(input.probeManifest ? [`- Locked probe SHA-256: ${input.probeManifest.probeSha256}`] : []),
     `- Anti-cheat: ${input.antiCheatPassed ? 'passed' : 'not passed'}.`, `- SonarQube PR gate: ${input.sonarStatus ?? 'pending'}.`,
     `- Independent review: ${input.reviewStatus ?? 'pending'}.`,

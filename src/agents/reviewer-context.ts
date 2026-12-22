@@ -15,6 +15,7 @@ export interface ReviewEvidence {
   stageAResult?: StageExperimentResult;
   stageBResult?: StageExperimentResult;
   stageCResult?: StageExperimentResult;
+  probeManifest?: ProbeManifest;
   sonarIssues?: readonly SonarIssue[];
   credentialValues?: readonly string[];
   /** Optional redaction for credentials held by upstream clients. */
@@ -26,7 +27,6 @@ export interface ReviewerGateInput extends ReviewEvidence {
   worktreePath: string;
   baseRef: string;
   headSha?: string;
-  probeManifest?: ProbeManifest;
   stageBinding?: { kind: 'commit' | 'tree'; sha: string; probeSha256?: string };
   baselineTestCount?: number | null;
   candidateTestCount?: number | null;
@@ -89,14 +89,14 @@ function validatedGate(input: ReviewerGateInput, redact: (text: string) => strin
   return { ...evidence, probe };
 }
 
-function passing(stage: StageExperimentResult | undefined, classification: string) {
-  return stage?.classification === classification && stage.existingTestsPassed && stage.probeTestsPassed;
+function passing(stage: StageExperimentResult | undefined, classification: string, locked: boolean) {
+  return stage?.classification === classification && stage.existingTestsPassed && (!locked || stage.probeTestsPassed);
 }
 
 function stageAndSonarCodes(input: ReviewerGateInput, stages: ReturnType<typeof validatedGate>['stages'], head: string, tree: string) {
   const codes: BlockingCode[] = [];
   const [a, b, c] = stages;
-  if (!passing(a, 'BASELINE_PASS') || !passing(c ?? b, 'CLEAN_UPGRADE')) codes.push('STAGE_NOT_PASSING');
+  if (!passing(a, 'BASELINE_PASS', !!input.probeManifest) || !passing(c ?? b, 'CLEAN_UPGRADE', !!input.probeManifest)) codes.push('STAGE_NOT_PASSING');
   const binding = input.stageBinding;
   if (!binding) codes.push('STAGE_BINDING_MISSING');
   else if (binding.sha !== (binding.kind === 'commit' ? head : binding.kind === 'tree' ? tree : undefined)
@@ -171,7 +171,8 @@ export function evidenceSummary(input: ReviewEvidence, redact: (text: string) =>
   return {
     candidate: { packageName: clip(candidate.packageName), currentVersion: clip(candidate.currentVersion), targetVersion: clip(candidate.targetVersion) },
     plan: { breakingChanges: plan.breakingChanges.slice(0, 10).map(clip), affectedFiles: plan.affectedFiles.slice(0, 15).map(clip) },
-    stages: stages.flatMap((stage) => stage ? [{ ...stage, normalizedDiffSummary: boundedText(stage.normalizedDiffSummary, redact, 1400) }] : []),
+    stages: stages.flatMap(stage => stage ? [{ ...stage, probeTestsPassed: !!input.probeManifest && stage.probeTestsPassed,
+      normalizedDiffSummary: boundedText(stage.normalizedDiffSummary, redact, 1400) }] : []),
     sonarIssues: input.sonarIssues?.slice(0, 8).map(({ rule, severity, component, line, message }) =>
       ({ rule: clip(rule), severity: clip(severity), component: clip(component), line: Number.isSafeInteger(line) ? line : undefined, message: clip(message) })),
   };
@@ -234,10 +235,11 @@ export async function collectBoundedReviewPacket(input: ReviewerGateInput, snaps
   const list = (paths: string[]) => paths.slice(0, 30).map((path) => boundedText(path, redact, 200));
   const { sonarIssues, plan, ...summary } = evidenceSummary(input, redact);
   const finalStage = summary.stages.at(-1);
-  if (!passing(summary.stages[0], 'BASELINE_PASS') || !finalStage || !passing(finalStage, 'CLEAN_UPGRADE')) {
+  if (!passing(summary.stages[0], 'BASELINE_PASS', !!probe) || !finalStage || !passing(finalStage, 'CLEAN_UPGRADE', !!probe)) {
     throw new Error('Required stage evidence unavailable');
   }
-  const requiredApprovalEvidence = `${finalStage.stage}: ${finalStage.classification}; existing suite and probe gate passed`;
+  const requiredApprovalEvidence = `${finalStage.stage}: ${finalStage.classification}; ${probe
+    ? 'existing suite and probe gate passed' : 'existing suite passed; no locked probe was run'}`;
   const packet = fitPacket({ ...summary, requiredApprovalEvidence, sonarStatus: input.sonarGate?.status === 'OK' ? 'OK' : undefined,
     verifiedHeadSha: head, probeSha256: probe?.probeSha256,
     files: list(paths), stats: boundedText(stats, redact, 1500),

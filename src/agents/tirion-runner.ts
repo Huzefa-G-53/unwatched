@@ -22,6 +22,7 @@ export interface TirionRepairOptions {
 
 export interface TirionRepairResult extends ProcessResult {
   safeToReplay?: true;
+  writerStopped?: true;
   transportFailure?: 'connection-lost' | 'permission-denied';
   kind: 'exit' | 'signal' | 'native-timeout' | 'uncertain-exit' | 'launch-failed';
 }
@@ -45,7 +46,7 @@ export function repairRedactor(env = process.env, extra: readonly string[] = [])
 }
 
 function structuredFailure(result: ProcessResult): TirionRepairResult['transportFailure'] {
-  if (Buffer.byteLength(result.stdout) > repairOutputLimit) return undefined;
+  if (result.timedOut || result.signal || result.exitCode === null || result.exitCode <= 0 || Buffer.byteLength(result.stdout) > repairOutputLimit) return undefined;
   try {
     const receipt = object(JSON.parse(result.stdout));
     if (receipt?.schema_version !== 1 || receipt.exit_code !== result.exitCode) return undefined;
@@ -84,14 +85,15 @@ export async function runTirionRepair({ worktreePath, prompt, executor = runComm
       cwd: worktreePath, timeoutMs, env: sanitizeChildEnv(env), stdin: redact(prompt), maxOutputBytes: repairOutputLimit, ...(recordSpawn ? { onSpawn: recordSpawn } : {}),
     });
     const kind = classifyExit(observed);
-    await shiftEvents.getStore()?.('TIRION_ATTEMPT', { durationMs: Math.round(observed.durationMs), exitCode: observed.exitCode, kind });
+    const transportFailure = structuredFailure(observed);
+    await shiftEvents.getStore()?.('TIRION_ATTEMPT', { durationMs: Math.round(observed.durationMs), exitCode: observed.exitCode, kind,
+      ...(transportFailure ? { transportFailure } : {}) });
     const timedOut = observed.timedOut || observed.exitCode === 143;
     const excerpt = (text: string) => {
       if (timedOut || Buffer.byteLength(text) > repairOutputLimit) return '';
       const safe = redact(text);
       return Buffer.byteLength(safe) <= repairOutputLimit ? safe : '';
     };
-    const transportFailure = structuredFailure(observed);
     const nativeTransient = nativePid !== undefined && transportFailure !== 'permission-denied' &&
       (kind === 'native-timeout' || kind === 'signal' || observed.exitCode === 75 || transportFailure === 'connection-lost');
     if (process.platform !== 'win32' && nativePid !== undefined && nativeTransient && kind !== 'native-timeout') {
@@ -100,7 +102,16 @@ export async function runTirionRepair({ worktreePath, prompt, executor = runComm
       }
     }
     if (process.platform !== 'win32' && nativePid !== undefined && kind === 'native-timeout' && !pidGone(nativePid)) throw new ProcessTerminationUnconfirmed();
-    return { ...observed, ...(nativeTransient ? { safeToReplay: true } : {}), kind, timedOut,
+    // A Windows native result requires a drained Job Object receipt. On other hosts
+    // explicitly drain the native process group for a permission failure as well.
+    let writerStopped = false;
+    if (kind === 'exit' && transportFailure === 'permission-denied') {
+      if (nativePid !== undefined) {
+        writerStopped = process.platform === 'win32' || (await terminateProcessTree(nativePid) && pidGone(nativePid));
+        if (!writerStopped) throw new ProcessTerminationUnconfirmed();
+      } else writerStopped = observed.safeToReplay === true;
+    }
+    return { ...observed, ...(nativeTransient ? { safeToReplay: true } : {}), ...(writerStopped ? { writerStopped: true } : {}), kind, timedOut,
       ...(transportFailure ? { transportFailure } : {}), stdout: excerpt(observed.stdout), stderr: excerpt(observed.stderr) };
   } catch (error) {
     if (error instanceof ProcessTerminationUnconfirmed) throw error;

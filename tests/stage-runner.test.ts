@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseStageExperimentResult } from '../src/contracts/schemas.js';
 import type { TargetRepoConfig, UpgradeCandidate } from '../src/contracts/schemas.js';
-import { applyRawUpgrade, parseTestCommand, runStageA, runStageB, runStageC } from '../src/engine/stage-runner.js';
+import { applyRawUpgrade, parseTestCommand, readUpgradeEvidence, runStageA, runStageB, runStageC } from '../src/engine/stage-runner.js';
 
 const repo: TargetRepoConfig = {
   id: 'fixture', name: 'Fixture', repoUrl: 'https://example.invalid/fixture', localPath: '.', baseBranch: 'main',
@@ -64,6 +64,21 @@ describe('offline stage experiments', () => {
     expect(JSON.parse(await readFile(join(cwd, 'package.json'), 'utf8'))).toEqual({ ...manifest(), devDependencies: { widget: '2.0.0' } });
     expect(await readFile(join(cwd, 'suite.mjs'), 'utf8')).toBe(suite);
     expect(await readFile(join(cwd, 'probe.mjs'), 'utf8')).toBe(probeScript);
+  }, 20_000);
+
+  it('separates validated TAP timing from unexplained passing-suite output', async () => {
+    const tap = (timing: number, total: number) => `TAP version 13\n# total: ${total}\nok 1 - fixture\n1..1\n# tests 1\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms ${timing}`;
+    const output = (timing: number, total: number) => writeFile(join(cwd, 'suite.mjs'), `console.log(${JSON.stringify(tap(timing, total))})`);
+    await output(1, 42);
+    const baseline = await runStageA(cwd, repo);
+    await output(2, 42);
+    const noise = await runStageB(cwd, repo, candidate, baseline, undefined, install);
+    expect(noise).toMatchObject({ classification: 'CLEAN_UPGRADE', existingTestsPassed: true, probeTestsPassed: false });
+    expect(readUpgradeEvidence(noise)?.diagnostics).toMatchObject({ category: 'RUNNER_NOISE', suiteCount: 1, probe: 'not-run' });
+    await output(2, 43);
+    const ambiguous = await runStageC(cwd, repo, baseline);
+    expect(ambiguous).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT', existingTestsPassed: true, probeTestsPassed: false });
+    expect(readUpgradeEvidence(ambiguous)?.diagnostics).toMatchObject({ category: 'UNEXPLAINED_SUITE_OUTPUT', suiteOutput: 'changed' });
   }, 20_000);
 
   it.each([

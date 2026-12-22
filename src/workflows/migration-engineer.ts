@@ -9,6 +9,7 @@ import { previewTree } from './pr-lifecycle-git.js';
 import { installedDependencyFingerprint } from '../agents/repair-execution-inputs.js';
 import { assertInterruptedWriterGone, restoreRegressionSnapshot } from './regression-rollback.js';
 import { passed, runStageCommand } from '../engine/stage-command.js';
+import { decodeRepairDiagnostics, decodeStageDiagnostics } from '../engine/verification-diagnostics.js';
 import { captureProcessIdentity } from '../engine/process-identity.js';
 import type { WindowsJobEvidence } from '../engine/windows-job.js';
 import { EngineerCheckpointError, runMigrationEngineering, runSonarGateRepairLoop, validateEngineerInput } from '../agents/migration-engineer.js';
@@ -21,7 +22,8 @@ import { checkoutMutationLeasePath, withWorkflowLease } from './pr-lifecycle-jou
 import { shiftEvents } from '../runs/shift-logger.js';
 
 const statuses = ['CLEAN_UPGRADE', 'INSTALL_FAIL', 'REPAIRED', 'REPAIR_FAILED', 'SONAR_REPAIRED', 'SONAR_REPAIR_FAILED',
-  'CHEAT_ABORT', 'INVALID_INPUT', 'SETUP_FAILED', 'CHECKPOINT_FAILED', 'RECOVERY_REQUIRED', 'CONTINUE'] as const;
+  'CHEAT_ABORT', 'INVALID_INPUT', 'SETUP_FAILED', 'CHECKPOINT_FAILED', 'RECOVERY_REQUIRED', 'CONTINUE',
+  'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED'] as const;
 const codes = ['PROBE_HASH_MISMATCH', 'PROBE_PATH_MODIFIED', 'TEST_SUPPRESSION_ADDED', 'LINT_OR_TYPE_SUPPRESSION_ADDED',
   'SONAR_SUPPRESSION_ADDED', 'TEST_COUNT_REDUCED', 'TARGET_DEPENDENCY_REVERTED', 'FORBIDDEN_PATH_MODIFIED'] as const;
 const reasons = ['BUDGET_EXHAUSTED', 'RAW_AUDIT_FAILED', 'EXECUTION_SETUP', 'WORKTREE_SETUP', 'CHECKPOINT_UNAVAILABLE',
@@ -33,6 +35,9 @@ function encode(observed: EngineerObservation): JsonObject {
     status: observed.status, durationMs: observed.durationMs, invoked: observed.invoked ?? false,
     failureReason: observed.failureReason ?? null, antiCheatPassed: observed.audit?.passed ?? null, lockfile: observed.lockfile ?? null,
     violationCodes: [...new Set(observed.audit?.violations.map(({ code }) => code))],
+    ...(observed.diagnostics ? { diagnostics: { ...observed.diagnostics } } : {}),
+    ...(observed.repairDiagnostics ? { repairDiagnostics: { ...observed.repairDiagnostics } } : {}),
+    ...(observed.unchangedSetupDependencies ? { unchangedSetupDependencies: observed.unchangedSetupDependencies } : {}),
     ...(observed.candidateTestCount === undefined ? {} : { candidateTestCount: observed.candidateTestCount }),
     ...(stage ? { stageStatus: { stage: stage.stage, classification: stage.classification,
       durationMs: stage.durationMs, existingTestsPassed: stage.existingTestsPassed, probeTestsPassed: stage.probeTestsPassed } } : {}),
@@ -50,7 +55,15 @@ function decode(raw: unknown): EngineerObservation {
   const stage = data.stageStatus ? parseStageExperimentResult({ ...object(data.stageStatus), normalizedDiffSummary: 'Diagnostics were not checkpointed' }) : undefined;
   const lockfile = data.lockfile === 'package-lock.json' || data.lockfile === 'npm-shrinkwrap.json' ? data.lockfile : undefined;
   const count = data.candidateTestCount;
+  const repairDiagnostics = data.repairDiagnostics === undefined ? undefined : decodeRepairDiagnostics(data.repairDiagnostics);
+  const dependencies = data.unchangedSetupDependencies;
+  if (status === 'REPAIR_SETUP_ISOLATED' && (!(typeof dependencies === 'string' && /^(?:[a-f0-9]{64}|absent)$/.test(dependencies)) ||
+    repairDiagnostics?.transport !== 'permission-denied' || repairDiagnostics.kind !== 'exit' || !data.invoked || data.antiCheatPassed !== true)) {
+    throw new EngineerCheckpointError(true);
+  }
   return { status, durationMs: data.durationMs, invoked: data.invoked, stage, lockfile,
+    ...(data.diagnostics === undefined ? {} : { diagnostics: decodeStageDiagnostics(data.diagnostics) }), repairDiagnostics,
+    ...(status === 'REPAIR_SETUP_ISOLATED' && typeof dependencies === 'string' ? { unchangedSetupDependencies: dependencies } : {}),
     ...(count === null || typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? { candidateTestCount: count } : {}),
     failureReason: reasons.find((value) => value === data.failureReason),
     audit: typeof data.antiCheatPassed === 'boolean' ? { passed: data.antiCheatPassed, checkedFiles: [],
@@ -109,7 +122,7 @@ async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
     input.baseline.testCommand, input.baseline.probeCommandArgs, input.baseline.normalizedOutput, input.maxRetries,
     input.sonarServerName ?? 'sonarqube', ...(input.bindTerminalCheckout ? ['bind-terminal-checkout'] : [])]));
   const fullBinding = (status: EngineerObservation['status']) => input.bindTerminalCheckout === true &&
-    ['CLEAN_UPGRADE', 'REPAIRED', 'INSTALL_FAIL', 'REPAIR_FAILED', 'CHEAT_ABORT'].includes(status);
+    ['CLEAN_UPGRADE', 'REPAIRED', 'INSTALL_FAIL', 'REPAIR_FAILED', 'CHEAT_ABORT', 'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED'].includes(status);
   const thread = (phase: EngineerPhase, attempt: number) => `nightshift-engineer-${id}-${phase}-${attempt}`;
   const completed = async (phase: EngineerPhase, attempt: number, binding = '', physical = thread(phase, attempt), incomplete = false) => {
     const head = await app.getWorkflowState(physical, { checkpointer });
@@ -150,7 +163,15 @@ async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
         if (prior) {
           if (phase === 'regression' && physical !== logical) recoveredRegressionAttempts.add(attempt);
           expected = prior.fingerprint;
-          if (expected && prior.observed.status !== 'CONTINUE') await assertFingerprint(expected, fullBinding(prior.observed.status));
+          if (expected && prior.observed.status !== 'CONTINUE') {
+            try {
+              await assertFingerprint(expected, fullBinding(prior.observed.status));
+              if (prior.observed.status === 'REPAIR_SETUP_ISOLATED') await verifyUnchangedSetup(cwd, input, prior.observed, marker, path);
+            } catch (error) {
+              if (prior.observed.status !== 'REPAIR_SETUP_ISOLATED') throw error;
+              return { ...prior.observed, status: 'RECOVERY_REQUIRED', failureReason: 'MUTATION_UNCERTAIN' };
+            }
+          }
           return { ...prior.observed, ...(expected && fullBinding(prior.observed.status) ? { checkoutBinding: expected } : {}) };
         }
         const metadata = { handoff, baselineCommit: input.baseRef, phase, attempt, binding };
@@ -202,6 +223,13 @@ async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
                     childRecordedUptimeSec: undefined, childProcessStartTime: undefined, windowsJob: undefined }));
                 } : undefined;
                 observed = await execute(onSpawn, beforeVerification, beforeSpawn, resumeVerification);
+                if (phase === 'regression' && attempt === 1 && !restarted && input.bindTerminalCheckout &&
+                  observed.status === 'SETUP_FAILED' && observed.unchangedSetupDependencies && observed.repairDiagnostics?.transport === 'permission-denied') {
+                  try {
+                    await verifyUnchangedSetup(cwd, input, observed, await readRegressionMarker(path), path);
+                    observed.status = 'REPAIR_SETUP_ISOLATED';
+                  } catch { observed = { ...observed, status: 'RECOVERY_REQUIRED', failureReason: 'MUTATION_UNCERTAIN' }; }
+                }
                 expected = await observedFingerprint(cwd, input.probeManifest, observed, fullBinding(observed.status));
               } catch { throw new EngineerCheckpointError(true); }
               return { ...metadata, ...encode(observed), fingerprint: expected ?? null,
@@ -235,6 +263,17 @@ async function readRegressionMarker(path: string) {
 function snapshotDigest(marker: Record<string, unknown>): string {
   return sha256(JSON.stringify([marker.handoff, marker.baselineCommit, marker.phase, marker.attempt,
     marker.binding, marker.head, marker.indexTree, marker.worktreeTree, marker.fingerprint, marker.dependencies]));
+}
+
+async function verifyUnchangedSetup(cwd: string, input: EngineeringInput, observed: EngineerObservation,
+  marker: Record<string, unknown> | undefined, path: string) {
+  const seal = `${path}.snapshot`;
+  if (!marker || marker.generation !== 0 || marker.verificationStarted === true || marker.attempt !== 1 || marker.phase !== 'regression' ||
+    !await stateFile(seal) || await readFile(seal, 'utf8') !== snapshotDigest(marker) ||
+    typeof observed.unchangedSetupDependencies !== 'string' || marker.dependencies !== observed.unchangedSetupDependencies ||
+    await installedDependencyFingerprint(cwd) !== marker.dependencies || await checkoutFingerprint(cwd, input.probeManifest) !== marker.fingerprint) {
+    throw new EngineerCheckpointError(true);
+  }
 }
 
 function verificationDigest(marker: Record<string, unknown>): string {

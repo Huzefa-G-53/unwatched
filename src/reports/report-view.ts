@@ -18,6 +18,8 @@ const statusLabels: Record<UpgradeReportStatus, string> = {
   BASELINE_PREPARATION_FAILED: 'Baseline preparation failed',
   RECOVERY_REQUIRED: 'Recovery required',
   LIFECYCLE_FAILED: 'Quarantined · pull request lifecycle failed',
+  DEFERRED_UNEXPLAINED_OUTPUT: 'Deferred · passing suite output changed without a confirmed regression',
+  REPAIR_SETUP_ISOLATED: 'Quarantined · Tirion permission denied',
   CANDIDATE_TIMEOUT: 'Candidate deadline expired',
   REVIEW_TIMEOUT: 'Independent review timed out',
   REMOTE_READ_FAILED: 'Remote verification unavailable',
@@ -168,6 +170,8 @@ export function nextAction(entry: UpgradeReportEntry): string {
   if (entry.diagnosis === 'UNSUPPORTED_RUNNER') return 'Configure a supported test runner and verify the baseline before retrying.';
   switch (entry.status) {
     case 'DEFERRED': return 'Review the recorded deferral and retry only when its prerequisite is met.';
+    case 'DEFERRED_UNEXPLAINED_OUTPUT': return 'Reproduce the suite output change or add a locked probe before retrying.';
+    case 'REPAIR_SETUP_ISOLATED': return 'Review the headless Tirion permission policy before starting a new run.';
     case 'LIFECYCLE_FAILED': return 'Check the lifecycle checkpoint and provider health before resuming; the underlying cause is not established.';
     case 'PROMOTION_STATE_UNCERTAIN': return 'Confirm the current PR state and exact head before any retry.';
     case 'INVALID_HANDOFF': return 'Inspect the pinned baseline and verification handoff; do not reuse unverified evidence.';

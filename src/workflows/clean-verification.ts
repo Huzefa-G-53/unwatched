@@ -42,7 +42,7 @@ export async function verifyCleanCommit(input: EngineeringInput, head: string, t
     const count = extractExecutedTestCount(evidence?.suiteStdout ?? '') ?? extractExecutedTestCount(evidence?.suiteStderr ?? '');
     const originalCount = input.baseline.existingTestCount;
     if (originalCount != null && (count === null || count < originalCount)) throw new Error('Clean suite count was not reproduced');
-    if (result.classification !== 'CLEAN_UPGRADE' || !result.existingTestsPassed || !result.probeTestsPassed || !await unchanged()) {
+    if (result.classification !== 'CLEAN_UPGRADE' || !result.existingTestsPassed || (input.probeManifest && !result.probeTestsPassed) || !await unchanged()) {
       throw new Error('Clean verification did not reproduce the proposed repair');
     }
     return { tree, head, probeSha256: input.probeManifest?.probeSha256 ?? null, classification: result.classification };

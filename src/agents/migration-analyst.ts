@@ -332,7 +332,7 @@ export async function generateBehavioralProbe(options: BehavioralProbeOptions): 
     if (options.digestBaseline && !native) throw new Error('Native baseline evidence unavailable');
     return { status: 'passed', probeManifest, stageAResult, probeCommandArgs: argv,
       baseline: { ...baseline, result: stageAResult, normalizedOutput: native?.normalizedOutput ?? normalizedOutput,
-        probeCommandArgs: argv, normalizeEvidence: comparison,
+        probeCommandArgs: argv, normalizeEvidence: comparison, probeCaseNames: artifact.testCaseNames,
         ...(evidence.testRunner === 'mocha' ? { probeTestCaseNames: artifact.testCaseNames } : {}),
         ...(native ? { existingTestCount: extractExecutedTestCount(native.suiteStdout) ?? extractExecutedTestCount(native.suiteStderr) } : {}) } };
   } catch { throw new MigrationAnalystError('PROBE_CHANGED'); }

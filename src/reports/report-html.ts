@@ -24,11 +24,28 @@ function gate(entry: UpgradeReportEntry): string {
   <p class="commit muted">PR head: <code>${h(entry.headSha ?? 'not recorded')}</code>${sha ? ` · analyzed: <code>${h(sha)}</code>` : ''}</p>`;
 }
 
+function engineeringLines(entry: UpgradeReportEntry): string[] {
+  const proof = entry.engineeringDiagnostics;
+  if (!proof) return [];
+  const label = (value: string) => value.toLowerCase().replaceAll('_', ' ');
+  return [
+    ...(proof.baselineCount == null ? [] : [`Baseline tests executed: ${proof.baselineCount}`]),
+    ...(['raw', 'repaired'] as const).flatMap(stage => {
+      const row = proof[stage];
+      return row ? [`${stage === 'raw' ? 'Raw upgrade' : 'Repaired upgrade'}: ${label(row.category)} · suite ${row.suite}` +
+        `${row.suiteCount == null ? '' : ` (${row.suiteCount} tests)`}, output ${row.suiteOutput} · probe ${row.probe}` +
+        `${row.probeSkipReason ? ` (${row.probeSkipReason})` : ''}, output ${row.probeOutput}`] : [];
+    }),
+    ...(proof.repairs ?? []).map((row, index) => `Repair ${index + 1}: ${row.boundary} · ${row.transport ?? row.kind}` +
+      ` · exit ${row.exitCode ?? 'not recorded'} · ${row.transportAttempts} transport attempts`),
+  ];
+}
+
 function finding(entry: PreparedReport['report']['upgrades'][number]): string {
   const issues = issueLines(entry);
   return `<details class="detail" id="${entry.anchor}"><summary>${h(entryTitle(entry))} · ${h(entry.disposition)}${entry.current ? '' : ' · earlier finding'}</summary>
   <p>${pr(entry)}</p>${gate(entry)}${issues.length ? list(issues) : ''}
-  ${list([...stageLines(entry), ...proofLines(entry), `Clean install: ${entry.evidence.cleanInstall}`, `Probe integrity: ${entry.evidence.integrity}`])}
+  ${list([...stageLines(entry), ...proofLines(entry), ...engineeringLines(entry), `Clean install: ${entry.evidence.cleanInstall}`, `Probe integrity: ${entry.evidence.integrity}`])}
   <p class="muted">${h(seenLine(entry))}</p></details>`;
 }
 
