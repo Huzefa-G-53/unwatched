@@ -77,7 +77,8 @@ export async function runTirionRepair({ worktreePath, prompt, executor = runComm
     // The process runner owns the deadline and tree cleanup. The CLI deadline is a later backstop.
     const cliTimeoutSeconds = Math.ceil(timeoutMs / 1000) + 10;
     let nativePid: number | undefined;
-    const recordSpawn = executor === runCommand ? async (pid: number) => { nativePid = pid; await onSpawn?.(pid); } : onSpawn;
+    const recordSpawn: TirionRepairOptions['onSpawn'] = executor === runCommand
+      ? async (pid, job) => { nativePid = pid; await onSpawn?.(pid, job); } : onSpawn;
     const observed = await executor('tirion', ['--mode', 'build', '--access', 'workspace', '--prompt', '-', '--format', 'result-json',
       '--ephemeral', '--prompt-permission-mode', 'fail-on-ask', '--timeout', String(cliTimeoutSeconds)], {
       cwd: worktreePath, timeoutMs, env: sanitizeChildEnv(env), stdin: redact(prompt), maxOutputBytes: repairOutputLimit, ...(recordSpawn ? { onSpawn: recordSpawn } : {}),
@@ -93,13 +94,12 @@ export async function runTirionRepair({ worktreePath, prompt, executor = runComm
     const transportFailure = structuredFailure(observed);
     const nativeTransient = nativePid !== undefined && transportFailure !== 'permission-denied' &&
       (kind === 'native-timeout' || kind === 'signal' || observed.exitCode === 75 || transportFailure === 'connection-lost');
-    if (nativePid !== undefined && nativeTransient && kind !== 'native-timeout') {
-      // A Windows launcher that already exited cannot establish tree termination via taskkill.
-      if (process.platform === 'win32' || !await terminateProcessTree(nativePid) || !pidGone(nativePid)) {
+    if (process.platform !== 'win32' && nativePid !== undefined && nativeTransient && kind !== 'native-timeout') {
+      if (!await terminateProcessTree(nativePid) || !pidGone(nativePid)) {
         throw new ProcessTerminationUnconfirmed();
       }
     }
-    if (nativePid !== undefined && kind === 'native-timeout' && !pidGone(nativePid)) throw new ProcessTerminationUnconfirmed();
+    if (process.platform !== 'win32' && nativePid !== undefined && kind === 'native-timeout' && !pidGone(nativePid)) throw new ProcessTerminationUnconfirmed();
     return { ...observed, ...(nativeTransient ? { safeToReplay: true } : {}), kind, timedOut,
       ...(transportFailure ? { transportFailure } : {}), stdout: excerpt(observed.stdout), stderr: excerpt(observed.stderr) };
   } catch (error) {

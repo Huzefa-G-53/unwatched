@@ -23,7 +23,9 @@ const PLAN = 'impact-analysis';
 const PROBE = 'behavioral-probe';
 const skipped = ['deferred', 'no-testable-breaking-changes', 'unsupported-runner'] as const;
 
-async function archiveDirectory(options: MigrationAnalystWorkflowOptions): Promise<string> {
+type ProbeArchiveContext = Pick<MigrationAnalystWorkflowOptions, 'runtime' | 'repo' | 'worktreePath'>;
+
+async function archiveDirectory(options: ProbeArchiveContext): Promise<string> {
   const checkpoint = getOmegaCheckpointFile(options.runtime);
   if (!checkpoint || options.runtime.checkpointer.durability !== 'sync') throw new Error();
   const root = await realpath(options.worktreePath);
@@ -40,12 +42,12 @@ async function archiveDirectory(options: MigrationAnalystWorkflowOptions): Promi
   return archive;
 }
 
-export async function verifyArchivedProbe(options: MigrationAnalystWorkflowOptions, manifest: ReturnType<typeof parseProbeManifest>, verifyLive = true): Promise<void> {
+export async function verifyArchivedProbe(options: ProbeArchiveContext, manifest: ReturnType<typeof parseProbeManifest>, verifyLive = true): Promise<void> {
   await readExact(join(await archiveDirectory(options), manifest.probeSha256), manifest.probeSha256);
   if (verifyLive && !(await verifyProbeLock(options.worktreePath, manifest)).valid) throw new Error('Locked probe cannot be verified');
 }
 
-export async function restoreArchivedProbe(options: MigrationAnalystWorkflowOptions, manifest: ReturnType<typeof parseProbeManifest>) {
+export async function restoreArchivedProbe(options: ProbeArchiveContext, manifest: ReturnType<typeof parseProbeManifest>) {
   const probe = parseProbeManifest(manifest, 'archived probe');
   if (!probe.probeFilePath.startsWith('.nightshift/probes/') || !isSafeRelativePath(probe.probeFilePath)) throw new Error('Invalid archived probe path');
   const bytes = await readExact(join(await archiveDirectory(options), probe.probeSha256), probe.probeSha256);

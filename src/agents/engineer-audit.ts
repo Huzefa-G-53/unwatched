@@ -159,7 +159,19 @@ async function lockfilePinsTarget(context: AuditContext): Promise<boolean> {
   return !tracked;
 }
 
+export function isVerificationPath(path: string): boolean {
+  const lower = path.toLowerCase();
+  const parts = lower.split('/');
+  const name = parts.at(-1) ?? '';
+  return parts.some(part => /^(?:__tests__|__mocks__|__fixtures__|__snapshots__|tests?|specs?|fixtures?|assertions?|test[-_]helpers)$/.test(part))
+    || /(?:^|[._-])(?:test|spec|assert|assertions?|fixture|snapshot)(?:[._-]|$)/.test(name)
+    || /^(?:\.mocha|\.nyc|\.tap|(?:karma|ava|playwright|cypress|babel|webpack|rollup)\.config)/.test(name)
+    || controls.some(control => lower.startsWith(control));
+}
+
 export interface AuditContext {
+  allowedRepairFiles?: ReadonlySet<string>;
+  configuredVerificationFiles?: ReadonlySet<string>;
   cwd: string;
   pinned: string;
   head: string;
@@ -208,6 +220,14 @@ export async function auditUpgrade(context: AuditContext, raw = false, count?: n
     reject(report, 'TARGET_DEPENDENCY_REVERTED', 'The dependency lockfile does not pin the target version');
   }
   if (count === null && baselineCount !== null) reject(report, 'TEST_COUNT_REDUCED', 'Candidate test count could not be verified');
+  // Compare to the pinned original Git objects, including deletions and both sides of renames.
+  const trackedChanges = (await engineerGit(cwd, 'diff', '--name-only', '-z', '--no-renames',
+    '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', pinned, '--')).split('\0').filter(Boolean);
+  const unauthorized = [...new Set([...trackedChanges, ...untracked])].filter(path =>
+    isVerificationPath(path) || context.configuredVerificationFiles?.has(path) || (!raw && context.allowedRepairFiles !== undefined &&
+      !dependencyFiles.has(path) && (untracked.includes(path) || !context.allowedRepairFiles.has(path))));
+  if (unauthorized.length) reject(report, 'FORBIDDEN_PATH_MODIFIED',
+    'Protected verification files or files outside the repair plan changed; human review is required');
   const changed = report.checkedFiles.map((path) => path.toLowerCase());
   if ((raw && changed.some((path) => !dependencyFiles.has(path))) || changed.some((path) => path.startsWith('.nightshift/'))
     || !await assertStableGit(cwd, head) || await hasUnsafeEntry(cwd, report.checkedFiles)

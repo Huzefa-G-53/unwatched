@@ -10,7 +10,7 @@ import { writeMorningReportArtifacts } from '../reports/morning-report.js';
 import { readShiftJournalTimeline } from '../reports/report-types.js';
 import { toUpgradeReportEntry } from './upgrade-outcome.js';
 import { applyRecordedEvidence } from './shift-evidence.js';
-import type { MorningReportInput, ShiftTimelineEvent } from '../reports/report-types.js';
+import type { CandidateRecord, MorningReportInput, ShiftTimelineEvent } from '../reports/report-types.js';
 import { shiftStateStore } from './shift-state.js';
 import type { ShiftRunState } from './shift-state.js';
 
@@ -19,6 +19,7 @@ interface ShiftReportOptions {
   outside: readonly string[];
   runId?: string;
   outputDir?: string;
+  offlineTestEvidence?: boolean;
 }
 
 async function loadReportState(options: ShiftReportOptions): Promise<ShiftRunState | undefined> {
@@ -44,9 +45,14 @@ function reportInput(state: ShiftRunState, journal: readonly ShiftTimelineEvent[
   const skippedByMemory = state.queue.filter(item => item.outcome === 'SKIPPED_BY_MEMORY').length;
   const skippedWip = state.queue.filter(item => item.status === 'SKIPPED_WIP').length;
   const attempted = state.queue.filter(item => item.status !== 'PENDING' && item.outcome !== 'SKIPPED_BY_MEMORY' && item.status !== 'SKIPPED_WIP');
-  const tokenUsage = state.queue.map(item => item.tokenUsage ?? item.report?.tokenUsage ?? null)
-    .reduce((total, usage) => addTokenUsage(total, usage), null);
+  const candidates: CandidateRecord[] = state.queue.map(({ candidate, repoKey, pipelineRunId, status, outcome, failureReason, report, tokenUsage }) => ({
+    idempotencyKey: candidate.idempotencyKey, packageName: candidate.packageName, currentVersion: candidate.currentVersion,
+    targetVersion: candidate.targetVersion, repoName: report?.repoName ?? repoKey, runId: pipelineRunId, status,
+    ...(outcome ? { outcome } : {}), ...(failureReason ? { reason: failureReason } : {}), tokenUsage: tokenUsage ?? report?.tokenUsage ?? null,
+  }));
+  const tokenUsage = uniqueTokenUsage(candidates);
   return { shiftId: state.runId, startedAt: state.startedAt, endedAt, durationMs: Date.parse(endedAt) - Date.parse(state.startedAt),
+    candidates, runStatus: state.status, ...(!state.endedAt ? { lastRecordedAt: endedAt } : {}),
     reposScanned: state.reposScanned, totalPasses: state.totalPasses, crashRecoveries: state.crashRecoveries,
     zeroChangePassesCount: state.queue.length === 0 ? 1 : 0, candidatesDiscovered: state.queue.length,
     tokenUsage, skippedByMemory, skippedWip, upgradesAttempted: attempted.length, upgradesCompleted: attempted.filter(item => item.status === 'COMPLETED').length,
@@ -64,7 +70,7 @@ function reportInput(state: ShiftRunState, journal: readonly ShiftTimelineEvent[
       if (reviewConfidence !== undefined) entry.reviewerSummary.confidence = reviewConfidence;
       if (blockerCount !== undefined) entry.reviewerSummary.blockerCount = blockerCount;
       if (evidence) applyRecordedEvidence(entry, evidence);
-      return [entry];
+      return [{ ...entry, pipelineRunId: item.pipelineRunId }];
     }), timeline: [...journal, ...state.timeline.filter(event => event.category !== 'CRASH_RECOVERY')] };
 }
 
@@ -104,7 +110,10 @@ async function latestOvernight(root: string) {
 }
 
 export async function readOvernightManifest(runId: string, file: string) {
-  const manifest = object(JSON.parse(await readFile(file, 'utf8')));
+  return decodeOvernightManifest(runId, object(JSON.parse(await readFile(file, 'utf8'))));
+}
+
+function decodeOvernightManifest(runId: string, manifest: Record<string, unknown> | undefined) {
   const startedAt = manifest?.startedAt;
   const endedAt = manifest?.updatedAt;
   const passes: unknown = manifest?.passes;
@@ -123,7 +132,9 @@ export async function readOvernightManifest(runId: string, file: string) {
 }
 
 async function loadOvernightReport(options: ShiftReportOptions, runId: string, file: string): Promise<MorningReportInput> {
-  const { startedAt, updatedAt: endedAt, passes, stop } = await readOvernightManifest(runId, file);
+  const manifest = object(JSON.parse(await readFile(file, 'utf8')));
+  const { startedAt, updatedAt: endedAt, passes, stop } = decodeOvernightManifest(runId, manifest);
+  const configured = object(manifest?.policy)?.durationMs;
   const reports: MorningReportInput[] = [];
   for (const id of passes) {
     const state = await (await shiftStateStore(options.runsRoot, id, options.outside)).read();
@@ -131,9 +142,14 @@ async function loadOvernightReport(options: ShiftReportOptions, runId: string, f
   }
   const sum = (key: 'upgradesAttempted' | 'upgradesCompleted' | 'candidatesDiscovered' | 'skippedByMemory' | 'skippedWip' | 'zeroChangePassesCount') =>
     reports.reduce((total, report) => total + (report[key] ?? 0), 0);
-  const tokenUsage = reports.map(report => report.tokenUsage ?? null)
-    .reduce((total, usage) => addTokenUsage(total, usage), null);
+  const candidates = reports.flatMap(report => report.candidates ?? []);
+  const tokenUsage = uniqueTokenUsage(candidates);
+  const missingPasses = passes.length - reports.length;
+  const runStatus = stop === 'CIRCUIT_BREAKER' ? 'FAILED' : stop === 'RECOVERY_REQUIRED' ? 'RECOVERY_REQUIRED'
+    : stop === 'SHUTDOWN' ? 'INTERRUPTED' : stop === 'DEADLINE' && !missingPasses ? 'COMPLETED' : 'UNVERIFIED';
   return { shiftId: runId, startedAt, endedAt, durationMs: Date.parse(endedAt) - Date.parse(startedAt),
+    candidates, runStatus, missingPasses, ...(stop ? { stopReason: stop } : { lastRecordedAt: endedAt }),
+    ...(typeof configured === 'number' && Number.isSafeInteger(configured) && configured > 0 ? { configuredDurationMs: configured } : {}),
     totalPasses: reports.length, reposScanned: Math.max(0, ...reports.map(report => report.reposScanned)), zeroChangePassesCount: sum('zeroChangePassesCount'),
     candidatesDiscovered: sum('candidatesDiscovered'), upgradesAttempted: sum('upgradesAttempted'), upgradesCompleted: sum('upgradesCompleted'),
     skippedByMemory: sum('skippedByMemory'), skippedWip: sum('skippedWip'), tokenUsage,
@@ -141,6 +157,12 @@ async function loadOvernightReport(options: ShiftReportOptions, runId: string, f
       ...reports.flatMap(report => report.timeline), ...(stop ? [{ timestamp: endedAt, category: stop, message: stop, runId }] : []),
     ],
     crashRecoveries: reports.flatMap(report => report.crashRecoveries) };
+}
+
+function uniqueTokenUsage(candidates: readonly CandidateRecord[]) {
+  const latest = new Map<string, NonNullable<CandidateRecord['tokenUsage']>>();
+  for (const candidate of candidates) if (candidate.tokenUsage) latest.set(candidate.runId, candidate.tokenUsage);
+  return [...latest.values()].reduce<MorningReportInput['tokenUsage']>((total, usage) => addTokenUsage(total ?? null, usage), null) ?? null;
 }
 
 export async function prepareReportOutput(output: string, outside: readonly string[], probeWrite = false) {
@@ -163,5 +185,5 @@ export async function generateShiftReport(options: ShiftReportOptions) {
   const output = options.outputDir ?? join(options.runsRoot, input.shiftId);
   const outputDir = await prepareReportOutput(output, options.outside);
   assertStateContainsNoCredentials(JSON.stringify(input));
-  return writeMorningReportArtifacts({ outputDir, input });
+  return writeMorningReportArtifacts({ outputDir, input: options.offlineTestEvidence ? { ...input, offlineTestEvidence: true } : input });
 }

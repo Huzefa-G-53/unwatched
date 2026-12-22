@@ -10,6 +10,7 @@ import { installedDependencyFingerprint } from '../agents/repair-execution-input
 import { assertInterruptedWriterGone, restoreRegressionSnapshot } from './regression-rollback.js';
 import { passed, runStageCommand } from '../engine/stage-command.js';
 import { captureProcessIdentity } from '../engine/process-identity.js';
+import type { WindowsJobEvidence } from '../engine/windows-job.js';
 import { EngineerCheckpointError, runMigrationEngineering, runSonarGateRepairLoop, validateEngineerInput } from '../agents/migration-engineer.js';
 import type { EngineerObservation, EngineerPhase, EngineerStep, EngineeringInput, EngineeringResult,
   MigrationEngineeringInput, SonarGateRepairInput } from '../agents/migration-engineer.js';
@@ -79,7 +80,7 @@ async function reserve(directory: string, thread: string, snapshot?: JsonObject)
     if (await stateEntry(snapshotSeal)) throw new EngineerCheckpointError(true);
     await atomicStateWrite(snapshotSeal, snapshotDigest(marker));
     await atomicStateWrite(path, JSON.stringify(marker));
-    return (childPid: number) => recordChild(path, marker, childPid);
+    return (childPid: number, job?: WindowsJobEvidence) => recordChild(path, marker, childPid, job);
   }
   try {
     const handle = await open(path, 'wx', 0o600);
@@ -91,10 +92,11 @@ async function reserve(directory: string, thread: string, snapshot?: JsonObject)
   }
 }
 
-async function recordChild(path: string, marker: Record<string, unknown>, childPid: number) {
+async function recordChild(path: string, marker: Record<string, unknown>, childPid: number, windowsJob?: WindowsJobEvidence) {
+  if (windowsJob && windowsJob.ownerStart !== marker.processStartTime) throw new EngineerCheckpointError(true);
   const { recordedUptimeSec, processStartTime } = await captureProcessIdentity(childPid);
   await atomicStateWrite(path, JSON.stringify({ ...marker, childPid, childRecordedUptimeSec: recordedUptimeSec,
-    childProcessStartTime: processStartTime }));
+    childProcessStartTime: processStartTime, windowsJob }));
 }
 
 async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
@@ -164,7 +166,7 @@ async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
         const snapshot = resumable && !restarted
           ? { ...metadata, ...await regressionSnapshot(cwd, directory, input, expected ?? await checkoutFingerprint(cwd, input.probeManifest)) }
           : undefined;
-        const onSpawn = restarted ? (childPid: number) => recordChild(path, restarted, childPid)
+        const onSpawn = restarted ? (childPid: number, job?: WindowsJobEvidence) => recordChild(path, restarted, childPid, job)
           : await reserve(directory, threadId, snapshot);
         let observed: EngineerObservation | undefined;
         const workflow = defineWorkflow({ id: 'nightshift-migration-engineer', name: 'NightShift MigrationEngineer', steps: [
@@ -183,7 +185,7 @@ async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
                   const current = await readRegressionMarker(path);
                   if (!current) throw new EngineerCheckpointError(true);
                   await atomicStateWrite(path, JSON.stringify({ ...current, childPid: undefined,
-                    childRecordedUptimeSec: undefined, childProcessStartTime: undefined }));
+                    childRecordedUptimeSec: undefined, childProcessStartTime: undefined, windowsJob: undefined }));
                 } : undefined;
                 observed = await execute(onSpawn, beforeVerification, beforeSpawn);
                 expected = await observedFingerprint(cwd, input.probeManifest, observed, fullBinding(observed.status));
@@ -231,7 +233,7 @@ async function recoverMutation(path: string, marker: Record<string, unknown>, me
     await authorizeWorktree(cwd, input.repo, input.baseRef);
     await assertInterruptedWriterGone(marker, input.confirmWriterTreeStopped);
     const restarted = { ...marker, generation: 1, ownerPid: process.pid, ...await captureProcessIdentity(),
-      childPid: undefined, childRecordedUptimeSec: undefined, childProcessStartTime: undefined,
+      childPid: undefined, childRecordedUptimeSec: undefined, childProcessStartTime: undefined, windowsJob: undefined,
       recovery: metadata.phase === 'stage-b' ? 'STAGE_B_RECREATED' : 'REGRESSION_ROLLED_BACK' };
     if (input.recreateInterruptedCheckout) {
       await verifyRecreationSnapshot(cwd, input, marker);

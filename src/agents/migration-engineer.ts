@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { MAX_RETRIES, parseMigrationPlan, parseProbeManifest, parseStageExperimentResult, parseTargetRepoConfig,
   parseUpgradeCandidate } from '../contracts/schemas.js';
 import type { MigrationPlan, StageExperimentResult, TargetRepoConfig, UpgradeCandidate } from '../contracts/schemas.js';
+import { parseTestCommand } from '../engine/stage-command.js';
 import { extractExecutedTestCount } from '../engine/anti-cheat.js';
 import { normalizeOutput } from '../engine/normalizer.js';
 import type { AntiCheatReport, AntiCheatViolationCode } from '../engine/anti-cheat.js';
@@ -13,7 +14,7 @@ import type { BaselineExperiment } from '../engine/stage-runner.js';
 import type { SonarIssue } from '../integrations/sonarqube-client.js';
 import { isPackageName, upgradeDifference } from '../engine/upgrade-identity.js';
 import { isCommit, isSafeRelativePath } from './analyst-safety.js';
-import { auditUpgrade, assertInitialCheckout, authorizeWorktree, checkoutFingerprint, effectiveLockfile, fatalReport, hasRepairChanges, probeIntact, reject } from './engineer-audit.js';
+import { auditUpgrade, assertInitialCheckout, authorizeWorktree, checkoutFingerprint, effectiveLockfile, engineerGit, fatalReport, hasRepairChanges, probeIntact, reject } from './engineer-audit.js';
 import type { AuditContext, NpmLockfile } from './engineer-audit.js';
 import { buildRegressionRepairPrompt, buildSonarRepairPrompt } from './engineer-prompts.js';
 import type { SonarFailingCondition } from './engineer-prompts.js';
@@ -44,7 +45,15 @@ export interface EngineeringInput {
   redactEvidence?: (text: string) => string;
 }
 
+export interface RetryAdvice {
+  rootCauseCategory: string;
+  recommendation: 'RETRY_WITH_HINT' | 'DEFER_UPGRADE' | 'ESCALATE_HUMAN';
+  conciseReason: string;
+  actionableHint?: string;
+}
+
 export interface MigrationEngineeringInput extends EngineeringInput {
+  diagnoseRetry?: (attempt: number, raw: StageExperimentResult, repaired: StageExperimentResult, codes: readonly string[]) => Promise<RetryAdvice>;
   installer?: Installer;
   /** Revalidate the independently stored archive immediately before rollback. */
   verifyRecoveryArchive?: () => Promise<void>;
@@ -170,7 +179,10 @@ async function prepare(input: EngineeringInput, validated: ReturnType<typeof val
   const baseline: BaselineExperiment = evidence ? { ...input.baseline, normalizedOutput: evidence.normalizedOutput, normalizeEvidence: normalize }
     : { ...input.baseline, normalizedOutput: redact(input.baseline.normalizedOutput), normalizeEvidence: input.baseline.normalizeEvidence
       ? normalize : (text, root) => normalizeLegacy(text, root, redact) };
-  return { ...worktree, candidate, probe, repo, plan, redact, input, baseline,
+  const tracked = new Set((await engineerGit(worktree.cwd, 'ls-tree', '-r', '--name-only', '-z', worktree.pinned)).split('\0'));
+  const allowedRepairFiles = new Set(plan.affectedFiles.filter(path => isSafeRelativePath(path) && tracked.has(path)));
+  const configuredVerificationFiles = new Set(parseTestCommand(repo.testCommand).map(path => path.replace(/^\.\//, '')).filter(path => tracked.has(path)));
+  return { ...worktree, candidate, probe, repo, plan, redact, input, baseline, allowedRepairFiles, configuredVerificationFiles,
     baselineCount: evidence ? suiteCount(evidence) : baseline.existingTestCount ?? extractExecutedTestCount(storedSuite(baseline.normalizedOutput)) };
 }
 
@@ -340,10 +352,11 @@ interface LoopOptions {
   phase: 'regression' | 'sonar';
   used: number;
   step: EngineerStep;
-  prompt: (previous?: EngineerObservation, lastStage?: StageExperimentResult) => string;
+  prompt: (previous?: EngineerObservation, lastStage?: StageExperimentResult, advice?: RetryAdvice, attempt?: number) => string;
+  diagnose?: (attempt: number, previous: EngineerObservation) => Promise<RetryAdvice | undefined>;
 }
 
-async function repairLoop(context: Context, { phase, used, step, prompt }: LoopOptions): Promise<EngineeringResult> {
+async function repairLoop(context: Context, { phase, used, step, prompt, diagnose }: LoopOptions): Promise<EngineeringResult> {
   const sonar = phase === 'sonar';
   const success = sonar ? 'SONAR_REPAIRED' : 'REPAIRED';
   const exhausted = sonar ? 'SONAR_REPAIR_FAILED' : 'REPAIR_FAILED';
@@ -372,7 +385,11 @@ async function repairLoop(context: Context, { phase, used, step, prompt }: LoopO
             }
             bindingChecked = true;
           }
-          return verifyAttempt(context, prompt(previous, lastStageCResult), success, exhausted, number === context.input.maxRetries,
+          const advice = previous ? await diagnose?.(number - 1, previous) : undefined;
+          if (advice && advice.recommendation !== 'RETRY_WITH_HINT') {
+            return { status: exhausted, stage: previous?.stage, audit: previous?.audit, durationMs: 0 };
+          }
+          return verifyAttempt(context, prompt(previous, lastStageCResult, advice, number), success, exhausted, number === context.input.maxRetries,
             () => { invoked = true; }, onSpawn, beforeVerification, beforeSpawn);
         });
       } finally {
@@ -415,7 +432,10 @@ export async function runMigrationEngineering(input: MigrationEngineeringInput, 
       ...(raw.checkoutBinding ? { checkoutBinding: raw.checkoutBinding } : {}) };
     if (!stageBResult) throw new EngineerCheckpointError();
     context.requiredLockfile = raw.lockfile;
-    const repaired = await repairLoop(context, { phase: 'regression', used: 0, step, prompt: (prior, lastStage) => buildRegressionRepairPrompt({
+    const repaired = await repairLoop(context, { phase: 'regression', used: 0, step,
+      diagnose: async (attempt, previous) => previous.stage ? input.diagnoseRetry?.(attempt, stageBResult, previous.stage, codes(previous.audit)) : undefined,
+      prompt: (prior, lastStage, advice, attempt) => buildRegressionRepairPrompt({
+      advice, attempt, expectedBehavior: context.baseline.result.normalizedDiffSummary,
       candidate: context.candidate, plan: { breakingChanges: context.plan.breakingChanges.slice(0, 12).map(context.redact),
         affectedFiles: context.plan.affectedFiles.slice(0, 20).map(context.redact) }, stageB: stageBResult,
       diagnostics, priorDiagnostics: lastStage?.normalizedDiffSummary ?? '', violationCodes: codes(prior?.audit), redactEvidence: context.redact,
@@ -432,7 +452,7 @@ export async function runSonarGateRepairLoop(input: SonarGateRepairInput, step: 
     const context = await prepare(input, validated, input.draftHead);
     context.requiredLockfile = input.requiredLockfile;
     if (!await probeIntact(context.cwd, context.probe)) return { status: 'CHEAT_ABORT', attempts: 0, antiCheatReport: badProbe(), cloudGateVerified: false };
-    const repaired = await repairLoop(context, { phase: 'sonar', used: input.attemptsUsed, step, prompt: () => buildSonarRepairPrompt({ ...input, redactEvidence: context.redact }) });
+    const repaired = await repairLoop(context, { phase: 'sonar', used: input.attemptsUsed, step, prompt: (_prior, _stage, _advice, attempt) => buildSonarRepairPrompt({ ...input, analysisHead: input.draftHead, attempt, redactEvidence: context.redact }) });
     return { ...repaired, cloudGateVerified: false };
   } catch (error) { return { ...failure(error, false), attempts: 0, cloudGateVerified: false }; }
 }

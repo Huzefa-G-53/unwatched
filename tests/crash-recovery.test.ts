@@ -13,6 +13,8 @@ import { withWorkflowLease } from '../src/workflows/pr-lifecycle-journal.js';
 import { linuxStartTime, processLiveness } from '../src/engine/process-identity.js';
 import { runMidTirionScenario } from './fixtures/mid-tirion-scenario.js';
 
+import { stageCitation } from './fixtures/reviewer-evidence.js';
+
 it('distinguishes a reboot, PID reuse, and a live matching or unavailable identity', async () => {
   let probes = 0;
   const identity = { recordedUptimeSec: 100, processStartTime: '123' };
@@ -32,6 +34,12 @@ it('uses the OS liveness probe when only the process start lookup is overridden'
 
 it('recreates a mid-Tirion checkout only after remote absence is confirmed and persists no sentinel credentials', async () => {
   const result = await runMidTirionScenario({ checkRemoteFailure: true });
+  expect(result.log).toContain('[WORKTREE_RECREATED]');
+  expect(result.markdown).toContain('Ready for review');
+}, 360_000);
+
+it.skipIf(process.platform !== 'win32')('recreates an interrupted Stage B installation using the native receipt', async () => {
+  const result = await runMidTirionScenario({ interruptInstall: true });
   expect(result.log).toContain('[WORKTREE_RECREATED]');
   expect(result.markdown).toContain('Ready for review');
 }, 360_000);
@@ -145,8 +153,10 @@ it('resumes a hard-killed shift through promotion without replaying analysis', a
             shouldDefer: defer, deferReason: defer ? 'Fixture deferral' : null });
         } else if (name === 'widget-failed') {
           reply({ rootCauseCategory: 'REPAIR_EXHAUSTED', recommendation: 'DEFER_UPGRADE', conciseReason: 'Fixture install failure' });
+        } else if (name === 'widget' && count === 2) {
+          reply({ decision: 'APPROVE', verdict: { classification: 'NOISE_FALSE_POSITIVE', confidence: 0.95, evidence: [stageCitation('RAW_UPGRADE')], repairGuidance: null, deferReason: null }, findings: [] });
         } else {
-          reply({ decision: 'APPROVE', verdict: { classification: 'NOISE_FALSE_POSITIVE', confidence: 0.95, evidence: [], repairGuidance: null, deferReason: null }, findings: [] });
+          res.writeHead(400).end();
         }
         return;
       }

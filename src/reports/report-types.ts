@@ -8,6 +8,39 @@ export type UpgradeReportStatus = 'PROMOTED_READY' | 'KEPT_DRAFT_SONAR_FAILED' |
   | 'INSTALL_FAIL' | 'CHEAT_ABORT' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED' | 'RECOVERY_REQUIRED'
   | 'LIFECYCLE_FAILED' | 'PROMOTION_STATE_UNCERTAIN' | 'INVALID_HANDOFF' | 'KEPT_DRAFT_HEAD_DRIFT';
 
+export interface StageObservation {
+  suite: 'passed' | 'failed' | 'not-run';
+  probe: 'passed' | 'failed' | 'not-run';
+  observation?: string;
+}
+
+/** Optional, bounded reporting projection; legacy classifications do not imply a probe result. */
+export interface BehavioralEvidence {
+  affectedBehavior?: string;
+  original?: StageObservation;
+  raw?: StageObservation;
+  repaired?: StageObservation;
+  probeDetectedChange?: boolean;
+  probeIntegrity?: 'verified' | 'failed' | 'unverified';
+  cleanInstall?: { head: string; tree: string; probeDigest: string | null; result: 'passed' | 'failed' };
+}
+
+export interface SonarComparison {
+  originalHead: string;
+  conditions: readonly string[];
+  attempt: number;
+  issues: readonly { rule: string; key: string; disposition: 'resolved' | 'not-listed' | 'remaining' | 'unverified' }[];
+}
+
+export interface CandidateRecord extends Pick<UpgradeCandidate, 'idempotencyKey' | 'packageName' | 'currentVersion' | 'targetVersion'> {
+  repoName: string;
+  runId: string;
+  status: 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED' | 'SKIPPED_WIP';
+  outcome?: string;
+  reason?: string;
+  tokenUsage?: TokenUsage | null;
+}
+
 export interface StageSummary {
   original?: StageExperimentResult['classification'];
   rawUpgrade?: StageExperimentResult['classification'];
@@ -26,6 +59,11 @@ export interface UpgradeReportEntry extends Pick<UpgradeCandidate, 'idempotencyK
   tokenUsage?: TokenUsage | null;
   probeDigest?: string;
   stageSummary: StageSummary;
+  pipelineRunId?: string;
+  behavioralEvidence?: BehavioralEvidence;
+  reviewerInvoked?: boolean;
+  recoveredAttempts?: readonly number[];
+  sonarComparison?: SonarComparison;
   antiCheatPassed: AntiCheatReport['passed'] | null;
   antiCheatViolations: Readonly<AntiCheatReport['violations']>;
   sonarGate: {
@@ -78,6 +116,14 @@ export interface MorningReportInput {
   skippedByMemory?: number;
   skippedWip?: number;
   totalCostUsd?: number;
+  candidates?: readonly CandidateRecord[];
+  configuredDurationMs?: number;
+  runStatus?: 'RUNNING' | 'COMPLETED' | 'FAILED' | 'INTERRUPTED' | 'RECOVERY_REQUIRED' | 'UNVERIFIED';
+  stopReason?: string;
+  lastRecordedAt?: string;
+  missingPasses?: number;
+  synthetic?: boolean;
+  offlineTestEvidence?: boolean;
   upgrades: readonly UpgradeReportEntry[];
   timeline: readonly ShiftTimelineEvent[];
 }
@@ -91,7 +137,7 @@ function evidenceKey(entry: UpgradeReportEntry): string {
     entry.antiCheatPassed, entry.antiCheatViolations.map(v => [v.code, v.filePath, v.lineNumber, v.snippet, v.message]),
     gate.status, gate.analyzedHeadSha, gate.matchesExpectedHead, gate.failingConditions ?? [], gate.newIssuesCount,
     reviewer.decision, reviewer.canPromoteToReady, reviewer.confidence, reviewer.blockerCount, reviewer.summary,
-    entry.diagnosis,
+    entry.diagnosis, entry.behavioralEvidence, entry.sonarComparison,
   ]);
 }
 

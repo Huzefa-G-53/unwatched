@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
+import { runWindowsJob } from './windows-job.js';
+import type { WindowsJobEvidence } from './windows-job.js';
 import { performance } from 'node:perf_hooks';
 import { confirmChildClosure, ProcessTerminationUnconfirmed, terminateProcessTree } from './process-tree.js';
 
@@ -10,7 +12,7 @@ export interface ProcessOptions {
   env?: NodeJS.ProcessEnv;
   stdin?: string;
   /** Persist the process identity before releasing input to the child. */
-  onSpawn?: (pid: number) => Promise<void>;
+  onSpawn?: (pid: number, windowsJob?: WindowsJobEvidence) => Promise<void>;
   /** Omit a stream entirely if its UTF-8 capture exceeds this limit. */
   maxOutputBytes?: number;
 }
@@ -84,6 +86,10 @@ export const runCommand: CommandRunner = async (command, args, {
   }
   const safeEnv = sanitizeChildEnv(env);
   const [file, argv] = await resolveCommand(command, args, safeEnv);
+  if (process.platform === 'win32' && onSpawn) {
+    return runWindowsJob(file, argv, { cwd, timeoutMs, onSpawn, ...(stdin === undefined ? {} : { stdin }),
+      ...(maxOutputBytes === undefined ? {} : { maxOutputBytes }) }, safeEnv);
+  }
   const start = performance.now();
   return new Promise<ProcessResult>((resolve, reject) => {
     const stdio: ['ignore' | 'pipe', 'pipe', 'pipe'] = [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'];

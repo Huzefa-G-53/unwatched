@@ -11,9 +11,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { engineerGit } from '../../src/agents/engineer-audit.js';
 import { processLiveness, recordedPid } from '../../src/engine/process-identity.js';
-import { runCommand, sanitizeChildEnv } from '../../src/engine/process-runner.js';
+import { sanitizeChildEnv } from '../../src/engine/process-runner.js';
 import { BRANCH_PREFIX, upgradeKey } from '../../src/engine/upgrade-identity.js';
+import { assertInterruptedWriterGone } from '../../src/workflows/regression-rollback.js';
 import { readRemoteHead } from '../../src/workflows/pr-lifecycle-git.js';
+
+import { stageCitation } from './reviewer-evidence.js';
 
 const key = upgradeKey('fixture', 'widget', '2.0.0');
 const branch = `${BRANCH_PREFIX}${key.slice(4)}`;
@@ -48,7 +51,8 @@ function model(name: string, attempt: number, evidence: string) {
   }
   if (name !== 'widget') return { rootCauseCategory: 'REPAIR_EXHAUSTED', recommendation: 'DEFER_UPGRADE', conciseReason: evidence };
   if (attempt === 2) return { fileExtension: '.test.mjs', testCaseNames: ['locked behavior'], code: probe };
-  return { decision: 'APPROVE', verdict: { classification: 'NOISE_FALSE_POSITIVE', confidence: 0.95, evidence: [evidence], repairGuidance: null, deferReason: null }, findings: [] };
+  assert.equal(attempt, 3, 'Expected exactly one review after analysis and the probe');
+  return { decision: 'APPROVE', verdict: { classification: 'NOISE_FALSE_POSITIVE', confidence: 0.95, evidence: [stageCitation('REPAIRED_UPGRADE'), evidence], repairGuidance: null, deferReason: null }, findings: [] };
 }
 
 function fixtureServer(target: string, evidence: string) {
@@ -95,17 +99,11 @@ function fixtureServer(target: string, evidence: string) {
 
 interface Worker { child: ChildProcess; done: Promise<number | null>; diagnostics: () => string }
 
-async function hardKill(root: string, worker: Worker, childPid?: number) {
+async function hardKill(worker: Worker, childPid?: number) {
   const pid = worker.child.pid;
   if (!pid || worker.child.exitCode !== null || worker.child.signalCode !== null) return;
   if (process.platform === 'win32') {
-    const result = await runCommand('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { cwd: root, timeoutMs: 8_000 });
-    assert(result.exitCode === 0 || worker.child.signalCode !== null || worker.child.exitCode !== null, 'Worker tree termination failed');
-    if (childPid !== undefined) {
-      assert.equal(result.exitCode, 0, 'Hard kill did not confirm tree termination');
-      assert.equal(await processLiveness(childPid), 'missing');
-      await writeFile(join(root, 'fixture-tree-stopped'), JSON.stringify([pid, childPid]), { flag: 'wx', flush: true });
-    }
+    assert(worker.child.kill('SIGKILL'), 'Could not hard-kill the owning process');
   } else {
     // runCommand starts the fixture writer in a separate group; this harness owns both groups.
     if (childPid) process.kill(-childPid, 'SIGKILL');
@@ -141,7 +139,8 @@ async function assertSentinelsAbsent(directory: string, values: readonly string[
   }
 }
 
-export async function runMidTirionScenario({ checkRemoteFailure = false }: { checkRemoteFailure?: boolean } = {}) {
+export async function runMidTirionScenario({ checkRemoteFailure = false, interruptInstall = false }:
+  { checkRemoteFailure?: boolean; interruptInstall?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'nightshift-mid-tirion-'));
   const target = join(root, 'target');
   const secrets = { NIGHTSHIFT_LLM_API_KEY: randomUUID(), GITHUB_TOKEN: randomUUID(), SONAR_TOKEN: randomUUID() };
@@ -158,7 +157,7 @@ export async function runMidTirionScenario({ checkRemoteFailure = false }: { che
     const endpointForEnvironment = `http://127.0.0.1:${address.port}`;
     const launch = (...args: string[]): Worker => {
       const script = fileURLToPath(new URL('./shift-crash-worker.ts', import.meta.url));
-      const child = spawn(process.execPath, ['--import', 'tsx', script, root, `http://127.0.0.1:${address.port}`, 'mid-tirion', ...args], {
+      const child = spawn(process.execPath, ['--import', 'tsx', script, root, `http://127.0.0.1:${address.port}`, interruptInstall ? 'mid-install' : 'mid-tirion', ...args], {
         env: { ...sanitizeChildEnv(process.env), ...secrets,
           NIGHTSHIFT_LLM_BASE_URL: endpointForEnvironment, NIGHTSHIFT_LLM_MODEL: 'fixture-nightshift-model',
           OPENAI_BASE_URL: endpointForEnvironment, OPENAI_MODEL: 'fixture-inherited-model', OPENAI_API_KEY: 'fixture-inherited-key' },
@@ -178,7 +177,7 @@ export async function runMidTirionScenario({ checkRemoteFailure = false }: { che
     barrier = await readBarrier(root, first);
     assert(recordedPid(barrier.childPid));
     const checkpoints = join(root, '.omega', 'checkpoints');
-    const reservation = (await readdir(checkpoints)).find(name => name.endsWith('-regression-1.started'));
+    const reservation = (await readdir(checkpoints)).find(name => name.endsWith(interruptInstall ? '-stage-b-0.started' : '-regression-1.started'));
     assert(reservation, 'Tirion reservation was not persisted');
     const marker = JSON.parse(await readFile(join(checkpoints, reservation), 'utf8')) as Record<string, unknown>;
     assert.equal(marker.childPid, barrier.childPid);
@@ -186,7 +185,15 @@ export async function runMidTirionScenario({ checkRemoteFailure = false }: { che
     assert.equal(typeof marker.childRecordedUptimeSec, 'number');
     assert.equal(typeof marker.childProcessStartTime, 'string');
     assert.equal(await processLiveness(barrier.childPid), 'alive');
-    await hardKill(root, first, barrier.childPid);
+    await hardKill(first, barrier.childPid);
+    const confirmationDeadline = performance.now() + 5_000;
+    while (true) {
+      try { await assertInterruptedWriterGone(marker); break; }
+      catch (error) {
+        if (performance.now() >= confirmationDeadline) throw error;
+        await delay(75);
+      }
+    }
     const pass = join(root, 'runs', barrier.runId);
     const output = join(pass, 'report');
     async function resume() {
@@ -230,7 +237,7 @@ export async function runMidTirionScenario({ checkRemoteFailure = false }: { che
   } finally {
     try {
       for (const [index, worker] of workers.entries()) {
-        await hardKill(root, worker, index === 0 ? barrier?.childPid : undefined);
+        await hardKill(worker, index === 0 ? barrier?.childPid : undefined);
         await worker.done.catch(() => undefined);
       }
     } finally {

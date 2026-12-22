@@ -27,6 +27,9 @@ export const reportStatuses = ['PROMOTED_READY', 'KEPT_DRAFT_SONAR_FAILED', 'KEP
 export type UpgradePipelineStatus = UpgradeReportStatus | LifecycleStatus | 'SKIPPED_BY_MEMORY' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED';
 export interface UpgradePipelineResult {
   recoveredRegressionAttempts?: number[];
+  behaviorCases?: string[];
+  cleanInstall?: NonNullable<PrLifecycleResult['cleanInstall']>;
+  sonarComparison?: NonNullable<PrLifecycleResult['sonarComparison']>;
   runId: string;
   candidate: UpgradeCandidate;
   repoName: string;
@@ -75,6 +78,8 @@ export function lifecycleReceipt(result: PrLifecycleResult): Partial<UpgradePipe
   const { status, attemptsUsed, headSha, pullRequest, sonarSnapshot, reviewResult } = result;
   const url = validatedPrUrl(pullRequest?.url);
   return { status, attemptsUsed, headSha: isCommit(headSha) ? headSha : null,
+    ...(result.cleanInstall ? { cleanInstall: result.cleanInstall } : {}),
+    ...(result.sonarComparison ? { sonarComparison: result.sonarComparison } : {}),
     ...(url && pullRequest && Number.isSafeInteger(pullRequest.number) && pullRequest.number > 0 ? { pr: { url, number: pullRequest.number } } : {}),
     ...(sonarSnapshot ? { sonar: { status: sonarSnapshot.status, analyzedHeadSha: isCommit(sonarSnapshot.analyzedHeadSha) ? sonarSnapshot.analyzedHeadSha : null,
       matchesExpectedHead: sonarSnapshot.matchesExpectedHead,

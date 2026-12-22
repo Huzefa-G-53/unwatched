@@ -274,6 +274,7 @@ async function recordPublication(ctx: Context, entry: ManagedWorktree, input: Mi
   const stageBinding = { kind: 'tree' as const, sha: tree, ...(input.probeManifest ? { probeSha256: input.probeManifest.probeSha256 } : {}) };
   if (ctx.publishing) {
     const result = await runPrLifecycleWorkflow({ ...input, ...ctx.publishing.clients(), runtime: options.runtime, engineering, stageBinding, initialFingerprint: handoff.fingerprint,
+      ...(ctx.input.baselineInstaller ? { cleanInstaller: ctx.input.baselineInstaller } : {}),
       baselineTestCount: input.baseline.existingTestCount ?? null, candidateTestCount: engineering.candidateTestCount ?? null,
       managedRepositories: ctx.publishing.managedRepositories,
       ...(options.shiftPullRequests ? { shiftPullRequests: options.shiftPullRequests } : {}),
@@ -303,6 +304,14 @@ function reviewEvidence(ctx: Context, input: MigrationEngineeringInput, handoff:
 async function diagnose(ctx: Context, input: MigrationEngineeringInput, handoff: EngineerHandoff) {
   const prior = await ctx.receipts.read('DIAGNOSIS_COMPLETED');
   if (prior) return prior as unknown as NonNullable<UpgradePipelineResult['diagnosis']>;
+  const retry = handoff.engineering.attempts > 0 ? await ctx.receipts.read(`RETRY_DIAGNOSIS-${handoff.engineering.attempts}`) : undefined;
+  if (retry && (retry.recommendation === 'DEFER_UPGRADE' || retry.recommendation === 'ESCALATE_HUMAN')) {
+    const { rootCauseCategory, recommendation, llmInvoked } = retry;
+    if (typeof rootCauseCategory !== 'string' || typeof llmInvoked !== 'boolean') throw new UpgradeRecoveryRequired();
+    const outcome = { rootCauseCategory, recommendation, llmInvoked };
+    await ctx.receipts.write('DIAGNOSIS_COMPLETED', outcome);
+    return outcome as NonNullable<UpgradePipelineResult['diagnosis']>;
+  }
   const { rootCauseCategory, recommendation, llmInvoked } = await runIndependentDiagnosisWorkflow({ ...input, ...reviewEvidence(ctx, input, handoff),
     failureCodes: [handoff.engineering.status, ...(handoff.engineering.failureReason ? [handoff.engineering.failureReason] : [])] });
   const result = { rootCauseCategory, recommendation, llmInvoked };
@@ -432,6 +441,24 @@ async function executeEngineering(ctx: Context, entry: ManagedWorktree,
   const redact = reviewRedactor({ ...options, migrationPlan: plan }, input.runtime);
   const engineeringInput: MigrationEngineeringInput = { ...options, migrationPlan: plan, baseline, baseRef: pinned.baseRef,
     maxRetries: input.maxRetries, bindTerminalCheckout: true,
+    diagnoseRetry: async (attempt, raw, repaired, codes) => {
+      const phase = `RETRY_DIAGNOSIS-${attempt}` as const;
+      const observedCheckout = await fingerprint(entry.worktreePath);
+      const saved = await ctx.receipts.read(phase);
+      if (saved) {
+        if (saved.checkout !== observedCheckout) throw new UpgradeRecoveryRequired();
+        return saved as unknown as import('../agents/migration-engineer.js').RetryAdvice;
+      }
+      const { rootCauseCategory, recommendation, conciseReason, actionableHint, llmInvoked } = await runIndependentDiagnosisWorkflow({
+        ...engineeringInput, runtime: input.runtime, stageAResult: baseline.result, stageBResult: raw, stageCResult: repaired,
+        failureCodes: ['VERIFIED_REPAIR_FAILED', ...codes], ...(input.omegaRunner ? { runner: input.omegaRunner } : {}),
+      });
+      if (await fingerprint(entry.worktreePath) !== observedCheckout) throw new UpgradeRecoveryRequired();
+      const advice = { rootCauseCategory, recommendation, conciseReason: redact(conciseReason).slice(0, 500),
+        ...(actionableHint ? { actionableHint: redact(actionableHint).slice(0, 700) } : {}) };
+      await ctx.receipts.write(phase, { ...advice, checkout: observedCheckout, llmInvoked });
+      return advice;
+    },
     recreateInterruptedCheckout: recreateForEngineering(ctx, entry, options, probe),
     verifyRecoveryArchive: () => verifyAnalysis(options, probe), ...(probe ? { probeManifest: probe } : {}),
     ...(input.confirmWriterTreeStopped ? { confirmWriterTreeStopped: input.confirmWriterTreeStopped } : {}),
@@ -450,7 +477,7 @@ async function executeEngineering(ctx: Context, entry: ManagedWorktree,
   if (!status) throw new UpgradeRecoveryRequired();
   const result: UpgradePipelineResult = { ...base, status, stages, attemptsUsed: engineering.attempts,
     ...(engineering.recoveredRegressionAttempts ? { recoveredRegressionAttempts: engineering.recoveredRegressionAttempts } : {}),
-    ...(probe ? { probeDigest: probe.probeSha256 } : {}), ...(engineering.antiCheatReport ? { antiCheat: engineering.antiCheatReport } : {}) };
+    ...(probe ? { probeDigest: probe.probeSha256, behaviorCases: probe.testCaseNames.slice(0, 5).map(name => redact(name).slice(0, 100)) } : {}), ...(engineering.antiCheatReport ? { antiCheat: engineering.antiCheatReport } : {}) };
   if (engineeredSuccess(engineering)) return { phase: 'review', run: () => publishOrReview(ctx, entry, engineeringInput, step, result) };
   if (await fingerprint(entry.worktreePath) !== step.fingerprint) throw new UpgradeRecoveryRequired();
   return { phase: status === 'INSTALL_FAIL' || status === 'REPAIR_FAILED' ? 'diagnosis' : 'finalize', run: async () => {

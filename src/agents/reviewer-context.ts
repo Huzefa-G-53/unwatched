@@ -177,16 +177,21 @@ export function evidenceSummary(input: ReviewEvidence, redact: (text: string) =>
   };
 }
 
-export function fitPacket<T extends object>(header: T, excerpts: readonly string[], limit = 28_000) {
+export function fitPacket<T extends object>(header: T, excerpts: readonly string[], optional: Record<string, unknown> = {}, limit = 28_000) {
   const selected: string[] = [];
   const packet = { ...header, excerpts: selected, omitted: false };
-  if (JSON.stringify(packet).length > limit) return { excerpts: [], omitted: true };
+  if (JSON.stringify(packet).length > limit) throw new Error('Required evidence exceeds budget');
+  const details: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(optional)) {
+    if (JSON.stringify({ ...packet, ...details, [key]: value }).length <= limit) details[key] = value;
+    else packet.omitted = true;
+  }
   for (const excerpt of excerpts) {
     selected.push(excerpt);
-    if (JSON.stringify(packet).length > limit) { selected.pop(); break; }
+    if (JSON.stringify({ ...packet, ...details }).length > limit) { selected.pop(); break; }
   }
-  packet.omitted = selected.length < excerpts.length;
-  return packet;
+  packet.omitted ||= selected.length < excerpts.length;
+  return { ...packet, ...details };
 }
 
 const lockfiles = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml']);
@@ -213,6 +218,8 @@ export async function collectBoundedReviewPacket(input: ReviewerGateInput, snaps
   const stats = await inspectGit(cwd, [...options, '--stat', '--stat-count=30', ...range], 16_000);
   const entries = changedEntries(files);
   const paths = entries.flat();
+  // A verified upgrade must have an observable diff. Probe metadata and Sonar issue details are optional.
+  if (!paths.length || !files.endsWith('\0') || !stats.trim()) throw new Error('Required diff evidence unavailable');
   const eligible = entries.filter((entry) => !entry.some((file) => lockfiles.has(basename(file).toLowerCase())));
   const excerpts: string[] = [];
   let remaining = 12_000;
@@ -225,9 +232,16 @@ export async function collectBoundedReviewPacket(input: ReviewerGateInput, snaps
   }
   if (eligible.length > 20) excerpts.push(omitted);
   const list = (paths: string[]) => paths.slice(0, 30).map((path) => boundedText(path, redact, 200));
-  const packet = fitPacket({ ...evidenceSummary(input, redact), sonarStatus: input.sonarGate?.status === 'OK' ? 'OK' : undefined,
-    files: files ? list(paths) : [omitted], stats: stats ? boundedText(stats, redact, 1500) : omitted,
-    untracked: list(await untrackedFiles(cwd, probe)), filesOmitted: paths.length > 30 }, excerpts);
+  const { sonarIssues, plan, ...summary } = evidenceSummary(input, redact);
+  const finalStage = summary.stages.at(-1);
+  if (!passing(summary.stages[0], 'BASELINE_PASS') || !finalStage || !passing(finalStage, 'CLEAN_UPGRADE')) {
+    throw new Error('Required stage evidence unavailable');
+  }
+  const requiredApprovalEvidence = `${finalStage.stage}: ${finalStage.classification}; existing suite and probe gate passed`;
+  const packet = fitPacket({ ...summary, requiredApprovalEvidence, sonarStatus: input.sonarGate?.status === 'OK' ? 'OK' : undefined,
+    verifiedHeadSha: head, probeSha256: probe?.probeSha256,
+    files: list(paths), stats: boundedText(stats, redact, 1500),
+    untracked: list(await untrackedFiles(cwd, probe)), filesOmitted: paths.length > 30 }, excerpts, { plan, sonarIssues });
   if (!await reviewSnapshotMatches(snapshot)) throw new Error('Checkout changed');
   return packet;
 }

@@ -93,6 +93,25 @@ it('trips after three consecutive discovery failures and still reports', () => f
   expect(await readFile(result.artifacts.json.path, 'utf8')).toContain('CIRCUIT_BREAKER');
 }), 60_000);
 
+it('resumes the same overnight shift with only its original remaining duration', () => fixture(async cwd => {
+  const repo = await repository(cwd);
+  const controller = new AbortController();
+  const time = clock();
+  const discover = vi.fn(async () => []);
+  const options = { ...time, cwd, repos: [repo], discover, durationMs: 4000, intervalMs: 1000, marginMs: 0 };
+  const first = await runOvernightShift({ ...options, signal: controller.signal,
+    sleep: async ms => { await time.sleep(ms); controller.abort(); } });
+  expect(first.reason).toBe('SHUTDOWN');
+  await time.sleep(2000); // Two seconds offline, leaving one second before the original deadline.
+  const resumed = await runOvernightShift(options, first.runId);
+  expect(resumed).toMatchObject({ runId: first.runId, reason: 'DEADLINE' });
+  expect(discover).toHaveBeenCalledTimes(2);
+  const manifest = await readOvernightManifest(first.runId, join(cwd, 'runs', first.runId, 'overnight.json'));
+  expect(Date.parse(manifest.updatedAt) - Date.parse(manifest.startedAt)).toBe(4000);
+  expect(manifest.passes).toHaveLength(2);
+  expect(await readFile(join(cwd, 'runs', 'night-shift.log'), 'utf8')).toContain('sinceLastCheckpointMs=2000');
+}), 60_000);
+
 it.each([false, true])('distinguishes quarantined outcomes from unsafe recovery (unsafe=%s)', unsafe => fixture(async cwd => {
   const repo = await repository(cwd);
   const time = clock();

@@ -183,6 +183,20 @@ export async function runShiftPass(options: ShiftOptions, runId = randomUUID()) 
   });
 }
 
+// Only the overnight scheduler continues a waiting pass owned by this process.
+export async function continueWaitingShiftPass(options: ShiftOptions, runId: string) {
+  const env = await setup(options);
+  const store = await shiftStateStore(env.root, runId, env.outside);
+  return store.lock(async () => {
+    const state = await store.read();
+    if (!state || state.configBinding !== env.configBinding || state.ownerPid !== process.pid ||
+      state.queue.some(item => item.status === 'IN_PROGRESS') || !state.queue.some(item => item.status === 'SKIPPED_WIP')) {
+      throw new Error('Shift pass is not eligible for capacity continuation');
+    }
+    return executeQueue(options, env, store, state);
+  });
+}
+
 export async function resumeShiftRun(options: ShiftOptions & { runId: string }) {
   const env = await setup(options);
   const store = await shiftStateStore(env.root, options.runId, env.outside);

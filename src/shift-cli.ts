@@ -15,7 +15,7 @@ import { shiftStateStore } from './workflows/shift-state.js';
 import { generateShiftReport, prepareReportOutput, readOvernightManifest } from './workflows/shift-report.js';
 import { isLegacyRunId } from './runs/journal.js';
 import { createShiftLogger, trackShiftLogFailures, withShutdownSignal } from './runs/shift-logger.js';
-import { parseShiftDuration, runOvernightShift } from './workflows/overnight-shift.js';
+import { parseShiftDuration, readOvernightPolicy, runOvernightShift } from './workflows/overnight-shift.js';
 
 const configFlag = { config: { type: 'string' } } as const;
 const outputFlag = { 'output-dir': { type: 'string' } } as const;
@@ -105,6 +105,12 @@ async function resumeLog(root: string, outside: string[], secrets: readonly (str
 async function resumeOvernight(runId: string, file: string, options: ShiftOptions, outside: string[], secrets: readonly (string | undefined)[],
   report: (id: string) => Promise<string>) {
   const runsRoot = options.runsRoot ?? join(options.cwd, 'runs');
+  const policy = await readOvernightPolicy(file);
+  const initial = await readOvernightManifest(runId, file);
+  if (policy && (initial.stop === null || initial.stop === 'SHUTDOWN' || initial.stop === 'RECOVERY_REQUIRED')) {
+    const resumed = await withShutdownSignal(signal => runOvernightShift({ ...options, ...policy, secrets, signal }, runId));
+    return [`Run: ${runId}`, `Status: ${resumed.reason}`, await report(runId)].join('\n');
+  }
   const store = await shiftStateStore(runsRoot, runId, outside);
   return store.lock(async () => {
     const manifest = await readOvernightManifest(runId, file);

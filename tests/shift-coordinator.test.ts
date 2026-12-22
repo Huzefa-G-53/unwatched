@@ -8,6 +8,7 @@ import { acquirePinnedWorktree, removePinnedWorktree } from '../src/engine/workt
 import { runCli } from '../src/cli.js';
 import { resumeShiftRun, runShiftPass } from '../src/workflows/shift-coordinator.js';
 import { generateShiftReport } from '../src/workflows/shift-report.js';
+import type { decodeUpgradeEvidence } from '../src/workflows/shift-evidence.js';
 import { shiftStateStore } from '../src/workflows/shift-state.js';
 
 it('persists a limited dry-run queue and reports it without starting upgrades', async () => {
@@ -65,10 +66,16 @@ it('persists a limited dry-run queue and reports it without starting upgrades', 
     expect(markdown).toContain('Promotion not verified');
     expect(markdown).toContain('Anti-cheat: not recorded');
     expect(markdown).not.toContain('matches PR head');
-    const evidence = { stageSummary: { original: 'BASELINE_PASS', rawUpgrade: 'BEHAVIORAL_REGRESSION', repairedUpgrade: 'CLEAN_UPGRADE' } as const,
+    const evidence: ReturnType<typeof decodeUpgradeEvidence> = {
+      stageSummary: { original: 'BASELINE_PASS', rawUpgrade: 'BEHAVIORAL_REGRESSION', repairedUpgrade: 'CLEAN_UPGRADE' },
       antiCheatPassed: true, violationCodes: [], probeDigest: '1'.repeat(64), canPromoteToReady: true,
-      sonar: { status: 'OK' as const, analyzedHeadSha: pinnedBaseRef, matchesExpectedHead: true, newIssuesCount: 0 }, diagnosis: 'BREAKING_API' as const };
-    await store.write({ ...state, mode: 'publish', queue: [{ ...promoted, report: { ...promoted.report, evidence } }] });
+      sonar: { status: 'OK', analyzedHeadSha: pinnedBaseRef, matchesExpectedHead: true, newIssuesCount: 0 }, diagnosis: 'BREAKING_API',
+      behavior: { original: { suite: 'passed', probe: 'passed' }, raw: { suite: 'passed', probe: 'failed' },
+        repaired: { suite: 'passed', probe: 'passed' }, probeDetectedChange: true, probeIntegrity: 'verified',
+        cleanInstall: { head: pinnedBaseRef, tree: (await engineerGit(localPath, 'rev-parse', 'HEAD^{tree}')).trim(),
+          probeDigest: '1'.repeat(64), result: 'passed' } } };
+    await store.write({ ...state, mode: 'publish', queue: [{ ...promoted,
+      report: { ...promoted.report, evidence, reviewDecision: 'NOISE_FALSE_POSITIVE' } }] });
     expect((await store.read())?.queue[0]?.report?.evidence).toEqual(evidence);
     const recorded = await generateShiftReport({ runsRoot, outside, runId });
     for (const path of [recorded.markdown.path, recorded.html.path]) {

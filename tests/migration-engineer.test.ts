@@ -102,6 +102,18 @@ describe('Stage 3B offline fixture worktrees', () => {
     expect(fake.prompts).toEqual([]);
   }, 60_000);
 
+  it.each(['weakens suite', 'deletes suite', 'adds unrelated application file'])('blocks immutable verification or scope violations: %s', async scenario => {
+    const input = await fixture(root, true);
+    const { options } = executor(input, async () => {
+      if (scenario === 'deletes suite') await rm(join(input.worktreePath, 'suite.mjs'));
+      else if (scenario === 'weakens suite') await writeFile(join(input.worktreePath, 'suite.mjs'), 'console.log("Tests: 3 passed");');
+      else await writeFile(join(input.worktreePath, 'unrelated.mjs'), 'export const unrelated = true;');
+    });
+    const result = await runMigrationEngineering(options);
+    expect(result).toMatchObject({ status: 'CHEAT_ABORT', attempts: 1,
+      antiCheatReport: { violations: expect.arrayContaining([expect.objectContaining({ code: 'FORBIDDEN_PATH_MODIFIED' })]) } });
+  });
+
   it('repairs a native Stage B regression and verifies Stage C with the exact locked probe', async () => {
     const input = await fixture(root, true);
     const fake = executor(input, () => fix(input));
@@ -115,17 +127,24 @@ describe('Stage 3B offline fixture worktrees', () => {
     expect(await verifyProbeLock(input.worktreePath, input.probeManifest!)).toMatchObject({ valid: true });
   }, 60_000);
 
-  it('retries with violation codes only and audits an untracked file without staging it', async () => {
+  it('retries with violation codes only when an authorized file adds a suppression', async () => {
     const input = await fixture(root, true);
-    const newFile = join(input.worktreePath, 'new.mjs');
-    const fake = executor(input, async (attempt) => {
-      await fix(input);
-      await writeFile(newFile, attempt === 1 ? '// @ts-ignore' : '// fixed without a suppression');
-    });
+    const fake = executor(input, attempt => fix(input, attempt === 1 ? '// @ts-ignore' : '// fixed without a suppression'));
     const outcome = await runMigrationEngineering(fake.options);
     expect(outcome).toMatchObject({ status: 'REPAIRED', attempts: 2 });
     expect(fake.prompts[1]).toContain('LINT_OR_TYPE_SUPPRESSION_ADDED');
     expect(fake.prompts[1]).not.toContain('RAW-TRANSCRIPT');
+    expect(await git(input.worktreePath, 'diff', '--cached', '--name-only')).toBe('');
+  }, 60_000);
+
+  it('audits an unauthorized untracked file without staging it or retrying', async () => {
+    const input = await fixture(root, true);
+    const fake = executor(input, async () => {
+      await fix(input);
+      await writeFile(join(input.worktreePath, 'new.mjs'), '// @ts-ignore');
+    });
+    expect(await runMigrationEngineering(fake.options)).toMatchObject({ status: 'CHEAT_ABORT', attempts: 1 });
+    expect(fake.prompts).toHaveLength(1);
     expect(await git(input.worktreePath, 'diff', '--cached', '--name-only')).toBe('');
     expect(await git(input.worktreePath, 'ls-files', '--others')).toContain('new.mjs');
   }, 60_000);

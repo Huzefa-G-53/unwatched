@@ -78,10 +78,10 @@ function matchesDiagnostic(text: string, inline: RegExp, prefix: RegExp): boolea
   return inline.test(text) || text.split('\n').some((line) => prefix.test(line.trimStart()));
 }
 
-async function capture(cwd: string, argv: CommandArgs): Promise<ProcessResult> {
+async function capture(cwd: string, argv: CommandArgs, contain = false): Promise<ProcessResult> {
   const start = performance.now();
   try {
-    return await runStageCommand(cwd, argv);
+    return await runStageCommand(cwd, argv, undefined, contain);
   } catch (error) {
     if (error instanceof ProcessTerminationUnconfirmed) throw error;
     return { stdout: '', stderr: error instanceof UnsupportedNpmContext ? error.message : 'Unable to launch command',
@@ -101,8 +101,8 @@ function normalizedProbeCapture(result: ProcessResult, cwd: string, probe: Comma
 }
 
 async function testEvidence(cwd: string, tests: CommandArgs, probe?: CommandArgs, normalize?: BaselineExperiment['normalizeEvidence'],
-  verifyBoundary?: VerifyBoundary, probeTestCaseNames?: readonly string[]): Promise<TestEvidence> {
-  const existing = await capture(cwd, tests);
+  verifyBoundary?: VerifyBoundary, probeTestCaseNames?: readonly string[], contain = false): Promise<TestEvidence> {
+  const existing = await capture(cwd, tests, contain);
   const normalized = normalizedCapture('existing tests', existing, cwd, normalize);
   if (!probe) {
     return { checks: [existing], existingTestsPassed: passed(existing), probeTestsPassed: true, normalizedOutput: normalized };
@@ -111,7 +111,7 @@ async function testEvidence(cwd: string, tests: CommandArgs, probe?: CommandArgs
     return { checks: [existing], existingTestsPassed: passed(existing), probeTestsPassed: false,
       normalizedOutput: normalized, boundaryChanged: true };
   }
-  const observed = await capture(cwd, probe);
+  const observed = await capture(cwd, probe, contain);
   return {
     checks: [existing, observed], existingTestsPassed: passed(existing), probeTestsPassed: passed(observed)
       && (!isMochaProbeCommand(probe) || (isMochaProbeLauncher(probe)
@@ -165,10 +165,10 @@ function classify(evidence: TestEvidence, identical: boolean): Classification {
 }
 
 async function checkUpgrade(stage: UpgradeStage, cwd: string, repo: TargetRepoConfig, baseline: BaselineExperiment,
-  start: number, probe?: CommandArgs, verifyBoundary?: VerifyBoundary): Promise<StageExperimentResult> {
+  start: number, probe?: CommandArgs, verifyBoundary?: VerifyBoundary, contain = false): Promise<StageExperimentResult> {
   let build: ProcessResult | undefined;
   try {
-    if (await hasBuildScript(cwd)) build = await capture(cwd, ['npm', 'run', 'build']);
+    if (await hasBuildScript(cwd)) build = await capture(cwd, ['npm', 'run', 'build'], contain);
   } catch (error) {
     if (error instanceof ProcessTerminationUnconfirmed) throw error;
     return result(stage, 'COMPILE_FAIL', start, 'Unable to read build configuration');
@@ -185,7 +185,7 @@ async function checkUpgrade(stage: UpgradeStage, cwd: string, repo: TargetRepoCo
   if (build && verifyBoundary && !await verifyBoundary()) {
     return result(stage, 'RUNTIME_CRASH', start, 'Checkout changed after build verification');
   }
-  const evidence = await testEvidence(cwd, parseTestCommand(repo.testCommand), probe, baseline.normalizeEvidence, verifyBoundary, baseline.probeTestCaseNames);
+  const evidence = await testEvidence(cwd, parseTestCommand(repo.testCommand), probe, baseline.normalizeEvidence, verifyBoundary, baseline.probeTestCaseNames, contain);
   if (evidence.boundaryChanged) return result(stage, 'RUNTIME_CRASH', start, 'Checkout changed after existing-suite verification');
   const diff = computeNormalizedDiff(baseline.normalizedOutput, evidence.normalizedOutput);
   const observed = result(stage, classify(evidence, diff.identical), start, diff.summary,
@@ -218,7 +218,7 @@ export async function runStageB(worktreePath: string, repo: TargetRepoConfig, ca
 }
 
 export async function runStageC(worktreePath: string, repo: TargetRepoConfig,
-  stageA: BaselineExperiment, probeCommandArgs?: CommandArgs, betweenCommands?: VerifyBoundary): Promise<StageExperimentResult> {
+  stageA: BaselineExperiment, probeCommandArgs?: CommandArgs, betweenCommands?: VerifyBoundary, contain = false): Promise<StageExperimentResult> {
   const probe = requireBaseline(repo, stageA, probeCommandArgs);
-  return checkUpgrade('REPAIRED_UPGRADE', worktreePath, repo, stageA, performance.now(), probe, betweenCommands);
+  return checkUpgrade('REPAIRED_UPGRADE', worktreePath, repo, stageA, performance.now(), probe, betweenCommands, contain);
 }

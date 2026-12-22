@@ -1,13 +1,13 @@
 import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { UpgradeCandidate } from '../contracts/schemas.js';
-import type { ProcessResult } from './process-runner.js';
+import type { ProcessOptions, ProcessResult } from './process-runner.js';
 import { runCommand } from './process-runner.js';
 import { npmInspectionEnv, requireSafeNpm } from './npm-config.js';
 import { isPackageName, upgradeDifference } from './upgrade-identity.js';
 
 type JsonObject = Record<string, unknown>;
-export type Installer = (worktreePath: string, onSpawn?: (pid: number) => Promise<void>) => Promise<ProcessResult>;
+export type Installer = (worktreePath: string, onSpawn?: ProcessOptions['onSpawn']) => Promise<ProcessResult>;
 
 function asObject(value: unknown): JsonObject | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as JsonObject : undefined;

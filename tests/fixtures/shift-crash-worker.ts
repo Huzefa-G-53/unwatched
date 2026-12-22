@@ -1,5 +1,5 @@
 import { join, resolve } from 'node:path';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { runCommand } from '../../src/engine/process-runner.js';
 import { engineerGit } from '../../src/agents/engineer-audit.js';
@@ -12,7 +12,8 @@ import { readRemoteHead } from '../../src/workflows/pr-lifecycle-git.js';
 
 async function main() {
   const [root, endpoint, ...argv] = process.argv.slice(2);
-  const midTirion = argv[0] === 'mid-tirion';
+  const midInstall = argv[0] === 'mid-install';
+  const midTirion = argv[0] === 'mid-tirion' || midInstall;
   const args = midTirion ? argv.slice(1) : argv;
   if (!root || !endpoint || new URL(endpoint).hostname !== '127.0.0.1') throw new Error('Invalid fixture');
   const repoId = 'fixture';
@@ -33,11 +34,21 @@ async function main() {
     packageName, priorityScore: 2 - index, idempotencyKey: upgradeKey(repoId, packageName, candidate.targetVersion) }))];
   const result = await dispatchShiftCli(args, root, async () => midTirion ? candidates.filter(entry => entry.packageName !== 'widget-deferred') : candidates,
     async (state, item) => ({
-    runtime, polling: { timeoutMs: 15_000, pollIntervalMs: 1000 }, baselineInstaller: async () => ok, installer: async () => item.candidate.packageName === 'widget-failed' ? { ...ok, exitCode: 17 } : ok,
+    runtime, polling: { timeoutMs: 15_000, pollIntervalMs: 1000 }, baselineInstaller: async () => ok,
+    installer: async (cwd, onSpawn) => {
+      if (item.candidate.packageName === 'widget-failed') return { ...ok, exitCode: 17 };
+      if (!midInstall || args[0] !== 'run') {
+        const { dependencies } = JSON.parse(await readFile(join(cwd, 'package.json'), 'utf8')) as { dependencies: Record<string, string> };
+        const packages = Object.fromEntries(Object.entries(dependencies).map(([name, version]) => [`node_modules/${name}`, { version }]));
+        await writeFile(join(cwd, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { '': { dependencies }, ...packages } }));
+        return ok;
+      }
+      const launcher = fileURLToPath(new URL('./fake-tirion.mjs', import.meta.url));
+      const admin = (await engineerGit(cwd, 'rev-parse', '--absolute-git-dir')).trimEnd();
+      return runCommand(process.execPath, [launcher, 'pause', root, state.runId, admin], { cwd, ...(onSpawn ? { onSpawn } : {}) });
+    },
     githubClient: createGitHubPrClient({ token: process.env.GITHUB_TOKEN ?? 'fixture-private-github', fetchImpl: transport }),
-    ...(midTirion ? { confirmWriterTreeStopped: async (ownerPid: number, childPid: number) =>
-      await readFile(join(root, 'fixture-tree-stopped'), 'utf8') === JSON.stringify([ownerPid, childPid]),
-    tirionExecutor: async (_command, _args, options) => {
+    ...(midTirion ? { tirionExecutor: async (_command, _args, options) => {
       const launcher = fileURLToPath(new URL('./fake-tirion.mjs', import.meta.url));
       const paused = args[0] === 'run';
       const admin = (await engineerGit(options.cwd, 'rev-parse', '--absolute-git-dir')).trimEnd();
@@ -51,7 +62,7 @@ async function main() {
         }
       }
       return runCommand(process.execPath, [launcher, paused ? 'pause' : 'repair', root, state.runId, admin], options);
-    } } satisfies Pick<import('../../src/workflows/upgrade-pipeline.js').UpgradePipelineInput, 'tirionExecutor' | 'confirmWriterTreeStopped'> : {}),
+    } } satisfies Pick<import('../../src/workflows/upgrade-pipeline.js').UpgradePipelineInput, 'tirionExecutor'> : {}),
     fetchImpl: async () => Response.json({}),
     sonarClient: {
       async getPullRequestAnalysis() {

@@ -1,27 +1,10 @@
 import { escapeHtml as h, safePrLink } from './report-safety.js';
 import { utcClock } from './report-timeline.js';
 import type { ShiftTimelineEvent, UpgradeReportEntry } from './report-types.js';
-import { entryStatus, entryTitle, gateLabel, issueLines, proofLines, seenLine, shiftLines, stageLines, type PreparedReport } from './report-view.js';
-
-const css = `
-:root{color-scheme:light dark;--bg:#f4f7fa;--card:#fff;--ink:#172437;--muted:#42556e;--line:#aebed0;--accent:#105c51;--badge:#d9f2eb;--warn:#7a3500;--warn-bg:#fff0ce}
-@media(prefers-color-scheme:dark){:root{--bg:#101822;--card:#192635;--ink:#eff5fc;--muted:#bacbe0;--line:#647b98;--accent:#9de9d6;--badge:#21453f;--warn:#ffdd98;--warn-bg:#503b23}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
-main{width:min(100%,76rem);margin:auto;padding:clamp(1rem,4vw,3rem)}
-h1,h2,h3,p{margin:0 0 .6rem}h1{font-size:clamp(2rem,5vw,3.25rem);line-height:1.12}h2{margin-top:2rem}
-a{color:var(--accent);text-underline-offset:.2em}summary{cursor:pointer;font-weight:650}
-.eyebrow,.muted{color:var(--muted)}.eyebrow{text-transform:uppercase;letter-spacing:.12em;font-weight:700;font-size:.8rem}
-.kpis,.grid{display:grid;gap:.8rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr))}
-.kpis{grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));margin:1.2rem 0}
-.card,.kpis>div{padding:1rem;background:var(--card);border:1px solid var(--line);border-radius:.75rem}
-.kpis dd{font-size:1.7rem;font-weight:750;margin:0}.kpis dt{font-size:.9rem}
-.badge,.gate{display:inline-block;border-radius:.5rem;padding:.15rem .5rem;margin:0 .35rem .45rem 0;background:var(--badge);color:var(--accent);font-weight:650}
-.attention .badge,.notice{background:var(--warn-bg);color:var(--warn)}.notice{padding:.75rem;border-radius:.5rem}
-.gate{background:var(--bg);color:var(--ink);border:1px solid var(--line)}
-.commit{font-size:.86rem}.log{padding-left:1.2rem}.log li{margin:.4rem 0}.log time{font-variant-numeric:tabular-nums;font-weight:700}
-ul{padding-left:1.3rem}details{border-top:1px solid var(--line);padding-top:.65rem}
-`;
+import { behavior, unavailable } from './report-evidence.js';
+import { reportStyle } from './report-style.js';
+import { entryStatus, entryTitle, gateLabel, issueLines, metricRows, nextAction, proofLines, queueAction,
+  recoveryLines, seenLine, shiftLines, sonarHistory, stageLines, type PreparedReport } from './report-view.js';
 
 function list(lines: readonly string[]): string {
   return `<ul>${lines.map(line => `<li>${h(line)}</li>`).join('')}</ul>`;
@@ -41,49 +24,77 @@ function gate(entry: UpgradeReportEntry): string {
   <p class="commit muted">PR head: <code>${h(entry.headSha ?? 'not recorded')}</code>${sha ? ` · analyzed: <code>${h(sha)}</code>` : ''}</p>`;
 }
 
-function finding(entry: UpgradeReportEntry): string {
+function finding(entry: PreparedReport['report']['upgrades'][number]): string {
   const issues = issueLines(entry);
-  return `<article class="card"><h3>${h(entryTitle(entry))}</h3>
-  <p><span class="badge">${h(entryStatus(entry))}</span> ${pr(entry)}</p>${gate(entry)}
-  ${issues.length ? list(issues) : ''}
-  <details><summary>Stage A → B → C proof</summary>${list([...stageLines(entry), ...proofLines(entry)])}</details>
-  <p class="muted">${h(seenLine(entry))}</p></article>`;
+  return `<details class="detail" id="${entry.anchor}"><summary>${h(entryTitle(entry))} · ${h(entry.disposition)}${entry.current ? '' : ' · earlier finding'}</summary>
+  <p>${pr(entry)}</p>${gate(entry)}${issues.length ? list(issues) : ''}
+  ${list([...stageLines(entry), ...proofLines(entry), `Clean install: ${entry.evidence.cleanInstall}`, `Probe integrity: ${entry.evidence.integrity}`])}
+  <p class="muted">${h(seenLine(entry))}</p></details>`;
 }
 
-function deferredFinding(entry: UpgradeReportEntry): string {
-  return `<article class="card"><h3>${h(entryTitle(entry))}</h3><p><span class="badge">Deferred</span></p>
-  <p>${h(entry.diagnosis ?? 'No deferral reason recorded.')}</p><p class="muted">${h(seenLine(entry))}</p></article>`;
+function table(name: string, headers: readonly string[], rows: readonly (readonly string[])[], kind = 'wide') {
+  return `<div class="table-wrap ${kind}" tabindex="0" role="region" aria-label="${h(name)}"><table class="${kind}"><caption>${h(name)}</caption>
+  <thead><tr>${headers.map(label => `<th scope="col">${h(label)}</th>`).join('')}</tr></thead><tbody>${rows.map(row =>
+    `<tr>${row.map((cell, index) => index ? `<td>${cell}</td>` : `<th scope="row">${cell}</th>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 
-function cards(entries: readonly UpgradeReportEntry[], empty: string, format = finding): string {
-  return entries.length ? `<div class="grid">${entries.map(format).join('\n')}</div>` : `<p>${h(empty)}</p>`;
+const empty = (text: string) => `<p class="muted">${h(text)}</p>`;
+const section = (id: string, title: string, contents: string) => `<section aria-labelledby="${id}"><h2 id="${id}">${title}</h2>${contents}</section>`;
+
+function comparison(entry: UpgradeReportEntry, link: string, disposition: string) {
+  const proof = behavior(entry);
+  const rows = [['Classification', ...proof.stages.map(stage => stage.result)], ['Existing suite', ...proof.stages.map(stage => stage.suite)],
+    ['Locked probe', ...proof.stages.map(stage => stage.probe)], ['Observation', ...proof.stages.map(stage => stage.observation)]];
+  return `<article class="compare"><span class="badge${proof.silent ? ' warn' : ''}">${proof.silent ? 'Silent regression · probe detected a change' : 'Behavioral regression · suite/probe attribution requires evidence'}</span>
+  <h3>${link}</h3><p>Affected behavior: ${h(proof.affectedBehavior)}</p>
+  ${table('Stage A → Stage B → Stage C', ['Check', ...proof.stages.map(stage => stage.label)], rows.map(row => row.map(h)), 'stages')}
+  <p><strong>Probe integrity:</strong> ${h(proof.integrity)} · <strong>Clean install:</strong> ${h(proof.cleanInstall)}</p>
+  <p><strong>Final disposition:</strong> ${h(disposition)} · <strong>Repair attempts:</strong> ${h(entry.attemptsUsed)}</p>
+  ${entry.stageSummary.normalizedDiffSummary ? `<p>${h(entry.stageSummary.normalizedDiffSummary)}</p>` : ''}</article>`;
 }
 
 function timelineLine(event: ShiftTimelineEvent): string {
   const run = event.runId ? ` <span class="muted">(${h(event.runId)})</span>` : '';
   const time = utcClock(event.timestamp);
   const stamp = Number.isFinite(Date.parse(event.timestamp)) ? `<time datetime="${h(event.timestamp)}">${h(time)}</time>` : h(time);
-  return `<li>${stamp} · <strong>${h(event.category)}</strong>${run}: ${h(event.message)}</li>`;
+  return `<li${event.category === 'Recovery' ? ' class="recovery"' : ''}>${stamp} · <strong>${h(event.category)}</strong>${run}: ${h(event.message)}</li>`;
 }
 
-export function htmlReport({ report, groups, kpis, nextSteps }: PreparedReport): string {
-  const recoveries = report.crashRecoveries.length;
-  const local = groups.local.length ? `<section><h2>Local results — not marked Ready</h2>${cards(groups.local, '')}</section>` : '';
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+const labels = [['overview', 'Run overview'], ['behavior', 'Behavioral regressions'], ['ready', 'Ready for Review'],
+  ['attention', 'Needs Your Attention'], ['local', 'Local results'], ['sonar', 'SonarQube remediation'],
+  ['recovery', 'Recovery and reliability'], ['activity', 'Agent activity and resource usage'], ['evidence', 'Upgrade evidence']] as const;
+
+export function htmlReport({ report, groups, behaviorRows, queueOnly, anchors }: PreparedReport): string {
+  const link = (entry: UpgradeReportEntry) => `<a href="#${anchors.get(entry)}"><code>${h(entryTitle(entry))}</code></a>`;
+  const ready = groups.ready.map(entry => {
+    const proof = behavior(entry);
+    const final = proof.stages[entry.stageSummary.repairedUpgrade ? 2 : 1];
+    return [link(entry), `${pr(entry)}<br><code>${h(entry.headSha ?? unavailable)}</code>`, `${h(gateLabel(entry))}<br>${h(entry.reviewerSummary.decision ?? unavailable)}`,
+      `${h(final?.suite ?? unavailable)} / ${h(final?.probe ?? unavailable)}<br>${h(proof.cleanInstall)} · ${h(entry.attemptsUsed)} repair ${entry.attemptsUsed === 1 ? 'attempt' : 'attempts'}`];
+  });
+  const attention = [...groups.attention, ...groups.deferred].map(entry => [link(entry),
+    `<span class="badge warn">${h(entryStatus(entry))}</span> ${pr(entry)}${entry.diagnosis ? `<br>${h(entry.diagnosis)}` : ''}`, h(nextAction(entry))]);
+  attention.push(...queueOnly.map(row => [`<code>${h(`${row.repoName} / ${row.packageName}: ${row.currentVersion} → ${row.targetVersion}`)}</code>`,
+    `${h(row.outcome ?? row.status)}${row.reason ? `<br>${h(row.reason)}` : ''}`, h(queueAction(row))]));
+  const sonar = [...anchors.keys()].filter(entry => entry.sonarComparison || !['NONE', 'UNRECORDED'].includes(entry.sonarGate.status)).map(entry => [
+    link(entry), h(gateLabel(entry)), `<code>${h(entry.sonarGate.analyzedHeadSha ?? unavailable)}</code>${list([...sonarHistory(entry), ...issueLines(entry).filter(line => line.startsWith('SonarQube'))])}`]);
+  const tabs = new Map(labels);
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Executive Morning Report — ${h(report.shiftId)}</title><style>${css}</style></head>
-<body><main><header><p class="eyebrow">NightShift · Overnight results</p><h1>Executive Morning Report</h1>
-<p class="muted">Shift ${h(report.shiftId)}</p>${shiftLines(report).map(line => `<p>${h(line)}</p>`).join('\n')}
-${recoveries ? `<p class="notice"><strong>Crash recovery:</strong> ${h(recoveries)} ${recoveries === 1 ? 'resume' : 'resumes'} recorded. See the shift log for checkpoints.</p>` : ''}
-<dl class="kpis">${kpis.map(([name, count]) => `<div><dt>${h(name)}</dt><dd>${h(count)}</dd></div>`).join('')}</dl></header>
-<section><h2>Ready to Merge</h2>${cards(groups.ready, 'No PRs were verified as ready for review.')}</section>
-<section class="attention"><h2>Needs Your Attention</h2>${cards(groups.attention, 'Nothing flagged for human attention.')}
-<h3>Suggested Next Steps</h3>${nextSteps.length ? list(nextSteps) : '<p>No follow-up recorded.</p>'}</section>
-<section><h2>Deferred / Skipped</h2>${cards(groups.deferred, 'No deferrals recorded.', deferredFinding)}</section>
-${local}
-<section><h2>Overnight Shift Log Highlights</h2><p class="muted">Times are UTC.</p>
-${report.timeline.length ? `<ol class="log">${report.timeline.map(timelineLine).join('\n')}</ol>` : '<p>No timeline events recorded.</p>'}</section>
-</main></body></html>
-`;
+<title>Morning Report — ${h(report.shiftId)}</title><style>${reportStyle}</style></head><body><a class="skip" href="#content">Skip to report</a><main id="content">
+<header><p class="eyebrow">NightShift / Dependency Guardian ${report.offlineTestEvidence ? '· Offline test evidence — not a production run' : report.synthetic ? '· Synthetic preview' : ''}</p><h1>Morning Report</h1>
+<p class="meta"><time datetime="${h(report.startedAt)}">${h(report.startedAt.slice(0, 10))} UTC</time> · Shift <code>${h(report.shiftId)}</code> · <span class="badge">${h(report.runStatus)}</span></p>
+<p class="brief">${h(report.briefing)}</p></header><nav aria-label="Report sections">${labels.map(([id, name]) => `<a href="#${id}">${name}</a>`).join('')}</nav>
+${section('overview', tabs.get('overview')!, `<dl class="metrics">${metricRows(report.metrics).slice(0, 5).map(([label, value]) => `<div><dt>${h(label)}</dt><dd>${h(value ?? unavailable)}</dd></div>`).join('')}</dl><details class="detail"><summary>More shift metrics</summary>${list(metricRows(report.metrics).slice(5).map(([label, value]) => `${label}: ${value ?? unavailable}`))}${list(shiftLines(report))}</details>`)}
+${section('behavior', tabs.get('behavior')!, behaviorRows.length ? behaviorRows.map(entry => comparison(entry, link(entry),
+  report.upgrades.find(row => row.idempotencyKey === entry.idempotencyKey && row.current)?.disposition ?? entryStatus(entry))).join('') : empty('No behavioral regression was recorded. This is not proof that every candidate had a probe.'))}
+${section('ready', tabs.get('ready')!, ready.length ? table('Exact-head verification as recorded', ['Upgrade', 'PR / head', 'SonarQube / review', 'Suite / probe / clean install'], ready) : empty('No PRs were verified as ready for review.'))}
+${section('attention', tabs.get('attention')!, attention.length ? table('Action queue', ['Upgrade', 'Recorded disposition', 'Next action'], attention) : empty('Nothing flagged for human attention.'))}
+${section('local', tabs.get('local')!, groups.local.length ? `<ul>${groups.local.map(entry => `<li>${link(entry)} · ${h(entryStatus(entry))} · not published</li>`).join('')}</ul>` : empty('No local-only successes recorded.'))}
+${section('sonar', tabs.get('sonar')!, sonar.length ? table('Analysis and issue evidence', ['Upgrade', 'Final gate', 'Analyzed head and history'], sonar) : empty('No PR analysis evidence was recorded.'))}
+${section('recovery', tabs.get('recovery')!, `<p class="muted">Times are UTC. Recorded wall-clock duration includes interruption gaps; continuous uptime and avoided duplicate operations are not inferred.</p>
+${report.crashRecoveries.length ? list(recoveryLines(report)) : ''}${report.timeline.length ? `<ol class="log">${report.timeline.map(timelineLine).join('')}</ol>` : empty('No timeline events recorded.')}`)}
+${section('activity', tabs.get('activity')!, list(report.activity))}
+${section('evidence', tabs.get('evidence')!, report.upgrades.length ? report.upgrades.map(finding).join('') : empty('No detailed upgrade findings recorded.'))}
+<p class="foot meta">Persisted run evidence · No live rechecks performed by this report.</p></main></body></html>\n`;
 }
