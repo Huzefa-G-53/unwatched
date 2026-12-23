@@ -27,12 +27,20 @@ export async function assertPublishingOrigin(cwd: string, target: GitHubReposito
   validateRemote(fetch, target);
   validateRemote(push, target);
 }
+function runRemoteGit(cwd: string, args: readonly string[], timeoutMs: number) {
+  // Shell settings do not survive Git env sanitization; impose the unattended policy on the child.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+    !/^(?:GIT_|GCM_INTERACTIVE$|SSH_ASKPASS$|LC_ALL$)/i.test(name)));
+  return runCommand('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'http.followRedirects=false',
+    '-c', 'credential.interactive=false', '-c', 'core.askPass=', ...args], {
+    cwd, env: { ...env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' }, timeoutMs,
+  });
+}
+
 export async function readRemoteHead(cwd: string, branch: string): Promise<string | null> {
   const ref = `refs/heads/${branch}`;
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:GIT_|LC_ALL$)/i.test(name)));
   const output = await retryRead(async () => {
-    const observed = await runCommand('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'http.followRedirects=false',
-      'ls-remote', '--refs', 'origin', ref], { cwd, env: { ...env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 15_000 });
+    const observed = await runRemoteGit(cwd, ['ls-remote', '--refs', 'origin', ref], 15_000);
     if (observed.exitCode === 0 && !observed.timedOut) return observed.stdout.trim();
     if (observed.timedOut || /requested URL returned error: (?:502|503|504)\b|\b(?:connection reset by peer|recv failure: connection was reset)\b/i.test(observed.stderr)) {
       throw new TransientRemoteRead('Remote Git head read failed');
@@ -48,7 +56,8 @@ export const defaultLifecycleGit: LifecycleGitOps = {
   async remoteHead(cwd, branch, target) { await assertPublishingOrigin(cwd, target); return readRemoteHead(cwd, branch); },
   async push(cwd, branch, head, target) {
     await assertPublishingOrigin(cwd, target);
-    await engineerGit(cwd, '-c', 'http.followRedirects=false', '-c', 'core.hooksPath=/dev/null', 'push', 'origin', `${head}:refs/heads/${branch}`);
+    const result = await runRemoteGit(cwd, ['-c', 'core.hooksPath=/dev/null', 'push', 'origin', `${head}:refs/heads/${branch}`], 60_000);
+    if (result.exitCode !== 0 || result.timedOut) throw new Error('Remote Git push failed');
   },
   async commit(cwd) {
     await engineerGit(cwd, '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', 'commit', '-m', 'Apply verified dependency migration');
