@@ -77,8 +77,43 @@ it('uses a pinned history file and reports excess evidence', async () => {
   const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(metadata(repo)).mockResolvedValueOnce(Response.json([]))
     .mockResolvedValueOnce(new Response(null, { status: 404 }))
     .mockResolvedValueOnce(new Response('2.0.0 / 2025-01-10\n==================\n\n- A real behavior change.\n\n1.0.0 / 2024-01-10\n==================\n- old'));
-  const context = await fetchReleaseContext('widget', '1.0.0', '2.0.0', { access: 'public', fetchImpl, maxChars: 40 });
-  expect(context).toMatchObject({ matched: 1, source: 'changelog', issues: ['truncated'] });
-  expect(context.notes.join('')).toHaveLength(40);
+  const context = await fetchReleaseContext('widget', '1.0.0', '2.0.0', { access: 'public', fetchImpl, maxChars: 54 });
+  expect(context).toMatchObject({ matched: 1, source: 'changelog', status: 'partial', issues: ['truncated'] });
+  expect(context.notes.join('')).toHaveLength(54);
   expect(String(fetchImpl.mock.calls[3]?.[0])).toBe('https://api.github.com/repos/example/widget/contents/HISTORY.md?ref=v2.0.0');
+});
+
+it('merges package-specific release notes and a pinned monorepo changelog across majors', async () => {
+  const fetchImpl = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ name: '@org/widget', version: '3.0.0', gitHead: 'a'.repeat(40),
+      repository: { url: 'git+ssh://git@github.com/example/repo.git', directory: './packages/widget/' }, engines: { node: '>=22' } }))
+    .mockResolvedValueOnce(Response.json([{ tag_name: '@org/widget@3.0.0', body: 'Target changes' },
+      { tag_name: 'other@2.0.0', body: 'Unrelated package' }, { tag_name: 'v2.0.0', body: 'Ambiguous repository tag' }]))
+    .mockResolvedValueOnce(new Response('## [2.0.0]\n- Prior major removes legacy output.\n## 1.0.0\n- old.'));
+  const result = await fetchReleaseContext('@org/widget', '1.0.0', '3.0.0', { access: 'public', fetchImpl });
+  expect(result).toMatchObject({ source: 'mixed', status: 'retrieved', targetCovered: true, coveredMajorBoundaries: ['2.0.0', '3.0.0'],
+    missingMajorBoundaries: [], metadata: { nodeEngine: '>=22' }, matched: 2 });
+  expect(String(fetchImpl.mock.calls[0]?.[0])).toContain('/%40org%2Fwidget/3.0.0');
+  expect(String(fetchImpl.mock.calls[2]?.[0])).toContain(`/contents/packages/widget/CHANGELOG.md?ref=${'a'.repeat(40)}`);
+  expect(result.notes.join()).not.toMatch(/Unrelated|Ambiguous/);
+});
+
+it('reports a known target without claiming the missing intermediate major is covered', async () => {
+  const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ name: 'widget', version: '3.0.0', repository: repo }))
+    .mockResolvedValueOnce(Response.json([{ tag_name: 'widget-v3.0.0', body: 'Target change' }]));
+  const result = await fetchReleaseContext('widget', '1.0.0', '3.0.0', { access: 'public', fetchImpl });
+  expect(result).toMatchObject({ status: 'partial', targetCovered: true, coveredMajorBoundaries: ['3.0.0'],
+    missingMajorBoundaries: ['2.0.0'], issues: ['incomplete'] });
+  expect(fetchImpl.mock.calls.length).toBeLessThanOrEqual(16);
+});
+
+it('distinguishes authentication failures and network failures without echoing request errors', async () => {
+  const auth = vi.fn<typeof fetch>().mockResolvedValueOnce(metadata(repo)).mockResolvedValueOnce(new Response(null, { status: 401 }));
+  await expect(lookup(auth)).resolves.toMatchObject({ status: 'authentication-failed', issues: ['authentication-failed', 'incomplete'] });
+  expect(auth).toHaveBeenCalledTimes(2);
+  const network = vi.fn<typeof fetch>().mockRejectedValue(new Error('private network error'));
+  const result = await lookup(network);
+  expect(result).toMatchObject({ status: 'network-failed', issues: ['network-failed'] });
+  expect(JSON.stringify(result)).not.toContain('private network error');
 });

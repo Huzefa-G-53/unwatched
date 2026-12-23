@@ -13,9 +13,10 @@ import { redactOmegaCredential, runOmegaPrompt } from '../integrations/omega-run
 import { redactSonarQubeCredential } from '../integrations/sonarqube-client.js';
 import type { OmegaPromptOptions } from '../integrations/omega-runtime.js';
 import { collectSonarRiskNotes, fetchReleaseContext, scanPackageCallSites } from './analyst-context.js';
-import type { AnalystSonarClient, CallSiteEvidence, ReleaseContextOptions, ScanOptions, TestRunner } from './analyst-context.js';
+import type { AnalystSonarClient, CallSiteEvidence, ReleaseContext, ReleaseContextOptions, ScanOptions, TestRunner } from './analyst-context.js';
 import { MigrationAnalystError } from './analyst-errors.js';
-import { credentialRedactor, isSafeRelativePath, object, sha256 } from './analyst-safety.js';
+import { credentialRedactor, isSafeRelativePath, object, redactEvidenceText, sha256 } from './analyst-safety.js';
+import { hasGroundedProbe } from './probe-grounding.js';
 import { assertPinnedBaseline, probeCommand, probeSlotIsVacant, ReservedProbe } from './probe-worktree.js';
 
 export { MigrationAnalystError } from './analyst-errors.js';
@@ -28,7 +29,24 @@ export interface AnalystOptions extends Pick<OmegaPromptOptions, 'runtime' | 'ru
   redactEvidence?: (text: string) => string;
   sonarClient?: AnalystSonarClient;
   sonarDisabled?: boolean;
+  /** Optional observer for bounded, sanitized phase summaries. No prompt or source is included. */
+  onEvidence?: (summary: AnalystEvidenceSummary) => void;
 }
+
+interface UsageSummary {
+  referenceCount?: number | undefined;
+  usageCount?: number | undefined;
+  applicationFileCount?: number | undefined;
+  relevantTestFileCount?: number | undefined;
+  deliveredSites: number;
+  truncated: boolean;
+}
+
+export type AnalystEvidenceSummary =
+  | { phase: 'impact'; usage: UsageSummary; release: Pick<ReleaseContext, 'source' | 'status' | 'issues' | 'registryRetrieved' |
+    'matched' | 'targetCovered' | 'coveredMajorBoundaries' | 'missingMajorBoundaries' | 'majorRangeCapped'>;
+    corrected: boolean; outcome: 'proceed' | 'deferred' | 'invalid'; deferReason?: string }
+  | { phase: 'probe'; usage?: UsageSummary | undefined; outcome: 'passed' | 'skipped' | 'failed'; reason: string };
 export interface MigrationAnalysisOptions extends AnalystOptions {
   evidence?: CallSiteEvidence;
   scanOptions?: ScanOptions;
@@ -38,6 +56,7 @@ export interface BehavioralProbeOptions extends AnalystOptions {
   plan: MigrationPlan;
   baselineCommit: string;
   evidence?: CallSiteEvidence;
+  scanOptions?: ScanOptions;
   stageAExecutor?: typeof runStageA;
   digestBaseline?: boolean;
   /** Durable workflow-owned reservation metadata, outside the target checkout. */
@@ -103,7 +122,7 @@ async function prompt(options: AnalystOptions, instructions: string, payload: ob
 }
 
 function cleanText(value: string, redact: (text: string) => string, limit: number): string {
-  return redact(value).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ').slice(0, limit);
+  return redactEvidenceText(redact(value)).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ').slice(0, limit);
 }
 
 function cleanList(values: string[], redact: (text: string) => string, count: number, limit: number): string[] {
@@ -111,15 +130,24 @@ function cleanList(values: string[], redact: (text: string) => string, count: nu
 }
 
 function summarize(evidence: CallSiteEvidence, redact: (text: string) => string, tracked?: ReadonlySet<string>) {
-  const safePath = (path: string) => isSafeRelativePath(path) && redact(path) === path && (!tracked || tracked.has(path));
+  const safePath = (path: string) => isSafeRelativePath(path) && redactEvidenceText(redact(path)) === path && (!tracked || tracked.has(path));
   const affectedFiles = evidence.affectedFiles.filter(safePath).slice(0, 64);
-  const selected = new Set(affectedFiles);
-  return {
-    affectedFiles, testRunner: evidence.testRunner, truncated: evidence.truncated || affectedFiles.length < evidence.affectedFiles.length,
-    testFiles: evidence.testFiles.filter(safePath).slice(0, 20),
-    callSites: evidence.callSites.filter(({ path }) => selected.has(path)).slice(0, 28)
-      .map(({ path, line, snippet }) => ({ path, line, snippet: cleanText(snippet, redact, 350) })),
-  };
+  const testFiles = evidence.testFiles.filter(safePath).slice(0, 20);
+  const selected = new Set([...affectedFiles, ...testFiles]);
+  let remaining = 12_000;
+  let truncated = evidence.truncated || affectedFiles.length !== evidence.affectedFiles.length || testFiles.length !== evidence.testFiles.length;
+  const callSites = evidence.callSites.flatMap(({ path, line, snippet, kind }, index) => {
+    if (index >= 28 || !selected.has(path) || remaining <= path.length) { truncated = true; return []; }
+    const limit = Math.min(750, remaining - path.length);
+    const safe = cleanText(snippet, redact, limit);
+    if (snippet.length > limit) truncated = true;
+    remaining -= safe.length + path.length;
+    return [{ path, line, snippet: safe, kind }];
+  });
+  const counts = { referenceCount: evidence.referenceCount, usageCount: evidence.usageCount,
+    applicationFileCount: evidence.applicationFileCount, relevantTestFileCount: evidence.relevantTestFileCount };
+  const usage: UsageSummary = { ...counts, deliveredSites: callSites.length, truncated };
+  return { affectedFiles, testFiles, testRunner: evidence.testRunner, callSites, usage, truncated };
 }
 
 function jsonObject(reply: string, max = 32_000): Record<string, unknown> | undefined {
@@ -166,19 +194,24 @@ export async function runMigrationAnalysis(options: MigrationAnalysisOptions): P
     options.sonarDisabled ? ['SonarQube baseline was not requested in local-only mode.'] :
       collectSonarRiskNotes(repo, evidence.affectedFiles, options.sonarClient, redact),
   ]);
-  const allowed = new Set(evidence.affectedFiles);
-  const instructions = `Analyze this dependency upgrade. ${untrustedData} Return exactly idempotencyKey, breakingChanges, affectedFiles, sonarRiskNotes, shouldDefer and deferReason (null unless deferred). Ground the plan in the supplied evidence.
-Missing or incomplete release information proves neither safety nor incompatibility. For meaningful high-risk upgrades with identifiable application usage, inspect actual call sites for observable inputs, outputs, error handling or side effects. In breakingChanges, distinguish documented changes from specific compatibility hypotheses that could be tested against the baseline. Do not invent a change or propose an import-only check.
-Missing notes alone are not a reason to stop if a meaningful isolated comparison is safe and supported by direct evidence. Eligibility for an isolated experiment is not approval to merge or publish. Preserve warranted security and human-review deferrals, explain the concrete blocker, and never infer that a passing experiment alone clears it.`;
-  const { notes, warnings, ...releaseEvidence } = release;
-  const reply = await prompt(options, instructions, { candidate, evidence, releaseNotes: cleanList(notes, redact, 50, 8_000),
-    releaseEvidence, releaseWarnings: warnings, sonarRiskNotes: cleanList(sonar, redact, 30, 450) });
-  const first = readPlan(reply, candidate.idempotencyKey, allowed, redact);
-  if (typeof first !== 'string') return first;
-  const corrected = await prompt(options, instructions, { idempotencyKey: candidate.idempotencyKey, affectedFiles: evidence.affectedFiles, validation: first });
-  const second = readPlan(corrected, candidate.idempotencyKey, allowed, redact);
-  if (typeof second === 'string') throw new MigrationAnalystError('PLAN_INVALID');
-  return second;
+  const allowed = new Set([...evidence.affectedFiles, ...evidence.testFiles]);
+  const instructions = `Analyze this dependency upgrade. ${untrustedData}
+Response schema (no extra fields): idempotencyKey: exact candidate key; breakingChanges: string[]; affectedFiles: string[] from supplied affectedFiles or relevant testFiles; sonarRiskNotes: string[]; shouldDefer: boolean; deferReason: nonempty string if deferred, otherwise null.
+Separate confirmed application incompatibility, a plausible testable risk, a low-risk upgrade supported by evidence, insufficient evidence, and security-sensitive changes that need specific review. A documented upstream change is relevant only if it intersects the application's use. Label each breakingChanges entry as documented or hypothesis, cite a release/version or path and line, and name an observable input and expected pre-upgrade behavior. Use an empty array for a supported low-risk decision with no concrete behavioral risk; never manufacture hypotheses merely to force a probe.
+Missing or incomplete release information proves neither safety nor incompatibility. Missing notes alone are not a reason to stop if application usage and an observable behavior support a safe isolated comparison. A reference alone is not evidence of behavior. Advisory counts do not establish target remediation. Eligibility for an isolated experiment is not approval to merge or publish. Preserve warranted security and human-review deferrals and identify the specific unresolved blocker.`;
+  const { notes, warnings, metadata, repository, ...releaseSummary } = release;
+  const payload = { candidate, evidence, releaseNotes: cleanList(notes, redact, 50, 8_000),
+    releaseEvidence: { ...releaseSummary, metadata, repository }, releaseWarnings: warnings, sonarRiskNotes: cleanList(sonar, redact, 30, 450),
+    advisoryEvidence: { source: 'npm audit discovery', count: candidate.advisoryCount, detailsAvailable: false } };
+  const first = readPlan(await prompt(options, instructions, payload), candidate.idempotencyKey, allowed, redact);
+  const plan = typeof first === 'string'
+    ? readPlan(await prompt(options, instructions, { ...payload, validation: first }), candidate.idempotencyKey, allowed, redact)
+    : first;
+  options.onEvidence?.({ phase: 'impact', usage: evidence.usage, release: releaseSummary, corrected: typeof first === 'string',
+    outcome: typeof plan === 'string' ? 'invalid' : plan.shouldDefer ? 'deferred' : 'proceed',
+    ...(typeof plan !== 'string' && plan.deferReason ? { deferReason: plan.deferReason } : {}) });
+  if (typeof plan === 'string') throw new MigrationAnalystError('PLAN_INVALID');
+  return plan;
 }
 
 function probeStem(key: string): string {
@@ -192,7 +225,7 @@ function readProbe(reply: string, redact: (text: string) => string): ProbeArtifa
   const raw = jsonObject(reply, 130_000);
   const extension = extensions.find((item) => item === raw?.fileExtension);
   if (!raw || Object.keys(raw).length !== 3 || !extension || typeof raw.code !== 'string' || !raw.code.trim()
-    || Buffer.byteLength(raw.code) > 64_000 || redact(raw.code) !== raw.code || raw.code.includes('\0')) throw new MigrationAnalystError('PROBE_INVALID');
+    || Buffer.byteLength(raw.code) > 64_000 || redactEvidenceText(redact(raw.code)) !== raw.code || raw.code.includes('\0')) throw new MigrationAnalystError('PROBE_INVALID');
   const names: unknown = raw.testCaseNames;
   if (!Array.isArray(names) || names.length < 1 || names.length > 25) throw new MigrationAnalystError('PROBE_INVALID');
   const testCaseNames = (names as unknown[]).map((name) => {
@@ -266,7 +299,7 @@ function recordReservation(options: BehavioralProbeOptions, artifact: ProbeArtif
 }
 
 async function prepareProbe(options: BehavioralProbeOptions, stem: string, runner: Exclude<TestRunner, 'unknown'>,
-  generate: () => Promise<ProbeArtifact>, redact: (text: string) => string) {
+  generate: () => Promise<ProbeArtifact | undefined>, redact: (text: string) => string) {
   const saved = await options.probeProgress?.load();
   if (saved !== undefined) {
     const row = object(saved);
@@ -286,6 +319,7 @@ async function prepareProbe(options: BehavioralProbeOptions, stem: string, runne
   }
   if (!await probeSlotIsVacant(options.worktreePath, stem).catch(() => false)) throw new MigrationAnalystError('PROBE_PATH');
   const artifact = await generate();
+  if (!artifact) return undefined;
   const path = `.nightshift/probes/${stem}.probe${artifact.fileExtension}`;
   const argv = await probeCommand(options.worktreePath, runner, path);
   await assertPinnedBaseline(options.worktreePath, options.baselineCommit);
@@ -294,6 +328,23 @@ async function prepareProbe(options: BehavioralProbeOptions, stem: string, runne
 }
 
 export async function generateBehavioralProbe(options: BehavioralProbeOptions): Promise<BehavioralProbeResult> {
+  let usage: UsageSummary | undefined;
+  let reason: string | undefined;
+  let result: BehavioralProbeResult;
+  try {
+    result = await runProbe(options, value => { usage = value; }, value => { reason = value; });
+  } catch (error) {
+    options.onEvidence?.({ phase: 'probe', usage, outcome: 'failed',
+      reason: error instanceof MigrationAnalystError ? error.code : 'probe-error' });
+    throw error;
+  }
+  options.onEvidence?.({ phase: 'probe', usage, outcome: result.status,
+    reason: reason ?? (result.status === 'passed' ? 'grounded-probe-locked' : result.reason) });
+  return result;
+}
+
+async function runProbe(options: BehavioralProbeOptions, recordUsage: (usage: UsageSummary) => void,
+  recordReason: (reason: string) => void): Promise<BehavioralProbeResult> {
   const redact = analystRedactor(options);
   let plan: MigrationPlan;
   try { plan = checkedPlan(options.plan, redact); } catch { throw new MigrationAnalystError('INVALID_INPUT'); }
@@ -303,21 +354,44 @@ export async function generateBehavioralProbe(options: BehavioralProbeOptions): 
   if (!plan.breakingChanges.length) return { status: 'skipped', reason: 'no-testable-breaking-changes' };
   const stem = probeStem(plan.idempotencyKey);
   const trackedFiles = await assertPinnedBaseline(options.worktreePath, options.baselineCommit);
-  const evidence = summarize(options.evidence ?? await scanPackageCallSites(options.worktreePath, candidate.packageName, { redact, trackedFiles, testCommand: repo.testCommand }), redact, trackedFiles);
+  const evidence = summarize(options.evidence ?? await scanPackageCallSites(options.worktreePath, candidate.packageName,
+    { ...options.scanOptions, redact, trackedFiles, testCommand: repo.testCommand }), redact, trackedFiles);
+  recordUsage(evidence.usage);
   const conventions = evidence.testRunner !== 'unknown' ? runnerConventions[evidence.testRunner] : undefined;
   if (evidence.testRunner === 'unknown' || !conventions) return { status: 'skipped', reason: 'unsupported-runner' };
-  const payload = { plan, callSites: evidence.callSites, runner: { name: evidence.testRunner, conventions } };
-  const instructions = `Write targeted assertions for observable pre-upgrade behavior grounded in the supplied application call sites. Check actual behavior, not merely whether a package imports; do not manufacture a regression or assert speculative upstream behavior. Do not change source or rely on network, credentials, or mutable machine state. ${untrustedData} Return exactly fileExtension, code, and testCaseNames. Allowed extensions: ${extensions.join(', ')}.`;
-  const prepared = await prepareProbe(options, stem, evidence.testRunner,
-    async () => readProbe(await prompt(options, instructions, payload), redact), redact);
+  const applicationFiles = new Set(evidence.affectedFiles.filter(path => /\.[cm]?[jt]sx?$/i.test(path) && !evidence.testFiles.includes(path)));
+  const noGrounding = () => {
+    recordReason('no-grounded-behavior');
+    return { status: 'skipped', reason: 'no-testable-breaking-changes' } as const;
+  };
+  const payload = { candidate, plan, evidence, runner: { name: evidence.testRunner, conventions },
+    probeDirectory: '.nightshift/probes/', applicationFiles: [...applicationFiles] };
+  const instructions = `Write a targeted pre-upgrade probe using the supplied application usage, behavioral assertions and concrete migration hypotheses. ${untrustedData}
+Import a listed application file relative to probeDirectory and execute its behavior (or drive it through an in-process request). Use usage and test excerpts to choose realistic inputs and independently expected outputs, status, headers or errors. Do not test the upgraded dependency in isolation, check module/function existence, assert literals unrelated to execution, skip tests, or manufacture a regression. Do not change source, use an external network or rely on credentials or mutable machine state. Register each case with an inline test or it callback and a literal title, and include an assert comparison or expect matcher on an application-derived result in every case. Use the runner conventions provided.
+Return exactly fileExtension, code, testCaseNames. Allowed extensions: ${extensions.join(', ')}. If evidence cannot support an executable behavioral case, return exactly {"skipReason":"no-grounded-behavior"} instead.`;
+  const grounded = (artifact: ProbeArtifact) => {
+    if (!hasGroundedProbe(artifact.code, `.nightshift/probes/${stem}.probe${artifact.fileExtension}`, artifact.testCaseNames, applicationFiles)) {
+      throw new MigrationAnalystError('PROBE_INVALID');
+    }
+    return artifact;
+  };
+  const prepared = await prepareProbe(options, stem, evidence.testRunner, async () => {
+    if (!applicationFiles.size || (evidence.usage.usageCount === 0 && !evidence.callSites.some(site => site.kind === 'assertion'))) return undefined;
+    const response = await prompt(options, instructions, payload);
+    const answer = jsonObject(response);
+    if (answer?.skipReason === 'no-grounded-behavior' && Object.keys(answer).length === 1) return undefined;
+    return grounded(readProbe(response, redact));
+  }, redact);
+  if (!prepared) return noGrounding();
   const { probe, argv, path } = prepared;
   let { artifact } = prepared;
   const normalizeEvidence = analystEvidenceNormalizer(redact);
   let observation = await observeProbe(options, repo, argv, probe, artifact, evidence.testRunner, normalizeEvidence);
   if (!prepared.repaired && !observation.passed) {
-    const repair = observation.baseline.result.probeTestsPassed ? 'The runner did not report executing the required behavioral tests.' : observation.diagnostics;
-    artifact = readProbe(await prompt(options, instructions, { ...payload, code: artifact.code,
-      repair, fileExtension: artifact.fileExtension }), redact);
+    const repair = observation.baseline.result.probeTestsPassed ? 'The runner did not report executing the required behavioral tests.' :
+      'The probe failed against the pinned baseline. Correct the probe, not the application.';
+    artifact = grounded(readProbe(await prompt(options, instructions, { ...payload, repair,
+      diagnostics: cleanText(observation.diagnostics, redact, 2_400), fileExtension: artifact.fileExtension }), redact));
     if (!path.endsWith(`.probe${artifact.fileExtension}`)) throw new MigrationAnalystError('PROBE_INVALID');
     await assertPinnedBaseline(options.worktreePath, options.baselineCommit);
     await probe.repair(artifact.code, recordReservation(options, artifact, 2));
@@ -333,6 +407,7 @@ export async function generateBehavioralProbe(options: BehavioralProbeOptions): 
     const comparison = baselineEvidenceNormalizer(redact, options.digestBaseline);
     const native = options.digestBaseline ? readStageAOutput(baseline, options.worktreePath, comparison) : undefined;
     if (options.digestBaseline && !native) throw new Error('Native baseline evidence unavailable');
+    recordReason(prepared.repaired ? 'resumed-repaired-probe-locked' : artifact !== prepared.artifact ? 'repaired-probe-locked' : 'grounded-probe-locked');
     return { status: 'passed', probeManifest, stageAResult, probeCommandArgs: argv,
       baseline: { ...baseline, result: stageAResult, normalizedOutput: native?.normalizedOutput ?? normalizedOutput,
         probeCommandArgs: argv, normalizeEvidence: comparison, probeCaseNames: artifact.testCaseNames,

@@ -22,12 +22,12 @@ const candidate: UpgradeCandidate = { idempotencyKey: 'nightshift/dep-fixture-wi
   packageName: '@org/widget', currentVersion: '1.0.0', targetVersion: '2.0.0', semverDiff: 'major', advisoryCount: 0, priorityScore: 3 };
 const plan: MigrationPlan = { idempotencyKey: candidate.idempotencyKey, breakingChanges: ['Total must remain 42'], affectedFiles: ['source.mjs'],
   sonarRiskNotes: [], shouldDefer: false, deferReason: null };
-const manifest = JSON.stringify({ scripts: { test: 'node --test suite.test.mjs' } });
-const source = `export const total = 42;\nexport const fixture = () => import(\n  '@org/widget/future'\n); // ${secret}\n`;
+const manifest = JSON.stringify({ name: '@org/widget', exports: './widget.mjs', scripts: { test: 'node --test suite.test.mjs' } });
+const source = `import { sum as calculate } from '@org/widget'; // ${secret}\nexport const total = (left, right) => calculate(left, right);\n`;
 const passCode = `import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { total } from '../../source.mjs';
-test('preserves total', () => { assert.equal(total, 42); assert.equal(process.env.SONAR_TOKEN, undefined); });\n`;
+test('preserves total', () => { assert.equal(total(40, 2), 42); assert.equal(process.env.SONAR_TOKEN, undefined); });\n`;
 const probeReply = (code = passCode, fileExtension = '.test.mjs') => ({ content: JSON.stringify({ code, fileExtension, testCaseNames: ['preserves total'] }) });
 const offline = vi.fn<typeof fetch>().mockRejectedValue(new Error(secret));
 
@@ -53,6 +53,7 @@ async function fixture(suitePasses = true): Promise<BehavioralProbeOptions & Mig
   const worktreePath = join(root, 'linked worktree');
   await put('source.mjs', source, checkout);
   await put('package.json', manifest, checkout);
+  await put('widget.mjs', 'export const sum = (left, right) => left + right;', checkout);
   await put('suite.test.mjs', `import { test } from 'node:test';
 import assert from 'node:assert/strict';
 test('existing suite', () => assert.equal(${suitePasses}, true));\n`, checkout);
@@ -99,7 +100,43 @@ describe('deterministic analyst evidence', () => {
     await symlink(join(root, 'build'), join(root, 'z-linked'), 'junction');
     const evidence = await scanPackageCallSites(root, '@org/widget');
     expect(evidence).toMatchObject({ affectedFiles: ['a/source.ts', 'tests/b.spec.ts'], testFiles: ['tests/b.spec.ts'], testRunner: 'vitest' });
-    expect(evidence.callSites.map(({ line }) => line)).toEqual([2, 4, 5, 8, 17, 1]);
+    expect(evidence.referenceCount).toBe(6);
+    expect(evidence.callSites.filter(site => site.path === 'a/source.ts').map(({ line }) => line)).toEqual([2, 4, 5, 8, 17]);
+  });
+
+  it('prefers late behavior and scoped aliases, links route options and relevant assertions, and skips secret and generated files', async () => {
+    await put('a/app.ts', ["import { shim as middleware } from '@org/widget';", 'const opts = { strict: true, token: "not-for-the-model" };',
+      ...Array.from({ length: 90 }, () => '// far from the import'),
+      "export function routes(app) { app.use(middleware(opts)); return app.get('/health', (_req, res) => res.status(204).end()); }",
+      'function shadow(middleware) { return middleware({ doNotCollect: true }); }'].join('\n'));
+    await put('b.cjs', "const { Client: LocalClient } = require('@org/widget');\nconst client = new LocalClient({ mode: 'strict' });\nmodule.exports.run = input => client.prepare(input).send();\nfunction ignored(require) { return require('@org/widget'); }");
+    await put('tests/app.spec.ts', "import { routes } from '../a/app.js';\ntest('health', async () => { const response = await run(routes); expect(response.status).toBe(204); });");
+    await put('tests/noise.spec.ts', "test('noise', () => expect('unrelated assertion').toBe('unrelated assertion'));");
+    await put('.env.ts', "import '@org/widget'; const hidden = 'environment file credential';");
+    await put('generated/bundle.ts', "import '@org/widget'; const hidden = 'generated source';");
+    await put('package-lock.json', 'raw lockfile contents');
+    const result = await scanPackageCallSites(root, '@org/widget');
+    expect(result).toMatchObject({ affectedFiles: ['a/app.ts', 'b.cjs'], referenceCount: 2, usageCount: 3, applicationFileCount: 2, relevantTestFileCount: 1 });
+    expect(result.callSites[0]).toMatchObject({ kind: 'usage', line: 93, snippet: expect.stringContaining("status(204)") });
+    const excerpts = JSON.stringify(result.callSites);
+    expect(excerpts).toContain('client.prepare(input).send()');
+    expect(excerpts).toContain('new LocalClient');
+    expect(excerpts).toContain('strict: true');
+    expect(excerpts).toContain('response.status).toBe(204)');
+    expect(excerpts).not.toMatch(/doNotCollect|not-for-the-model|unrelated assertion|environment file credential|generated source|raw lockfile/);
+  });
+
+  it('collects relevant tooling scripts and config without executing npm or reading other scripts', async () => {
+    await put('package.json', JSON.stringify({ scripts: { test: 'mocha --recursive', unrelated: 'some-tool unrelated marker' }, devDependencies: { mocha: '9' } }));
+    await put('.mocharc.json', '{"spec":"test/**/*.spec.js","timeout":250}');
+    await put('.npmrc', 'secret npm configuration');
+    const result = await scanPackageCallSites(root, 'mocha', { testCommand: 'npm test' });
+    expect(result.testRunner).toBe('mocha');
+    expect(result.callSites).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: 'package.json', kind: 'tooling', snippet: expect.stringContaining('mocha --recursive') }),
+      expect.objectContaining({ path: '.mocharc.json', kind: 'tooling', snippet: expect.stringContaining('test/**/*.spec.js') }),
+    ]));
+    expect(JSON.stringify(result)).not.toMatch(/unrelated marker|secret npm configuration/);
   });
 
   it('orders and caps excerpts deterministically, redacts source secrets, and does not choose between conflicting test scripts', async () => {
@@ -201,7 +238,12 @@ describe('MigrationAnalyst 1A', () => {
     const options = analysisOptions(await runtime(), runner);
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ versions: { '2.0.0': {} }, repository: 'https://github.com/org/lib' }))
       .mockResolvedValueOnce(Response.json([{ tag_name: 'v2.0.0', body: `release-marker ${githubSecret}` }]));
-    const artifact = await runMigrationAnalysis({ ...options, releaseOptions: { fetchImpl, githubToken: githubSecret } });
+    const onEvidence = vi.fn<NonNullable<MigrationAnalysisOptions['onEvidence']>>();
+    const artifact = await runMigrationAnalysis({ ...options, releaseOptions: { fetchImpl, githubToken: githubSecret }, onEvidence });
+    expect(onEvidence).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ phase: 'impact', corrected: true, outcome: 'proceed',
+      usage: expect.objectContaining({ referenceCount: 1, usageCount: 1 }),
+      release: expect.objectContaining({ targetCovered: true, status: 'retrieved' }) }));
+    expect(JSON.stringify(onEvidence.mock.calls)).not.toMatch(/release-marker|calculate\(left|synthetic-/);
     expect(artifact).toEqual({ ...plan, sonarRiskNotes: ['Concern: [REDACTED]'] });
     const [first, correction] = runner.mock.calls;
     expect(first?.[0]).toMatchObject({ name: 'MigrationAnalyst', memory: false });
@@ -209,7 +251,10 @@ describe('MigrationAnalyst 1A', () => {
     expect(first?.[1]).toContain('release-marker [REDACTED]');
     expect(first?.[1]).not.toMatch(/synthetic-stage3|synthetic-github/);
     expect(correction?.[1]).toContain('Remove fields outside');
-    expect(correction?.[1]).not.toMatch(/synthetic-stage3|release-marker/);
+    const { validation, ...repeated } = JSON.parse(correction?.[1] ?? '{}');
+    expect(validation).toContain('Remove fields outside');
+    expect(repeated).toEqual(JSON.parse(first?.[1] ?? '{}'));
+    expect(correction?.[1]).not.toMatch(/synthetic-stage3|invalid field|synthetic-github/);
     expect(first?.[0]).not.toBe(correction?.[0]);
   });
 
@@ -247,7 +292,7 @@ describe('MigrationAnalyst 1B with native Stage A', () => {
     const sourceBefore = await readFile(join(options.worktreePath, 'source.mjs'));
     const manifestBefore = await readFile(join(options.worktreePath, 'package.json'));
     const timingSecret = 'timing-secret-20ms-hidden';
-    const printingCode = passCode.replace('assert.equal(total, 42);', `assert.equal(total, 42); console.log(${JSON.stringify(timingSecret.slice(0, 14))} + ${JSON.stringify(timingSecret.slice(14))});`);
+    const printingCode = passCode.replace('assert.equal(total(40, 2), 42);', `assert.equal(total(40, 2), 42); console.log(${JSON.stringify(timingSecret.slice(0, 14))} + ${JSON.stringify(timingSecret.slice(14))});`);
     const runner = vi.fn<OmegaPromptRunner>().mockResolvedValue(probeReply(printingCode));
     const pass = await generateBehavioralProbe({ ...options, runner, credentialValues: [timingSecret] });
     expect(pass.status).toBe('passed');
@@ -265,12 +310,14 @@ describe('MigrationAnalyst 1B with native Stage A', () => {
     expect(await readFile(join(options.worktreePath, 'source.mjs'))).toEqual(sourceBefore);
     expect(await readFile(join(options.worktreePath, 'package.json'))).toEqual(manifestBefore);
     const payload: unknown = JSON.parse(runner.mock.calls[0]?.[1] ?? 'null');
-    expect(payload).toEqual({ plan, callSites: expect.any(Array), runner: { name: 'node-test', conventions: expect.any(String) } });
+    expect(payload).toMatchObject({ plan, candidate, applicationFiles: ['source.mjs'], probeDirectory: '.nightshift/probes/',
+      evidence: { callSites: expect.arrayContaining([expect.objectContaining({ kind: 'usage', snippet: expect.stringContaining('calculate(left, right)') })]) },
+      runner: { name: 'node-test', conventions: expect.any(String) } });
     expect(runner.mock.calls[0]?.[1]).not.toContain(secret);
   }, 20_000);
 
   it('repairs once with redacted normalized diagnostics and does not claim success after a failed retry', async () => {
-    const bad = passCode.replace('assert.equal(total, 42)', `assert.equal(total, 0, ${JSON.stringify(secret.slice(0, 14))} + ${JSON.stringify(secret.slice(14))})`);
+    const bad = passCode.replace('assert.equal(total(40, 2), 42)', `assert.equal(total(40, 2), 0, ${JSON.stringify(secret.slice(0, 14))} + ${JSON.stringify(secret.slice(14))})`);
     const options = await fixture();
     const runner = vi.fn<OmegaPromptRunner>().mockResolvedValueOnce(probeReply(bad)).mockResolvedValueOnce(probeReply());
     const result = await generateBehavioralProbe({ ...options, runner });
@@ -306,6 +353,20 @@ describe('MigrationAnalyst 1B with native Stage A', () => {
     expect(runner).toHaveBeenCalledTimes(2);
     expect(await readFile(join(options.worktreePath, 'source.mjs'), 'utf8')).toBe('unexpected tracked change');
   }, 20_000);
+
+  it('lets the model skip an ungrounded hypothesis without writing or running a probe', async () => {
+    const options = await fixture();
+    const onEvidence = vi.fn<NonNullable<BehavioralProbeOptions['onEvidence']>>();
+    const runner = vi.fn<OmegaPromptRunner>().mockResolvedValue({ content: '{"skipReason":"no-grounded-behavior"}' });
+    const stageAExecutor = vi.fn<NonNullable<BehavioralProbeOptions['stageAExecutor']>>();
+    await expect(generateBehavioralProbe({ ...options, runner, stageAExecutor, onEvidence })).resolves.toEqual({
+      status: 'skipped', reason: 'no-testable-breaking-changes',
+    });
+    expect(runner).toHaveBeenCalledOnce();
+    expect(stageAExecutor).not.toHaveBeenCalled();
+    expect(await readdir(join(options.worktreePath, '.nightshift')).catch(() => [])).toEqual([]);
+    expect(onEvidence).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ phase: 'probe', outcome: 'skipped', reason: 'no-grounded-behavior' }));
+  });
 
   it('skips early and rejects unsafe extensions, traversal, unrelated files and redirected directories', async () => {
     const options = await fixture();
@@ -351,12 +412,22 @@ describe('durable analyst workflow', () => {
     expect(runner).toHaveBeenCalledOnce();
   }, 25_000);
 
-  it.each([`console.error('ok 1 - preserves total');`, `import { test } from 'node:test'; test.skip('preserves total', () => {});`])(
-    'does not lock an empty or skipped Node probe', async (code) => {
+  it.each([
+    `console.error('ok 1 - preserves total');`,
+    passCode.replace("test('preserves total'", "test.skip('preserves total'"),
+    passCode.replace('total(40, 2), 42', "typeof total, 'function'"),
+    passCode.replace('total(40, 2), 42', '42, 42'),
+    passCode.replace('total(40, 2), 42', '(total(40, 2), 42), 42'),
+    passCode.replace('total(40, 2), 42', 'total(40, 2), total(40, 2)'),
+  ])('rejects superficial probes before writing or executing them', async (code) => {
       const options = await fixture();
       const runner = vi.fn<OmegaPromptRunner>().mockResolvedValue(probeReply(code));
-      await expect(generateBehavioralProbe({ ...options, runner })).rejects.toMatchObject({ code: 'PROBE_FAILED' });
-      expect(runner).toHaveBeenCalledTimes(2);
+      const stageAExecutor = vi.fn<NonNullable<BehavioralProbeOptions['stageAExecutor']>>();
+      const onEvidence = vi.fn<NonNullable<BehavioralProbeOptions['onEvidence']>>();
+      await expect(generateBehavioralProbe({ ...options, runner, stageAExecutor, onEvidence })).rejects.toMatchObject({ code: 'PROBE_INVALID' });
+      expect(runner).toHaveBeenCalledOnce();
+      expect(stageAExecutor).not.toHaveBeenCalled();
+      expect(onEvidence).toHaveBeenCalledWith(expect.objectContaining({ phase: 'probe', outcome: 'failed', reason: 'PROBE_INVALID' }));
     }, 25_000,
   );
 
