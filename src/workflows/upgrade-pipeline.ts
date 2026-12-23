@@ -1,4 +1,7 @@
-import { realpath } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
+import { isMissing } from '../agents/analyst-safety.js';
+import { decodeAnalystFailure, decodeAnalystDeferReason } from '../contracts/analyst-diagnostics.js';
+import { AnalystWorkflowFailure, isolationEligible } from './analyst-operation.js';
 import { dirname, join, relative, resolve } from 'node:path';
 import { isCommit, inside, object, sha256 } from '../agents/analyst-safety.js';
 import { assertInitialCheckout, authorizeWorktree, effectiveLockfile, engineerGit } from '../agents/engineer-audit.js';
@@ -249,6 +252,30 @@ async function prepareBaseline(ctx: Context, path: string): Promise<string | und
   await ctx.receipts.write('BASELINE_PREPARED', {});
 }
 
+async function verifiedAnalystCheckout(ctx: Context, path: string, branch: string, expected: unknown): Promise<boolean> {
+  const { receipts, pinned } = ctx;
+  const ready = await receipts.read('WORKTREE_READY');
+  const started = await receipts.read('ANALYST_STARTED');
+  const dependencies = started?.dependencies;
+  if (started?.artifactFree !== true || started.branch !== branch || ready?.branch !== branch || !digest(expected) || ready.fingerprint !== expected ||
+    started.fingerprint !== expected || started.baseRef !== pinned.baseRef || !(dependencies === 'absent' || digest(dependencies))) return false;
+  for (const phase of ['ENGINEERING_STARTED', 'ENGINEER_COMPLETED', 'PUBLICATION_STARTED', 'PR_LIFECYCLE_COMPLETED', 'ANALYST_COMPLETED', 'ANALYST_SUITE_STARTED'] as const) {
+    if (await receipts.read(phase)) return false;
+  }
+  await authorizeWorktree(path, pinned.repo, pinned.baseRef);
+  return (await revision(path, branch)).head === pinned.baseRef && await fingerprint(path) === expected &&
+    await installedDependencyFingerprint(path) === dependencies && await noAnalystArtifacts(path);
+}
+
+async function noAnalystArtifacts(path: string): Promise<boolean> {
+  // Unlike the ordinary checkout fingerprint, this proof doesn't exempt ignored generated files.
+  if (await engineerGit(path, 'ls-files', '--others', '-z', '--', '.', ':(exclude)node_modules')) return false;
+  const state = await lstat(join(path, '.nightshift')).catch((error: unknown) => { if (!isMissing(error)) throw error; });
+  if (!state) return true;
+  if (!state.isDirectory() || state.isSymbolicLink()) return false;
+  return !await lstat(join(path, '.nightshift', 'probes')).catch((error: unknown) => { if (!isMissing(error)) throw error; });
+}
+
 async function analyst(ctx: Context, entry: ManagedWorktree, options: MigrationAnalystWorkflowOptions) {
   const saved = await ctx.receipts.read('ANALYST_COMPLETED');
   if (saved) return { handoff: await restoreAnalyst(saved, options), expected: saved.fingerprint };
@@ -256,9 +283,32 @@ async function analyst(ctx: Context, entry: ManagedWorktree, options: MigrationA
   if (failed) return { handoff: { status: 'BASELINE_PREPARATION_FAILED' as const }, expected: failed };
   const ready = await ctx.receipts.read('WORKTREE_READY');
   candidateCheckpoint();
-  if (!await ctx.receipts.read('ANALYST_STARTED')) await ctx.receipts.write('ANALYST_STARTED', {});
-  const restoreOnly = await fingerprint(entry.worktreePath) !== ready?.fingerprint;
-  const handoff = await analyze({ ...options, restoreOnly });
+  const { worktreePath, branchName } = entry;
+  const started = await ctx.receipts.read('ANALYST_STARTED');
+  const restoreOnly = await fingerprint(worktreePath) !== ready?.fingerprint;
+  if (!started) {
+    const dependencies = restoreOnly ? null : await installedDependencyFingerprint(worktreePath) ?? null;
+    const artifactFree = !restoreOnly && await noAnalystArtifacts(worktreePath).catch(() => false);
+    candidateCheckpoint();
+    await ctx.receipts.write('ANALYST_STARTED', json({ dependencies, artifactFree, branch: branchName, baseRef: ctx.pinned.baseRef, fingerprint: ready?.fingerprint }));
+  }
+  const handoff = await analyze({ ...options, restoreOnly, requireExistingRun: Boolean(started) }, async () => {
+    // The suite-only fallback also executes repository code. A crash before its
+    // handoff leaves no proof that its writer settled; don't execute it again.
+    if (await ctx.receipts.read('ANALYST_SUITE_STARTED')) throw new UpgradeRecoveryRequired();
+    candidateCheckpoint();
+    await ctx.receipts.write('ANALYST_SUITE_STARTED', {});
+  }).catch(async (error: unknown) => {
+    if (!(error instanceof AnalystWorkflowFailure)) throw error;
+    ctx.base.analystFailure = error.evidence;
+    if (!error.durable || !isolationEligible(error.evidence) || restoreOnly ||
+      !await candidateBudget.run(undefined, () => verifiedAnalystCheckout(ctx, worktreePath, branchName, ready?.fingerprint)).catch(() => false)) {
+      throw new UpgradeRecoveryRequired();
+    }
+    const status = error.evidence.stop === 'CANDIDATE_TIMEOUT' ? 'CANDIDATE_TIMEOUT' : 'ANALYST_FAILED';
+    return { status, analystFailure: { ...error.evidence, safelyIsolated: true } } as const;
+  });
+  if (handoff.status === 'ANALYST_FAILED' || handoff.status === 'CANDIDATE_TIMEOUT') return { handoff, expected: ready?.fingerprint };
   const probe = handoff.status === 'BASELINE_PASS' ? handoff.probe : undefined;
   if (await fingerprint(entry.worktreePath, probe, false) !== ready?.fingerprint) throw new UpgradeRecoveryRequired();
   const expected = await fingerprint(entry.worktreePath, probe);
@@ -369,7 +419,7 @@ async function diagnose(ctx: Context, input: MigrationEngineeringInput, handoff:
   return result;
 }
 
-const completedStatuses = [...memoryStatuses, 'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'CANDIDATE_TIMEOUT', 'REVIEW_TIMEOUT', 'REMOTE_READ_FAILED', 'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED'] as const;
+const completedStatuses = [...memoryStatuses, 'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'CANDIDATE_TIMEOUT', 'REVIEW_TIMEOUT', 'REMOTE_READ_FAILED', 'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED', 'ANALYST_FAILED'] as const;
 
 async function finish(ctx: Context, saved: Record<string, unknown>): Promise<UpgradePipelineResult> {
   const result = object(saved.result);
@@ -381,6 +431,18 @@ async function finish(ctx: Context, saved: Record<string, unknown>): Promise<Upg
     throw new UpgradeRecoveryRequired();
   }
   const restored = result as unknown as UpgradePipelineResult;
+  const isAnalystFailure = status === 'ANALYST_FAILED' || (status === 'CANDIDATE_TIMEOUT' && result.analystFailure !== undefined);
+  if (isAnalystFailure) {
+    const evidence = decodeAnalystFailure(result.analystFailure);
+    ctx.base.analystFailure = { ...evidence, safelyIsolated: false };
+    if (!evidence.safelyIsolated || !isolationEligible(evidence) || head !== ctx.pinned.baseRef ||
+      (status === 'CANDIDATE_TIMEOUT') !== (evidence.stop === 'CANDIDATE_TIMEOUT')) throw new UpgradeRecoveryRequired();
+    if (ctx.input.keepWorktreeOnExit) {
+      const current = await acquirePinnedWorktree(ctx.pinned, true).catch(() => undefined);
+      if (!current || !await verifiedAnalystCheckout(ctx, current.worktreePath, String(saved.branch), expected)) throw new UpgradeRecoveryRequired();
+    }
+  }
+  if (result.analystDeferReason !== undefined && (status !== 'DEFERRED' || !decodeAnalystDeferReason(result.analystDeferReason))) throw new UpgradeRecoveryRequired();
   const memoryStatus = memoryStatuses.find(value => value === status);
   if (memoryStatus) await recordUpgradeMemory({ ...ctx.memory, ...memoryIdentity(ctx), status: memoryStatus, baseRef: ctx.pinned.baseRef,
     recordedAt: restored.recordedAt, ...(restored.pr ? { prUrl: restored.pr.url } : {}),
@@ -390,6 +452,7 @@ async function finish(ctx: Context, saved: Record<string, unknown>): Promise<Upg
   if (!ctx.input.keepWorktreeOnExit && status !== 'KEPT_DRAFT_HEAD_DRIFT' && !localReviewRejected) {
     await removePinnedWorktree(ctx.pinned, head, async path => {
       await authorizeWorktree(path, ctx.pinned.repo, ctx.pinned.baseRef, head);
+      if (isAnalystFailure) return verifiedAnalystCheckout(ctx, path, String(saved.branch), expected);
       if (status === 'REPAIR_SETUP_ISOLATED') {
         const completed = await ctx.receipts.read('ENGINEER_COMPLETED');
         const dependencies = object(completed?.engineering)?.unchangedSetupDependencies;
@@ -442,11 +505,11 @@ async function execute(ctx: Context): Promise<UpgradePipelineResult> {
       if (!entry) throw new UpgradeRecoveryRequired();
       candidateCheckpoint();
       analysis = await analyst(ctx, entry, analystOptions(ctx, entry));
-      candidateCheckpoint();
+      if (!('analystFailure' in analysis.handoff)) candidateCheckpoint();
     } },
     { id: 'migration_engineer', run: async () => {
       if (!entry || !analysis) throw new UpgradeRecoveryRequired();
-      candidateCheckpoint();
+      if (!('analystFailure' in analysis.handoff)) candidateCheckpoint();
       followup = await executeEngineering(ctx, entry, analysis);
     } },
     { id: 'independent_reviewer', run: async () => {
@@ -507,8 +570,7 @@ async function executeEngineering(ctx: Context, entry: ManagedWorktree,
   const options = analystOptions(ctx, entry);
   const base = ctx.base;
   if (handoff.status !== 'BASELINE_PASS') {
-    const status = handoff.status;
-    return { phase: 'finalize', run: async () => () => finalize(ctx, entry, { ...base, status }, expected) };
+    return { phase: 'finalize', run: async () => () => finalize(ctx, entry, { ...base, ...handoff }, expected) };
   }
   const { plan, baseline, probe } = handoff;
   const { pinned, input } = ctx;

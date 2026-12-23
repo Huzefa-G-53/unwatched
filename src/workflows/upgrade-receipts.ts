@@ -11,7 +11,7 @@ import { assertStateContainsNoCredentials, checkStoreFiles } from '../integratio
 export const upgradePhases = ['WORKTREE_READY', 'BASELINE_PREPARED', 'ANALYST_COMPLETED', 'ENGINEERING_STARTED', 'ENGINEER_COMPLETED', 'PUBLICATION_STARTED',
   'PR_LIFECYCLE_COMPLETED', 'DIAGNOSIS_COMPLETED', 'PIPELINE_FINALIZED'] as const;
 export type UpgradePhase = (typeof upgradePhases)[number];
-type ReceiptPhase = UpgradePhase | 'CANDIDATE_DEADLINE' | 'WORKTREE_STARTED' | 'WORKTREE_ACQUISITION_FAILED' | 'BASELINE_PREPARATION_STARTED' | 'BASELINE_PREPARATION_STOPPED' | 'ANALYST_STARTED' | `RETRY_DIAGNOSIS-${number}`;
+type ReceiptPhase = UpgradePhase | 'CANDIDATE_DEADLINE' | 'WORKTREE_STARTED' | 'WORKTREE_ACQUISITION_FAILED' | 'BASELINE_PREPARATION_STARTED' | 'BASELINE_PREPARATION_STOPPED' | 'ANALYST_STARTED' | 'ANALYST_SUITE_STARTED' | `RETRY_DIAGNOSIS-${number}`;
 export class UpgradeRecoveryRequired extends Error {
   constructor() { super('Upgrade state cannot be safely recovered'); }
 }

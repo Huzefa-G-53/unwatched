@@ -3,6 +3,7 @@ import { readFile, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
+import { sharedAnalystFailure } from '../contracts/analyst-diagnostics.js';
 import { WIP_CAP } from '../contracts/schemas.js';
 import { parsePackageFilter } from '../engine/upgrade-identity.js';
 import { cleanupStaleWorktrees } from '../engine/worktree-manager.js';
@@ -151,7 +152,9 @@ async function executeOvernight(options: OvernightOptions, context: OvernightCon
         excludeQuarantined.add(item.candidate.idempotencyKey);
       }
     }
-    return saved?.queue.some(item => item.status === 'IN_PROGRESS' && item.outcome !== 'OPERATOR_SHUTDOWN');
+    if (saved?.queue.some(item => item.status === 'IN_PROGRESS' && item.outcome !== 'OPERATOR_SHUTDOWN')) return 'RECOVERY_REQUIRED' as const;
+    if (saved?.status === 'FAILED' && saved.queue.some(item => sharedAnalystFailure(item.analystFailure))) return 'CIRCUIT_BREAKER' as const;
+    return undefined;
   };
   for (const pass of prior?.passes ?? []) {
     const saved = await (await shiftStateStore(runsRoot, pass, outside)).read();
@@ -159,9 +162,13 @@ async function executeOvernight(options: OvernightOptions, context: OvernightCon
     if (saved.status === 'RUNNING' && saved.queue.some(item => ['IN_PROGRESS', 'SKIPPED_WIP', 'PENDING'].includes(item.status))) {
       const { state } = await resumeShiftRun({ ...options, repos, runsRoot, runId: pass, admitCandidate, remainingShiftMs: remaining,
         event: events(manifest.passes.indexOf(pass) + 1) });
-      if (observe(state)) { stop = 'RECOVERY_REQUIRED'; break; }
+      const observed = observe(state);
+      if (observed) { stop = observed; break; }
       if (state.queue.some(item => item.status === 'SKIPPED_WIP')) waiting.add(pass);
-    } else observe(saved);
+    } else {
+      const observed = observe(saved);
+      if (observed) { stop = observed; break; }
+    }
   }
   if (consecutive >= 3 && stop === 'DEADLINE') stop = 'CIRCUIT_BREAKER';
   while (stop === 'DEADLINE' && !signal?.aborted && remaining() > 0) {
@@ -170,12 +177,13 @@ async function executeOvernight(options: OvernightOptions, context: OvernightCon
       if (!admitCandidate()) break;
       const { state } = await continueWaitingShiftPass({ ...options, repos, runsRoot, admitCandidate, remainingShiftMs: remaining,
         event: events(manifest.passes.indexOf(prior) + 1) }, prior);
-      if (observe(state)) { stop = 'RECOVERY_REQUIRED'; break; }
+      const observed = observe(state);
+      if (observed) { stop = observed; break; }
       const retained = state.queue.filter(item => item.status === 'SKIPPED_WIP');
       if (!retained.length) waiting.delete(prior);
       for (const item of state.queue) excluded.add(item.candidate.idempotencyKey);
     }
-    if (stop === 'RECOVERY_REQUIRED') break;
+    if (stop !== 'DEADLINE') break;
     const passId = randomUUID();
     await shiftStateStore(runsRoot, passId, outside, true);
     manifest.passes.push(passId);
@@ -188,17 +196,17 @@ async function executeOvernight(options: OvernightOptions, context: OvernightCon
     });
     const saved = result?.state ?? await (await shiftStateStore(runsRoot, passId, outside, true)).read();
     if (saved?.queue.some(item => item.status === 'SKIPPED_WIP')) waiting.add(passId);
-    const uncertain = observe(saved);
+    const observed = observe(saved);
     const noReposScanned = repos.length > 0 && saved?.reposScanned === 0;
     if (result && noReposScanned) {
       await event('PASS_FAILED', { fatal: true, errorClass: 'DiscoveryFailure', code: 'NO_REPOSITORIES_SCANNED', message: 'Discovery failed for every repository' });
     }
-    const fatal = !result || noReposScanned;
+    const fatal = !result || noReposScanned || observed === 'CIRCUIT_BREAKER';
     consecutive = fatal ? consecutive + 1 : 0;
     manifest.consecutive = consecutive;
     await event('PASS_COMPLETED', { fatal, consecutiveErrors: consecutive });
     await persist();
-    if (uncertain) { stop = 'RECOVERY_REQUIRED'; break; }
+    if (observed) { stop = observed; break; }
     if (consecutive >= 3) { stop = 'CIRCUIT_BREAKER'; break; }
     if (fatal) await event('CIRCUIT_BREAKER_PAUSE', { consecutiveErrors: consecutive });
     if (!signal?.aborted && remaining() > 0) await sleep(Math.min(intervalMs, remaining()), signal);

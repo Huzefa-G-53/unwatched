@@ -1,7 +1,7 @@
 import type { JsonObject } from '@future-agi/omega-core';
 import { isCommit, object } from '../agents/analyst-safety.js';
 import { checkoutFingerprint } from '../agents/engineer-audit.js';
-import { analystEvidenceNormalizer, analystRedactor, baselineEvidenceNormalizer, MigrationAnalystError } from '../agents/migration-analyst.js';
+import { analystEvidenceNormalizer, analystRedactor, baselineEvidenceNormalizer } from '../agents/migration-analyst.js';
 import type { EngineeringResult } from '../agents/migration-engineer.js';
 import { isMochaProbeCommand } from '../engine/mocha-probe.js';
 import { extractExecutedTestCount } from '../engine/test-count.js';
@@ -13,6 +13,8 @@ import { parseMigrationPlan, parseProbeManifest } from '../contracts/schemas.js'
 import type { MigrationPlan, ProbeManifest } from '../contracts/schemas.js';
 import { runMigrationAnalystWorkflow, verifyArchivedProbe } from './migration-analyst.js';
 import type { MigrationAnalystWorkflowOptions } from './migration-analyst.js';
+import { decodeAnalystDeferReason } from '../contracts/analyst-diagnostics.js';
+import { analystOperation, AnalystWorkflowFailure } from './analyst-operation.js';
 import { stageReceipt } from './upgrade-outcome.js';
 import { UpgradeRecoveryRequired } from './upgrade-receipts.js';
 
@@ -21,38 +23,49 @@ export function digest(value: unknown): value is string { return typeof value ==
 
 export function suiteOnlyBaseline(options: MigrationAnalystWorkflowOptions): Promise<BaselineExperiment> {
   return runStageA(options.worktreePath, options.repo).then(baseline => {
+    if (baselineExecutionIncomplete(baseline)) {
+      const trace = analystOperation('behavioral-probe');
+      throw new AnalystWorkflowFailure({ ...trace.failure(undefined), phase: 'probe-execution', failureClass: 'PROBE_SETUP_FAILED',
+        writerLaunched: true, terminationVerified: false }, false);
+    }
     const normalizeEvidence = baselineEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken), true);
     const evidence = readStageAOutput(baseline, options.worktreePath, normalizeEvidence);
     return { testCommand: baseline.testCommand, normalizeEvidence, normalizedOutput: evidence?.normalizedOutput ?? '',
       ...(evidence ? { suiteComparison: evidence.suiteComparison } : {}),
       existingTestCount: extractExecutedTestCount(evidence?.suiteStdout ?? '') ?? extractExecutedTestCount(evidence?.suiteStderr ?? ''),
-      result: baselineExecutionIncomplete(baseline) ? { ...baseline.result, classification: 'BASELINE_FAIL', existingTestsPassed: false } : baseline.result };
+      result: baseline.result };
   });
 }
 
-type AnalystHandoff = { status: 'BASELINE_FAIL' | 'DEFERRED' } |
+type AnalystHandoff = { status: 'BASELINE_FAIL' } | { status: 'DEFERRED'; analystDeferReason?: string } |
   { status: 'BASELINE_PASS'; plan: MigrationPlan; baseline: BaselineExperiment; probe?: ProbeManifest };
 
-export async function analyze(options: MigrationAnalystWorkflowOptions): Promise<AnalystHandoff> {
-  try {
-    const { plan, probe } = await runMigrationAnalystWorkflow(options);
-    if (options.restoreOnly && probe.status !== 'passed') throw new UpgradeRecoveryRequired();
-    if (plan.shouldDefer) return { status: 'DEFERRED' };
-    const baseline = probe.status === 'passed' ? probe.baseline : await suiteOnlyBaseline(options);
-    if (baseline.result.classification !== 'BASELINE_PASS' || !baseline.normalizedOutput) return { status: 'BASELINE_FAIL' };
-    return { status: 'BASELINE_PASS', plan, baseline: { ...baseline, result: stageReceipt(baseline.result),
-      ...(probe.status === 'skipped' && probe.reason !== 'deferred' ? { probeSkipReason: probe.reason } : {}),
-      normalizeDiagnosticEvidence: analystEvidenceNormalizer(analystRedactor(options, options.releaseOptions?.githubToken)) },
-      ...(probe.status === 'passed' ? { probe: probe.probeManifest } : {}) };
-  } catch (error) {
-    if (options.restoreOnly) throw new UpgradeRecoveryRequired();
-    if (error instanceof MigrationAnalystError && error.code === 'BASELINE_FAILED') return { status: 'BASELINE_FAIL' };
-    throw error;
+export async function analyze(options: MigrationAnalystWorkflowOptions, beforeSuite?: () => Promise<void>): Promise<AnalystHandoff> {
+  const { plan, probe } = await runMigrationAnalystWorkflow(options);
+  if (options.restoreOnly && probe.status !== 'passed') throw new UpgradeRecoveryRequired();
+  const redact = analystRedactor(options, options.releaseOptions?.githubToken);
+  if (plan.shouldDefer) {
+    const reason = plan.deferReason && decodeAnalystDeferReason(redact(plan.deferReason).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' '));
+    return { status: 'DEFERRED', ...(reason ? { analystDeferReason: reason } : {}) };
   }
+  if (probe.status === 'skipped') await beforeSuite?.();
+  const baseline = probe.status === 'passed' ? probe.baseline : await suiteOnlyBaseline(options);
+  if (baseline.result.classification !== 'BASELINE_PASS' || !baseline.normalizedOutput) return { status: 'BASELINE_FAIL' };
+  return { status: 'BASELINE_PASS', plan, baseline: { ...baseline, result: stageReceipt(baseline.result),
+    ...(probe.status === 'skipped' && probe.reason !== 'deferred' ? { probeSkipReason: probe.reason } : {}),
+    normalizeDiagnosticEvidence: analystEvidenceNormalizer(redact) },
+    ...(probe.status === 'passed' ? { probe: probe.probeManifest } : {}) };
 }
 
 export async function restoreAnalyst(data: Record<string, unknown>, options: MigrationAnalystWorkflowOptions): Promise<AnalystHandoff> {
-  if (data.status === 'DEFERRED' || data.status === 'BASELINE_FAIL') return { status: data.status };
+  if (data.status === 'BASELINE_FAIL') return { status: data.status };
+  if (data.status === 'DEFERRED') {
+    const reason = decodeAnalystDeferReason(data.analystDeferReason);
+    if (data.analystDeferReason !== undefined && (!reason || analystRedactor(options, options.releaseOptions?.githubToken)(reason) !== reason)) {
+      throw new UpgradeRecoveryRequired();
+    }
+    return { status: data.status, ...(reason ? { analystDeferReason: reason } : {}) };
+  }
   const plan = parseMigrationPlan(data.plan);
   const baseline = object(data.baseline);
   const result = stageReceipt(baseline?.result);

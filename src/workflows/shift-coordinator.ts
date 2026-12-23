@@ -7,6 +7,7 @@ import { parsePackageFilter } from '../engine/upgrade-identity.js';
 import { stateDirectory } from '../integrations/state-files.js';
 import { withWorkflowLease } from './pr-lifecycle-journal.js';
 import { sha256 } from '../agents/analyst-safety.js';
+import { analystFailureReason, sharedAnalystFailure } from '../contracts/analyst-diagnostics.js';
 import { MAX_RETRIES, WIP_CAP, parseTargetRepoConfig } from '../contracts/schemas.js';
 import type { TargetRepoConfig } from '../contracts/schemas.js';
 import { discoverShiftQueue } from './shift-discovery.js';
@@ -102,7 +103,7 @@ async function executeUpgrade(input: UpgradePipelineInput) {
 async function executeQueue(options: ShiftOptions, setup: Setup, store: Store, state: ShiftRunState) {
   for (const item of state.queue) {
     if (item.status !== 'PENDING' && item.status !== 'IN_PROGRESS' && item.status !== 'SKIPPED_WIP') continue;
-    const canStart = () => item.status === 'IN_PROGRESS' || !options.admitCandidate || options.admitCandidate();
+    const canStart = () => !options.signal?.aborted && (item.status === 'IN_PROGRESS' || !options.admitCandidate || options.admitCandidate());
     if (!canStart()) return saveCutoff(setup, store, state);
     const event = candidateShiftEvent(options.event, item.candidate);
     const input = await pipelineInput(options, setup, state, item, event);
@@ -122,12 +123,11 @@ async function executeQueue(options: ShiftOptions, setup: Setup, store: Store, s
     if (outcome.status === 'RECOVERY_REQUIRED' && outcome.worktreeFailure) item.worktreeFailure = outcome.worktreeFailure;
     else delete item.worktreeFailure;
     if (reason) item.failureReason = reason;
-    await event?.(outcome.status === 'WIP_LIMIT' ? 'SKIPPED_WIP' : outcome.status, {
-      status: outcome.status, ...(reason ? { reason } : {}), ...(item.worktreeFailure ? { worktreeFailure: item.worktreeFailure } : {}),
-      ...(outcome.pr ? { pr: outcome.pr.number } : {}),
-      ...(outcome.review?.classification ? { verdict: outcome.review.classification } : {}),
-      ...(outcome.tokenUsage ? outcome.tokenUsage : {}),
-    });
+    else delete item.failureReason;
+    if (outcome.analystFailure) item.analystFailure = outcome.analystFailure;
+    else delete item.analystFailure;
+    if (outcome.analystDeferReason) item.analystDeferReason = outcome.analystDeferReason;
+    else delete item.analystDeferReason;
     if (outcome.tokenUsage) item.tokenUsage = outcome.tokenUsage;
     if (outcome.status === 'SKIPPED_BY_MEMORY' || outcome.status === 'WIP_LIMIT') {
       mark(state, setup.timestamp(), outcome.status === 'WIP_LIMIT' ? 'SKIPPED_WIP' : outcome.status);
@@ -143,12 +143,24 @@ async function executeQueue(options: ShiftOptions, setup: Setup, store: Store, s
       ...(entry.reviewerSummary.blockerCount === null ? {} : { blockerCount: entry.reviewerSummary.blockerCount }),
       evidence: recordedUpgradeEvidence(outcome, entry) };
     mark(state, setup.timestamp(), outcome.status);
-    if (outcome.status === 'RECOVERY_REQUIRED' || outcome.status === 'OPERATOR_SHUTDOWN') {
-      await store.write(state);
-      return { runId: state.runId, state };
+    const interrupted = outcome.status === 'RECOVERY_REQUIRED' || outcome.status === 'OPERATOR_SHUTDOWN';
+    if (!interrupted) item.status = outcome.status === 'WIP_LIMIT' ? 'SKIPPED_WIP' : (reason || failed.has(outcome.status)) ? 'FAILED' : 'COMPLETED';
+    const sharedFailure = sharedAnalystFailure(item.analystFailure);
+    if (sharedFailure) {
+      state.status = 'FAILED';
+      state.endedAt = setup.timestamp();
+      mark(state, state.endedAt, 'SHARED_ANALYST_FAILURE');
     }
-    item.status = outcome.status === 'WIP_LIMIT' ? 'SKIPPED_WIP' : (reason || failed.has(outcome.status)) ? 'FAILED' : 'COMPLETED';
     await store.write(state);
+    const explanation = item.analystFailure ? analystFailureReason(item.analystFailure) : item.analystDeferReason ?? reason;
+    await event?.(outcome.status === 'WIP_LIMIT' ? 'SKIPPED_WIP' : outcome.status, {
+      status: outcome.status, ...(explanation ? { reason: explanation } : {}), ...(item.worktreeFailure ? { worktreeFailure: item.worktreeFailure } : {}),
+      ...(item.analystFailure ? { ...item.analystFailure } : {}),
+      ...(outcome.pr ? { pr: outcome.pr.number } : {}),
+      ...(outcome.review?.classification ? { verdict: outcome.review.classification } : {}),
+      ...(outcome.tokenUsage ? outcome.tokenUsage : {}),
+    });
+    if (interrupted || sharedFailure || outcome.analystFailure?.stop === 'OPERATOR_SHUTDOWN') return { runId: state.runId, state };
   }
   if (state.queue.some(item => item.status === 'SKIPPED_WIP')) {
     mark(state, setup.timestamp(), 'SHIFT_WAITING_FOR_CAPACITY');
@@ -214,7 +226,7 @@ export async function resumeShiftRun(options: ShiftOptions & { runId: string }) 
   return store.lock(async () => {
     const state = await store.read();
     if (!state || state.configBinding !== env.configBinding || (options.localOnly && state.mode !== 'local-only')) throw new Error('Shift configuration does not match');
-    if (state.status === 'COMPLETED') return { runId: state.runId, state };
+    if (state.status !== 'RUNNING') return { runId: state.runId, state };
     if (await processLiveness(state.ownerPid, state) === 'alive') throw new Error('Shift owner is still alive');
     const item = state.queue.find(entry => entry.status === 'IN_PROGRESS');
     if (item) {

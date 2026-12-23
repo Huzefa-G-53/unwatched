@@ -16,6 +16,7 @@ const statusLabels: Record<UpgradeReportStatus, string> = {
   CHEAT_ABORT: 'Aborted by anti-cheat',
   BASELINE_FAIL: 'Baseline verification failed',
   BASELINE_PREPARATION_FAILED: 'Baseline preparation failed',
+  ANALYST_FAILED: 'Quarantined · Analyst failed before engineering',
   RECOVERY_REQUIRED: 'Recovery required',
   LIFECYCLE_FAILED: 'Quarantined · pull request lifecycle failed',
   DEFERRED_UNEXPLAINED_OUTPUT: 'Deferred · passing suite output changed without a confirmed regression',
@@ -39,6 +40,7 @@ const actions: Partial<Record<UpgradeReportStatus, string>> = {
   CHEAT_ABORT: 'Restore the protected checks and rerun against the original locked probe.',
   BASELINE_FAIL: 'Verify the original checkout and its tests before attempting the upgrade.',
   BASELINE_PREPARATION_FAILED: 'Check the pinned checkout and baseline preparation records before retrying.',
+  ANALYST_FAILED: 'Check the recorded Analyst failure before admitting this upgrade to a new shift.',
   RECOVERY_REQUIRED: 'Preserve the checkout and reconcile the interrupted run before retrying.',
 };
 
@@ -116,6 +118,7 @@ export function issueLines(entry: UpgradeReportEntry): string[] {
     return `${v.code}${location ? ` (${location})` : ''}: ${v.message}`;
   });
   return [
+    ...(entry.analystReason ? [`Analyst: ${entry.analystReason}`] : []),
     ...(entry.diagnosis ? [`Diagnosis: ${entry.diagnosis}`] : []),
     ...(entry.sonarGate.newIssuesCount === undefined ? [] : [`SonarQube new issues: ${entry.sonarGate.newIssuesCount}`]),
     ...(entry.sonarGate.failingConditions ?? []).map(condition => `SonarQube condition: ${condition}`),

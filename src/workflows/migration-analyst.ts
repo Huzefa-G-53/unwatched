@@ -1,12 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, readFile, readdir, realpath, rename, unlink } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { decodeAnalystFailure } from '../contracts/analyst-diagnostics.js';
+import type { AnalystFailureEvidence } from '../contracts/analyst-diagnostics.js';
+import { baselineExecutionIncomplete, runStageA } from '../engine/stage-runner.js';
+import { candidateCheckpoint } from '../execution-budget.js';
+import { analystOperation, AnalystWorkflowFailure, checkpointFailure } from './analyst-operation.js';
 import { defineWorkflow, toolStep } from '@future-agi/omega-core';
 import type { JsonObject, ToolDefinition } from '@future-agi/omega-core';
 import { parseMigrationPlan, parseProbeManifest, parseStageExperimentResult } from '../contracts/schemas.js';
 import { isMochaProbeCommand } from '../engine/mocha-probe.js';
 import { resolveSafeProbePath, verifyProbeLock } from '../engine/probe-lock.js';
-import { getOmegaCheckpointFile, measureOmegaUsage, omegaUsageObserver, parseTokenUsage } from '../integrations/omega-runtime.js';
+import { getOmegaCheckpointFile, getOmegaToolJournal, measureOmegaUsage, omegaUsageObserver, parseTokenUsage } from '../integrations/omega-runtime.js';
 import { baselineEvidenceNormalizer, analystRedactor, generateBehavioralProbe, MigrationAnalystError, runMigrationAnalysis, validateAnalystInputs } from '../agents/migration-analyst.js';
 import type { BehavioralProbeOptions, BehavioralProbeResult, MigrationAnalysisOptions } from '../agents/migration-analyst.js';
 import { inside, isMissing, isSafeRelativePath, object, sha256 } from '../agents/analyst-safety.js';
@@ -16,6 +22,8 @@ import { assertPinnedBaseline } from '../agents/probe-worktree.js';
 export interface MigrationAnalystWorkflowOptions extends MigrationAnalysisOptions, Pick<BehavioralProbeOptions, 'baselineCommit' | 'stageAExecutor' | 'digestBaseline'> {
   /** Refuse to invoke a model when looking for an already-verified probe. */
   restoreOnly?: boolean;
+  /** A previous admission cannot start a new lineage if its checkpoint is missing. */
+  requireExistingRun?: boolean;
 }
 export interface MigrationAnalystWorkflowResult { plan: ReturnType<typeof parseMigrationPlan>; probe: BehavioralProbeResult }
 
@@ -157,35 +165,87 @@ function toolContent(output: unknown): Record<string, unknown> | undefined {
   return envelope?.ok === true ? object(envelope.content) : undefined;
 }
 
+async function verifyFailedOperation(options: MigrationAnalystWorkflowOptions, threadId: string, runId: string,
+  impact: Record<string, unknown>, behavior: Record<string, unknown>, archive: string, evidence: AnalystFailureEvidence) {
+  const { app, checkpointer } = options.runtime;
+  const head = await app.getWorkflowState(threadId, { checkpointer });
+  const stored = head && await checkpointer.store.get(head.runId);
+  const final = stored?.run.checkpoints.at(-1);
+  const lineage = final?.state.toolJournalRunId;
+  const journal = getOmegaToolJournal(options.runtime);
+  if (head?.status !== 'succeeded' || head.runId !== runId || stored?.run.status !== 'succeeded' || final?.phase !== 'finished' ||
+    typeof lineage !== 'string' || !journal) throw checkpointFailure(evidence);
+  const records = (await journal.list({ taskId: 'nightshift-workflows' })).filter(record => object(record.input)?.lineage === lineage);
+  if (records.length !== 2 || !([[PLAN, impact], [PROBE, behavior]] as const).every(([node, content]) => {
+    const record = records.find(entry => object(entry.input)?.nodeId === node && object(entry.input)?.workflowId === 'nightshift-migration-analyst');
+    const saved = toolContent(stored.run.steps.find(step => step.nodeId === node)?.output);
+    return record?.status === 'succeeded' && isDeepStrictEqual(record.result, content) && isDeepStrictEqual(saved, content);
+  })) throw checkpointFailure(evidence);
+  if (evidence.reservationStarted === false) {
+    const plan = impact.plan === undefined ? undefined : parseMigrationPlan(impact.plan);
+    if ((plan && await reservationStore(archive, threadId, plan).load() !== undefined) ||
+      (await readdir(archive)).some(name => name.startsWith('.pending-'))) throw checkpointFailure(evidence);
+  }
+}
+
 /** The caller owns the target worktree exclusively for both steps. Its engineer must not have write access to the Omega state directory. */
 export async function runMigrationAnalystWorkflow(options: MigrationAnalystWorkflowOptions): Promise<MigrationAnalystWorkflowResult> {
   const { repo, candidate } = validateAnalystInputs(options);
-  const trackedFiles = await assertPinnedBaseline(options.worktreePath, options.baselineCommit);
+  const trackedFiles = await assertPinnedBaseline(options.worktreePath, options.baselineCommit).catch(() => { throw checkpointFailure(); });
   const redact = analystRedactor(options, options.releaseOptions?.githubToken);
   const threadId = `nightshift-analyst-${sha256(JSON.stringify([candidate, repo, options.baselineCommit, await realpath(options.worktreePath)]))}`;
   const { app, checkpointer } = options.runtime;
-  let failure: MigrationAnalystError | undefined;
-  const guarded = (execute: ToolDefinition['execute']): ToolDefinition['execute'] => async (input, context) => {
-    try { return await execute(input, context); }
+  let failure: AnalystFailureEvidence | undefined;
+  // Return a bounded domain failure as data. Omega can durably complete the tool node without
+  // recording a generic failed journal entry or ever re-executing a writer to recover its result.
+  const guarded = (operation: typeof PLAN | typeof PROBE,
+    execute: (input: unknown, trace: ReturnType<typeof analystOperation>) => Promise<JsonObject>): ToolDefinition['execute'] => async input => {
+    const trace = analystOperation(operation);
+    try { return await trace.run(() => execute(input, trace)); }
     catch (error) {
-      failure = error instanceof MigrationAnalystError ? error : new MigrationAnalystError('CHECKPOINT_FAILED');
-      throw failure;
+      failure = trace.failure(error);
+      return { failure: { ...failure }, baselineCommit: options.baselineCommit };
     }
   };
   try {
     const archive = await archiveDirectory(options);
     const workflow = defineWorkflow({ id: 'nightshift-migration-analyst', name: 'NightShift MigrationAnalyst', steps: [
-      toolStep(PLAN, workflowTool('nightshift_analyze', guarded(async () => {
+      toolStep(PLAN, workflowTool('nightshift_analyze', guarded(PLAN, async () => {
+        candidateCheckpoint();
         const { value: plan, tokenUsage } = await measureOmegaUsage(() =>
           runMigrationAnalysis({ ...options, scanOptions: { ...options.scanOptions, trackedFiles } }));
         await assertPinnedBaseline(options.worktreePath, options.baselineCommit);
         return { plan: { ...plan }, baselineCommit: options.baselineCommit, ...(tokenUsage ? { tokenUsage: { ...tokenUsage } } : {}) };
       }))),
-      toolStep(PROBE, workflowTool('nightshift_probe', guarded(async (input) => {
+      toolStep(PROBE, workflowTool('nightshift_probe', guarded(PROBE, async (input, trace) => {
         const impact = toolContent(input);
-        const plan = parseMigrationPlan(impact?.plan);
-        if (impact?.baselineCommit !== options.baselineCommit || redact(JSON.stringify(plan)) !== JSON.stringify(plan)) throw new Error();
-        const { value: probe, tokenUsage } = await measureOmegaUsage(() => generateBehavioralProbe({ ...options, plan, probeProgress: reservationStore(archive, threadId, plan),
+        if (impact?.baselineCommit !== options.baselineCommit) throw new MigrationAnalystError('CHECKPOINT_FAILED');
+        if (impact.failure !== undefined) return { baselineCommit: options.baselineCommit, skippedAfterImpactFailure: true };
+        candidateCheckpoint();
+        const plan = parseMigrationPlan(impact.plan);
+        if (redact(JSON.stringify(plan)) !== JSON.stringify(plan)) throw new MigrationAnalystError('CHECKPOINT_FAILED');
+        const reservation = reservationStore(archive, threadId, plan);
+        const { value: probe, tokenUsage } = await measureOmegaUsage(() => generateBehavioralProbe({ ...options, plan,
+          probeProgress: {
+            async load() {
+              trace.effects.reservationStarted = null;
+              const saved = await reservation.load();
+              trace.effects.reservationStarted = saved !== undefined;
+              return saved;
+            },
+            async save(value) {
+              trace.effects.reservationStarted = true;
+              await reservation.save(value);
+            },
+          },
+          stageAExecutor: async (...args) => {
+            trace.effects.probeExecutionStarted = true;
+            trace.effects.writerLaunched = true; // Entered the writer boundary; a thrown launch is not proof of no writer.
+            trace.effects.terminationVerified = false;
+            const result = await (options.stageAExecutor ?? runStageA)(...args);
+            trace.effects.terminationVerified = !options.stageAExecutor && !baselineExecutionIncomplete(result);
+            return result;
+          },
           credentialValues: options.releaseOptions?.githubToken
           ? [...options.credentialValues ?? [], options.releaseOptions.githubToken] : [...options.credentialValues ?? []] }));
         if (probe.status === 'passed') await retainProbe(options.worktreePath, archive, probe);
@@ -196,23 +256,31 @@ export async function runMigrationAnalystWorkflow(options: MigrationAnalystWorkf
     const stored = head ? await checkpointer.store.get(head.runId) : undefined;
     // Omega serializes a mid-run checkpoint as a failed record with a running marker.
     // The snapshot status distinguishes this from a terminal failure.
-    if (head?.status === 'failed' || head?.status === 'refused') throw new MigrationAnalystError('CHECKPOINT_FAILED');
-    if (options.restoreOnly && stored?.run.status !== 'succeeded') throw new MigrationAnalystError('CHECKPOINT_FAILED');
+    if ((head && head.status !== 'running' && head.status !== 'succeeded') ||
+      (options.requireExistingRun && !head) || (options.restoreOnly && stored?.run.status !== 'succeeded')) throw checkpointFailure();
     const run = stored?.run.status === 'succeeded' ? stored.run : await app.runWorkflow(workflow,
-      { baselineCommit: options.baselineCommit }, { checkpointer, threadId, ...(options.signal ? { signal: options.signal } : {}) });
-    if (run.status !== 'succeeded') throw failure ?? new MigrationAnalystError('CHECKPOINT_FAILED');
+      { baselineCommit: options.baselineCommit }, { checkpointer, threadId });
+    if (run.status !== 'succeeded') throw checkpointFailure(failure);
     const impact = toolContent(run.steps.find(({ nodeId }) => nodeId === PLAN)?.output);
     const behavior = toolContent(run.steps.find(({ nodeId }) => nodeId === PROBE)?.output);
-    const plan = parseMigrationPlan(impact?.plan);
-    if (plan.idempotencyKey !== candidate.idempotencyKey || impact?.baselineCommit !== options.baselineCommit
-      || behavior?.baselineCommit !== options.baselineCommit || [impact, behavior].some((value) => redact(JSON.stringify(value)) !== JSON.stringify(value))) throw new Error();
-    const probe = await restoreProbe(options, archive, behavior);
+    if (impact?.baselineCommit !== options.baselineCommit || behavior?.baselineCommit !== options.baselineCommit ||
+      [impact, behavior].some(value => redact(JSON.stringify(value)) !== JSON.stringify(value))) throw checkpointFailure(failure);
+    if (impact.failure !== undefined || behavior.failure !== undefined) {
+      failure = decodeAnalystFailure(impact.failure ?? behavior.failure);
+      if (failure.safelyIsolated || (impact.failure !== undefined ? failure.operation !== PLAN || behavior.skippedAfterImpactFailure !== true :
+        failure.operation !== PROBE || parseMigrationPlan(impact.plan).idempotencyKey !== candidate.idempotencyKey)) throw checkpointFailure(failure);
+      await verifyFailedOperation(options, threadId, run.id, impact, behavior, archive, failure);
+    }
+    const plan = failure ? undefined : parseMigrationPlan(impact.plan);
+    if (plan && plan.idempotencyKey !== candidate.idempotencyKey) throw checkpointFailure();
     for (const receipt of [impact, behavior]) {
       const usage = parseTokenUsage(receipt?.tokenUsage);
       if (usage) omegaUsageObserver.getStore()?.(usage);
     }
-    return { plan, probe };
+    if (!plan && failure) throw new AnalystWorkflowFailure(failure, true);
+    if (!plan) throw checkpointFailure();
+    return { plan, probe: await restoreProbe(options, archive, behavior) };
   } catch (error) {
-    throw error instanceof MigrationAnalystError ? error : new MigrationAnalystError('CHECKPOINT_FAILED');
+    throw error instanceof AnalystWorkflowFailure ? error : checkpointFailure(failure);
   }
 }
