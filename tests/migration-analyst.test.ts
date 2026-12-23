@@ -457,6 +457,12 @@ describe('durable analyst workflow', () => {
     expect(impactIndex).toBeGreaterThanOrEqual(0);
     expect(checkpoints.some((point) => point.completedNodeIds.includes('behavioral-probe'))).toBe(true);
     expect(JSON.stringify(record)).not.toMatch(/synthetic-stage3|private raw release evidence/);
+    expect(record.run.steps.find(step => step.nodeId === 'impact-analysis')?.output).toMatchObject({ content: {
+      evidence: { phase: 'impact', outcome: 'proceed', release: { status: 'retrieved', targetCovered: true } },
+    } });
+    expect(record.run.steps.find(step => step.nodeId === 'behavioral-probe')?.output).toMatchObject({ content: {
+      evidence: { phase: 'probe', outcome: 'passed', reason: 'grounded-probe-locked' },
+    } });
     const archived = join(checkpointDir, 'locked-probes', first.probe.probeManifest.probeSha256);
     expect(await readFile(archived, 'utf8')).toBe(passCode);
     const resumed = await runMigrationAnalystWorkflow({ ...input, runtime: await runtime() });

@@ -14,7 +14,7 @@ import { isMochaProbeCommand } from '../engine/mocha-probe.js';
 import { resolveSafeProbePath, verifyProbeLock } from '../engine/probe-lock.js';
 import { getOmegaCheckpointFile, getOmegaToolJournal, measureOmegaUsage, omegaUsageObserver, parseTokenUsage } from '../integrations/omega-runtime.js';
 import { baselineEvidenceNormalizer, analystRedactor, generateBehavioralProbe, MigrationAnalystError, runMigrationAnalysis, validateAnalystInputs } from '../agents/migration-analyst.js';
-import type { BehavioralProbeOptions, BehavioralProbeResult, MigrationAnalysisOptions } from '../agents/migration-analyst.js';
+import type { AnalystEvidenceSummary, BehavioralProbeOptions, BehavioralProbeResult, MigrationAnalysisOptions } from '../agents/migration-analyst.js';
 import { inside, isMissing, isSafeRelativePath, object, sha256 } from '../agents/analyst-safety.js';
 import { stateDirectory } from '../integrations/state-files.js';
 import { assertPinnedBaseline } from '../agents/probe-worktree.js';
@@ -25,7 +25,11 @@ export interface MigrationAnalystWorkflowOptions extends MigrationAnalysisOption
   /** A previous admission cannot start a new lineage if its checkpoint is missing. */
   requireExistingRun?: boolean;
 }
-export interface MigrationAnalystWorkflowResult { plan: ReturnType<typeof parseMigrationPlan>; probe: BehavioralProbeResult }
+export interface MigrationAnalystWorkflowResult {
+  plan: ReturnType<typeof parseMigrationPlan>;
+  probe: BehavioralProbeResult;
+  probeSkipDetail?: 'no-grounded-behavior';
+}
 
 const PLAN = 'impact-analysis';
 const PROBE = 'behavioral-probe';
@@ -199,25 +203,34 @@ export async function runMigrationAnalystWorkflow(options: MigrationAnalystWorkf
   // Return a bounded domain failure as data. Omega can durably complete the tool node without
   // recording a generic failed journal entry or ever re-executing a writer to recover its result.
   const guarded = (operation: typeof PLAN | typeof PROBE,
-    execute: (input: unknown, trace: ReturnType<typeof analystOperation>) => Promise<JsonObject>): ToolDefinition['execute'] => async input => {
+    execute: (input: unknown, trace: ReturnType<typeof analystOperation>, onEvidence: (value: AnalystEvidenceSummary) => void) => Promise<JsonObject>): ToolDefinition['execute'] => async input => {
     const trace = analystOperation(operation);
-    try { return await trace.run(() => execute(input, trace)); }
+    let summary: AnalystEvidenceSummary | undefined;
+    const onEvidence = (value: AnalystEvidenceSummary) => { summary = value; };
+    let content: JsonObject;
+    try { content = await trace.run(() => execute(input, trace, onEvidence)); }
     catch (error) {
       failure = trace.failure(error);
-      return { failure: { ...failure }, baselineCommit: options.baselineCommit };
+      content = { failure: { ...failure }, baselineCommit: options.baselineCommit };
     }
+    // L1 emits only bounded summaries. Copy JSON data, omitting optional undefined fields,
+    // and never let observer text change a plan, a failure classification, or writer evidence.
+    if (!summary) return content;
+    const serialized = JSON.stringify(summary);
+    return serialized.length <= 4000 && redact(serialized) === serialized
+      ? { ...content, evidence: JSON.parse(serialized) as JsonObject } : content;
   };
   try {
     const archive = await archiveDirectory(options);
     const workflow = defineWorkflow({ id: 'nightshift-migration-analyst', name: 'NightShift MigrationAnalyst', steps: [
-      toolStep(PLAN, workflowTool('nightshift_analyze', guarded(PLAN, async () => {
+      toolStep(PLAN, workflowTool('nightshift_analyze', guarded(PLAN, async (_input, _trace, onEvidence) => {
         candidateCheckpoint();
         const { value: plan, tokenUsage } = await measureOmegaUsage(() =>
-          runMigrationAnalysis({ ...options, scanOptions: { ...options.scanOptions, trackedFiles } }));
+          runMigrationAnalysis({ ...options, onEvidence, scanOptions: { ...options.scanOptions, trackedFiles } }));
         await assertPinnedBaseline(options.worktreePath, options.baselineCommit);
         return { plan: { ...plan }, baselineCommit: options.baselineCommit, ...(tokenUsage ? { tokenUsage: { ...tokenUsage } } : {}) };
       }))),
-      toolStep(PROBE, workflowTool('nightshift_probe', guarded(PROBE, async (input, trace) => {
+      toolStep(PROBE, workflowTool('nightshift_probe', guarded(PROBE, async (input, trace, onEvidence) => {
         const impact = toolContent(input);
         if (impact?.baselineCommit !== options.baselineCommit) throw new MigrationAnalystError('CHECKPOINT_FAILED');
         if (impact.failure !== undefined) return { baselineCommit: options.baselineCommit, skippedAfterImpactFailure: true };
@@ -225,7 +238,7 @@ export async function runMigrationAnalystWorkflow(options: MigrationAnalystWorkf
         const plan = parseMigrationPlan(impact.plan);
         if (redact(JSON.stringify(plan)) !== JSON.stringify(plan)) throw new MigrationAnalystError('CHECKPOINT_FAILED');
         const reservation = reservationStore(archive, threadId, plan);
-        const { value: probe, tokenUsage } = await measureOmegaUsage(() => generateBehavioralProbe({ ...options, plan,
+        const { value: probe, tokenUsage } = await measureOmegaUsage(() => generateBehavioralProbe({ ...options, plan, onEvidence,
           probeProgress: {
             async load() {
               trace.effects.reservationStarted = null;
@@ -279,7 +292,11 @@ export async function runMigrationAnalystWorkflow(options: MigrationAnalystWorkf
     }
     if (!plan && failure) throw new AnalystWorkflowFailure(failure, true);
     if (!plan) throw checkpointFailure();
-    return { plan, probe: await restoreProbe(options, archive, behavior) };
+    const probe = await restoreProbe(options, archive, behavior);
+    const evidence = object(behavior.evidence);
+    const groundedSkip = probe.status === 'skipped' && probe.reason === 'no-testable-breaking-changes' &&
+      evidence?.phase === 'probe' && evidence.outcome === 'skipped' && evidence.reason === 'no-grounded-behavior';
+    return { plan, probe, ...(groundedSkip ? { probeSkipDetail: 'no-grounded-behavior' } : {}) };
   } catch (error) {
     throw error instanceof AnalystWorkflowFailure ? error : checkpointFailure(failure);
   }

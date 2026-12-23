@@ -41,7 +41,7 @@ type AnalystHandoff = { status: 'BASELINE_FAIL' } | { status: 'DEFERRED'; analys
   { status: 'BASELINE_PASS'; plan: MigrationPlan; baseline: BaselineExperiment; probe?: ProbeManifest };
 
 export async function analyze(options: MigrationAnalystWorkflowOptions, beforeSuite?: () => Promise<void>): Promise<AnalystHandoff> {
-  const { plan, probe } = await runMigrationAnalystWorkflow(options);
+  const { plan, probe, probeSkipDetail } = await runMigrationAnalystWorkflow(options);
   if (options.restoreOnly && probe.status !== 'passed') throw new UpgradeRecoveryRequired();
   const redact = analystRedactor(options, options.releaseOptions?.githubToken);
   if (plan.shouldDefer) {
@@ -52,7 +52,7 @@ export async function analyze(options: MigrationAnalystWorkflowOptions, beforeSu
   const baseline = probe.status === 'passed' ? probe.baseline : await suiteOnlyBaseline(options);
   if (baseline.result.classification !== 'BASELINE_PASS' || !baseline.normalizedOutput) return { status: 'BASELINE_FAIL' };
   return { status: 'BASELINE_PASS', plan, baseline: { ...baseline, result: stageReceipt(baseline.result),
-    ...(probe.status === 'skipped' && probe.reason !== 'deferred' ? { probeSkipReason: probe.reason } : {}),
+    ...(probe.status === 'skipped' && probe.reason !== 'deferred' ? { probeSkipReason: probeSkipDetail ?? probe.reason } : {}),
     normalizeDiagnosticEvidence: analystEvidenceNormalizer(redact) },
     ...(probe.status === 'passed' ? { probe: probe.probeManifest } : {}) };
 }

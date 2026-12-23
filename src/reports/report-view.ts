@@ -119,6 +119,8 @@ export function issueLines(entry: UpgradeReportEntry): string[] {
   });
   return [
     ...(entry.analystReason ? [`Analyst: ${entry.analystReason}`] : []),
+    ...(entry.engineeringDiagnostics?.raw?.probeSkipReason === 'no-grounded-behavior'
+      ? ['Analyst probe skipped: no grounded application behavior was identified for this probe.'] : []),
     ...(entry.diagnosis ? [`Diagnosis: ${entry.diagnosis}`] : []),
     ...(entry.sonarGate.newIssuesCount === undefined ? [] : [`SonarQube new issues: ${entry.sonarGate.newIssuesCount}`]),
     ...(entry.sonarGate.failingConditions ?? []).map(condition => `SonarQube condition: ${condition}`),

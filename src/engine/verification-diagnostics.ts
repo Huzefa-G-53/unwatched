@@ -2,7 +2,7 @@ const categories = ['MATCHED', 'RUNNER_NOISE', 'UNEXPLAINED_SUITE_OUTPUT', 'SUIT
   'PROBE_OUTPUT_CHANGED', 'COMPILE_FAILURE', 'RUNTIME_FAILURE', 'EXECUTION_INCOMPLETE', 'CHECKOUT_CHANGED', 'INSTALL_FAILED'] as const;
 const executions = ['passed', 'failed', 'not-run', 'incomplete'] as const;
 const changes = ['same', 'runner-noise', 'changed', 'not-compared'] as const;
-const skipReasons = ['no-testable-breaking-changes', 'unsupported-runner', 'not-configured', 'verification-stopped', 'cases-not-observed'] as const;
+const skipReasons = ['no-testable-breaking-changes', 'no-grounded-behavior', 'unsupported-runner', 'not-configured', 'verification-stopped', 'cases-not-observed'] as const;
 export type ProbeSkipReason = typeof skipReasons[number];
 export interface StageDiagnostics {
   category: typeof categories[number];

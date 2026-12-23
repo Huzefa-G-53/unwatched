@@ -98,10 +98,15 @@ async function fixture(root: string, mode: Mode = 'clean', options: {
   await engineerGit(source, 'config', 'user.email', 'fixture@example.invalid');
   await writeFile(join(source, '.gitignore'), 'node_modules/\n');
   await writeFile(join(source, 'package.json'), JSON.stringify({ dependencies: { widget: '1.0.0' }, scripts: { test: 'node --test suite.mjs' } }));
+  const behavior = `export const widgetLabel = name => name.trim() + ':' + (value === 'regressed' ? 'unavailable' : 'ready');\n`;
+  const dependencyUse = `export async function loadWidget() {
+  const dependency = await import('widget');
+  return dependency.default();
+}\n`;
   if (options.silentRegression) await writeFile(join(source, 'app.mjs'), `import { readFileSync } from 'node:fs';
 export const value = JSON.parse(readFileSync(new URL('./package.json', import.meta.url))).dependencies.widget === '2.0.0' ? 'regressed' : 'fixed';
-export const loadWidget = () => import('widget');\n`);
-  else await writeFile(join(source, 'app.mjs'), `export const value = '${mode === 'clean' ? 'fixed' : 'original'}';\nexport const loadWidget = () => import('widget');\n`);
+${dependencyUse}${behavior}`);
+  else await writeFile(join(source, 'app.mjs'), `export const value = '${mode === 'clean' ? 'fixed' : 'original'}';\n${dependencyUse}${behavior}`);
   const scriptedTap = `import { readFileSync } from 'node:fs';
 const upgrade = JSON.parse(readFileSync('package.json')).dependencies.widget === '2.0.0';
 console.log('TAP version 13\\n# total: ' + (${options.suiteOutput === 'application'} && upgrade ? 43 : 42)
@@ -131,12 +136,12 @@ test('behavior', () => {
   const sonarClient = { getPullRequestAnalysis: vi.fn(async () => ({ pullRequestKey: '7', branch: 'upgrade', commitSha: options.gate === 'STALE' ? baseRef : await head(),
     analysisDate: date, qualityGateStatus: gate } as const)), getQualityGateDetails: vi.fn(async () => ({ status: gate as 'OK' | 'ERROR', conditions: [] })),
     getProjectIssues: vi.fn(async () => []) } satisfies NonNullable<UpgradePipelineInput['sonarClient']>;
-  const plan = { idempotencyKey: candidate.idempotencyKey, affectedFiles: mode === 'repair' ? ['app.mjs'] : [], sonarRiskNotes: [],
+  const plan = { idempotencyKey: candidate.idempotencyKey, affectedFiles: mode === 'repair' || options.probe ? ['app.mjs'] : [], sonarRiskNotes: [],
     breakingChanges: options.probe ? ['Preserve behavior'] : [], shouldDefer: mode === 'defer', deferReason: mode === 'defer' ? secrets[0] : null };
   const omegaRunner = vi.fn<OmegaPromptRunner>().mockResolvedValueOnce({ content: JSON.stringify(plan),
     usage: { inputTokens: 7, outputTokens: 3, totalTokens: 12 } });
   if (options.probe) omegaRunner.mockResolvedValueOnce({ content: JSON.stringify({ fileExtension: '.test.mjs', testCaseNames: ['remains stable'],
-    code: "import { test } from 'node:test';\nimport { equal } from 'node:assert/strict';\nimport { value } from '../../app.mjs';\ntest('remains stable', () => equal(" + (options.silentRegression ? "value, 'fixed'" : "typeof value, 'string'") + "));\n" }) });
+    code: "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { widgetLabel } from '../../app.mjs';\ntest('remains stable', () => assert.equal(widgetLabel(' widget '), 'widget:ready'));\n" }) });
   omegaRunner.mockImplementation(async (_agent, prompt) => ({ content: JSON.stringify(mode === 'install-fail' || mode === 'repair-fail'
     ? { rootCauseCategory: 'REPAIR_EXHAUSTED', recommendation: 'DEFER_UPGRADE', conciseReason: secrets.join(' ') }
     : { ...approved, verdict: { ...approved.verdict, evidence: [reviewerCitation(prompt, mode === 'repair' ? 'REPAIRED_UPGRADE' : 'RAW_UPGRADE', options.probe ? 'locked' : 'suite-only'),
@@ -148,7 +153,7 @@ test('behavior', () => {
     return mode === 'install-fail' ? { ...ok, exitCode: 17, stderr: `${markers[2]} ${secrets.join(' ')}` } : ok;
   });
   const tirionExecutor = vi.fn<TirionExecutor>(async (_command, _args, run) => {
-    if (mode === 'repair') await writeFile(join(run.cwd, 'app.mjs'), "export const value = 'fixed';\n");
+    if (mode === 'repair') await writeFile(join(run.cwd, 'app.mjs'), `export const value = 'fixed';\n${behavior}`);
     if (mode === 'cheat') await writeFile(join(run.cwd, '.github'), 'forbidden control');
     return { ...ok, stdout: `${markers[2]} ${secrets.join(' ')}` };
   });
@@ -694,6 +699,25 @@ export const value = 'fixed';`);
     expect(legacy).toHaveBeenCalledOnce();
     expect(omegaRunner).not.toHaveBeenCalled();
     expect(installer).not.toHaveBeenCalled();
+  });
+
+  it('Analyst integration: reports a validated no-grounded-behavior skip after suite-only verification', async () => {
+    const { input, omegaRunner } = await fixture(root);
+    let calls = 0;
+    const runner: OmegaPromptRunner = async (...args) => {
+      calls++;
+      if (calls === 2) return { content: JSON.stringify({ skipReason: 'no-grounded-behavior' }) };
+      const reply = await omegaRunner(...args);
+      return calls === 1 ? { ...reply, content: JSON.stringify({ ...JSON.parse(String(reply.content)),
+        affectedFiles: ['app.mjs'], breakingChanges: ['Preserve widget readiness'] }) } : reply;
+    };
+    const result = await runShiftPass({ cwd: root, repos: [input.repo], localOnly: true, discover: async () => [input.candidate],
+      pipelineOptions: async () => ({ ...input, omegaRunner: runner }) });
+    expect(result.state.queue[0]).toMatchObject({ status: 'COMPLETED', outcome: 'CLEAN_UPGRADE' });
+    expect(calls).toBe(3);
+    const artifacts = await generateShiftReport({ runsRoot: join(root, 'runs'), runId: result.runId, outside: [input.repo.localPath] });
+    expect(await readFile(artifacts.json.path, 'utf8')).toContain('"probeSkipReason": "no-grounded-behavior"');
+    expect(await readFile(artifacts.markdown.path, 'utf8')).toContain('Analyst probe skipped: no grounded application behavior');
   });
 
   it('Analyst resilience: preserves the validated defer explanation in state, terminal events, and all report formats', async () => {

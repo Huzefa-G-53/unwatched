@@ -20,7 +20,7 @@ import { stageCitation } from './reviewer-evidence.js';
 
 const key = upgradeKey('fixture', 'widget', '2.0.0');
 const branch = `${BRANCH_PREFIX}${key.slice(4)}`;
-const probe = "import { test } from 'node:test';\nimport { equal } from 'node:assert/strict';\nimport { value } from '../../app.mjs';\ntest('locked behavior', () => equal(value, 'stable'));\n";
+const probe = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { readWidget } from '../../app.mjs';\ntest('locked behavior', () => assert.equal(readWidget(), 'stable'));\n";
 
 async function setup(root: string, target: string, localOnly: boolean, interruptVerification: boolean) {
   await mkdir(target);
@@ -33,7 +33,7 @@ async function setup(root: string, target: string, localOnly: boolean, interrupt
   await engineerGit(target, 'config', 'user.email', 'fixture@example.invalid');
   const files = {
     'package.json': JSON.stringify({ name: 'widget', exports: './widget.mjs', scripts: { test: 'node --test suite.mjs' }, dependencies: { widget: '1.0.0', 'widget-failed': '1.0.0' } }),
-    'app.mjs': 'import { widget } from "widget";\nexport const value = widget.legacy?.() ?? "changed";\n',
+    'app.mjs': 'import { widget } from "widget";\nexport const readWidget = () => widget.legacy?.() ?? "changed";\nexport const value = readWidget();\n',
     'widget.mjs': `import { readFile } from 'node:fs/promises';\nconst { dependencies } = JSON.parse(await readFile(new URL('./package.json', import.meta.url)));\nexport const widget = dependencies.widget === '1.0.0' ? { legacy: () => 'stable' } : { stable: () => 'stable' };\n`,
     'suite.mjs': "import { test } from 'node:test';\nimport { equal } from 'node:assert/strict';\nimport { value } from './app.mjs';\ntest('existing stable behavior', () => equal(value, 'stable'));\n",
     '.gitignore': 'node_modules/\n',

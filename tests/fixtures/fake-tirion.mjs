@@ -3,12 +3,13 @@ import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const [mode, root, runId, admin] = process.argv.slice(2);
+const repaired = 'import { widget } from "widget";\nexport const readWidget = () => (widget.stable ?? widget.legacy)();\nexport const value = readWidget();\n';
 assert(!Object.keys(process.env).some(key => /^(NIGHTSHIFT_LLM_|OPENAI_|GITHUB_TOKEN$|SONAR_TOKEN$)/i.test(key)),
   'The repair child inherited protected configuration');
 // The production runner releases stdin only after the spawn callback persists the child identity.
 for await (const _chunk of process.stdin) { /* Discard the synthetic prompt. */ }
 if (mode === 'repair-verify') {
-  await writeFile('app.mjs', 'import { widget } from "widget";\nexport const value = (widget.stable ?? widget.legacy)();\n');
+  await writeFile('app.mjs', repaired);
   await writeFile(join(root, 'verify-binding'), JSON.stringify({ runId, cwd: process.cwd(), admin }), { flag: 'wx', flush: true });
   await writeFile(join(root, 'repair-complete'), 'verified edit not replayed', { flag: 'wx', flush: true });
   process.stdout.write(JSON.stringify({ status: 'completed' }));
@@ -23,7 +24,7 @@ if (mode === 'repair-verify') {
   } else {
     assert.equal(identity, await readFile(join(root, 'old-admin-id'), 'utf8'));
     assert.match(await readFile('app.mjs', 'utf8'), /widget\.legacy\?\.\(\)/);
-    await writeFile('app.mjs', 'import { widget } from "widget";\nexport const value = (widget.stable ?? widget.legacy)();\n');
+    await writeFile('app.mjs', repaired);
     await writeFile(join(root, 'repair-complete'), 'in-place rollback verified', { flag: 'wx', flush: true });
     process.stdout.write(JSON.stringify({ status: 'completed' }));
   }
@@ -42,7 +43,7 @@ if (mode === 'repair-verify') {
   for (const path of ['unplanned.txt', join('node_modules', 'interrupted-install'), join(admin, 'index.lock')]) {
     await assert.rejects(lstat(path), { code: 'ENOENT' });
   }
-  await writeFile('app.mjs', 'import { widget } from "widget";\nexport const value = (widget.stable ?? widget.legacy)();\n');
+  await writeFile('app.mjs', repaired);
   await writeFile(join(root, 'repair-complete'), 'recreated checkout verified', { flag: 'wx', flush: true });
   process.stdout.write(JSON.stringify({ status: 'completed' }));
 }
