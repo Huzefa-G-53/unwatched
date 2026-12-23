@@ -63,7 +63,7 @@ function normalizeNycCoverageSummary(lines: string[], afterFooter: number): void
 function mochaSpecTiming(text: string): string {
   const lines = text.split('\n');
   const summary = /^  ([1-9]\d*) passing \((\d+(?:\.\d+)?)(?:ms|s|m)\)$/;
-  const passingCase = /^ {4}(?: {2})*[✓√] \S/;
+  const passingCase = /^ {4}(?: {2})*[✓✔√] \S/;
   const caseTiming = / \(\d+(?:\.\d+)?(?:ms|s|m)\)$/;
   let footer = -1;
   let cases = 0;

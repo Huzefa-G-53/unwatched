@@ -69,10 +69,14 @@ describe('normalizeSuiteTiming nyc coverage summary', () => {
   ].join('\n');
 
   it('normalizes nyc coverage summary numbers only after a passing Mocha footer', () => {
-    const mocha = (elapsed: string, statements: string) =>
-      `  suite\n    ✓ first case\n    ✓ second case (45ms)\n\n  2 passing (${elapsed})\n\n${summaryBlock(statements)}\n`;
+    const mocha = (elapsed: string, statements: string, mark = '✓') =>
+      `  suite\n    ${mark} first case\n    ${mark} second case (45ms)\n\n  2 passing (${elapsed})\n\n${summaryBlock(statements)}\n`;
     expect(normalizeSuiteTiming(mocha('6s', '57.86% ( 964/1666 )'))).toBe(
       normalizeSuiteTiming(mocha('7s', '58.12% ( 968/1666 )')),
+    );
+    // Mocha 9 prints U+2714 heavy check mark on non-legacy terminals.
+    expect(normalizeSuiteTiming(mocha('2s', '57.86% ( 964/1666 )', '✔'))).toBe(
+      normalizeSuiteTiming(mocha('3s', '57.8% ( 963/1666 )', '✔')),
     );
     const standalone = `${summaryBlock('57.86% ( 964/1666 )')}\n`;
     expect(normalizeSuiteTiming(standalone)).toBe(standalone);
