@@ -270,6 +270,23 @@ describe('MigrationAnalyst 1A', () => {
     expect(runner).toHaveBeenCalledOnce();
   });
 
+  it('supplies the Node version and engines.node and says baseline Sonar findings alone do not defer', async () => {
+    await put('source.mjs', source);
+    await put('package.json', JSON.stringify({ name: 'app', engines: { node: '>=18.0.0 <23' } }));
+    const runner = vi.fn<OmegaPromptRunner>().mockResolvedValue({ content: JSON.stringify(plan) });
+    await runMigrationAnalysis(analysisOptions(await runtime(), runner));
+    const payload: unknown = JSON.parse(runner.mock.calls[0]?.[1] ?? 'null');
+    expect(payload).toMatchObject({ runtime: { nodeVersion: process.version, packageNodeEngine: '>=18.0.0 <23' } });
+    const agent = runner.mock.calls[0]![0];
+    for (const text of ['runtime.nodeVersion', 'already exist on the baseline branch', 'alone are not a reason to defer', 'security-sensitive risk']) {
+      expect(agent).toMatchObject({ instructions: expect.stringContaining(text) });
+    }
+    await rm(join(root, 'package.json'));
+    runner.mockClear();
+    await runMigrationAnalysis(analysisOptions(await runtime(), runner));
+    expect(JSON.parse(runner.mock.calls[0]?.[1] ?? 'null')).toMatchObject({ runtime: { nodeVersion: process.version, packageNodeEngine: null } });
+  });
+
   it('redacts a config-only credential even when it crosses the source snippet limit', async () => {
     const onlyInConfig = 'option-boundary-'.repeat(45);
     await put('source.mjs', `import '@org/widget'; // ${onlyInConfig}`);

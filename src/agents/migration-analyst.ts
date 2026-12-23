@@ -12,7 +12,7 @@ import { isPackageName, upgradeDifference } from '../engine/upgrade-identity.js'
 import { redactOmegaCredential, runOmegaPrompt } from '../integrations/omega-runtime.js';
 import { redactSonarQubeCredential } from '../integrations/sonarqube-client.js';
 import type { OmegaPromptOptions } from '../integrations/omega-runtime.js';
-import { collectSonarRiskNotes, fetchReleaseContext, scanPackageCallSites } from './analyst-context.js';
+import { collectSonarRiskNotes, fetchReleaseContext, readPackageNodeEngine, scanPackageCallSites } from './analyst-context.js';
 import type { AnalystSonarClient, CallSiteEvidence, ReleaseContext, ReleaseContextOptions, ScanOptions, TestRunner } from './analyst-context.js';
 import { MigrationAnalystError } from './analyst-errors.js';
 import { credentialRedactor, isSafeRelativePath, object, redactEvidenceText, sha256 } from './analyst-safety.js';
@@ -200,9 +200,12 @@ export async function runMigrationAnalysis(options: MigrationAnalysisOptions): P
   const instructions = `Analyze this dependency upgrade. ${untrustedData}
 Response schema (no extra fields): idempotencyKey: exact candidate key; breakingChanges: string[]; affectedFiles: string[] from supplied affectedFiles or relevant testFiles; sonarRiskNotes: string[]; shouldDefer: boolean; deferReason: nonempty string if deferred, otherwise null.
 Separate confirmed application incompatibility, a plausible testable risk, a low-risk upgrade supported by evidence, insufficient evidence, and security-sensitive changes that need specific review. A documented upstream change is relevant only if it intersects the application's use. Label each breakingChanges entry as documented or hypothesis, cite a release/version or path and line, and name an observable input and expected pre-upgrade behavior. Use an empty array for a supported low-risk decision with no concrete behavioral risk; never manufacture hypotheses merely to force a probe.
-Missing or incomplete release information proves neither safety nor incompatibility. Missing notes alone are not a reason to stop if application usage and an observable behavior support a safe isolated comparison. A reference alone is not evidence of behavior. Advisory counts do not establish target remediation. Eligibility for an isolated experiment is not approval to merge or publish. Preserve warranted security and human-review deferrals and identify the specific unresolved blocker.`;
+Missing or incomplete release information proves neither safety nor incompatibility. Missing notes alone are not a reason to stop if application usage and an observable behavior support a safe isolated comparison. A reference alone is not evidence of behavior. Advisory counts do not establish target remediation. Eligibility for an isolated experiment is not approval to merge or publish. Preserve warranted security and human-review deferrals and identify the specific unresolved blocker.
+Compare any Node engine requirement of the target version with runtime.nodeVersion (the Node version that runs the tests) and runtime.packageNodeEngine (the repository's engines.node, or null). Defer only when the target cannot run on that Node version or conflicts with the declared range, and name both versions in deferReason.
+sonarRiskNotes describe findings that already exist on the baseline branch. Existing baseline findings or measures alone are not a reason to defer; the Quality Gate checks new code on the pull request separately. Defer for a baseline finding only when it shows a security-sensitive risk that the upgrade touches.`;
   const { notes, warnings, metadata, repository, ...releaseSummary } = release;
   const payload = { candidate, evidence, releaseNotes: cleanList(notes, redact, 50, 8_000),
+    runtime: { nodeVersion: process.version, packageNodeEngine: await readPackageNodeEngine(options.worktreePath, options.scanOptions?.trackedFiles) },
     releaseEvidence: { ...releaseSummary, metadata, repository }, releaseWarnings: warnings, sonarRiskNotes: cleanList(sonar, redact, 30, 450),
     advisoryEvidence: { source: 'npm audit discovery', count: candidate.advisoryCount, detailsAvailable: false } };
   const first = readPlan(await prompt(options, instructions, payload), candidate.idempotencyKey, allowed, redact);

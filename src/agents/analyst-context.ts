@@ -94,6 +94,16 @@ export async function detectTestRunner(root: string,
   } catch { return 'unknown'; }
 }
 
+/** The repository's declared engines.node range, or null when absent or unusable. */
+export async function readPackageNodeEngine(root: string, trackedFiles?: ReadonlySet<string>): Promise<string | null> {
+  if (trackedFiles && !trackedFiles.has('package.json')) return null;
+  try {
+    const manifest = object(JSON.parse(await readBounded(join(root, 'package.json'), 262_144) ?? 'null'));
+    const range = object(manifest?.engines)?.node;
+    return typeof range === 'string' && /^[\w\s.^~<>=|*x-]{1,120}$/i.test(range) ? range.trim() : null;
+  } catch { return null; }
+}
+
 const compare = (a: string, b: string) => a < b ? -1 : Number(a > b);
 const isTest = (path: string) => testFile.test(path) || path.split('/').some(part => ['test', 'tests', '__tests__'].includes(part));
 const excludedPart = (part: string) => part.startsWith('.') || excluded.has(part.toLowerCase());
