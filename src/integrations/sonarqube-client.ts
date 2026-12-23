@@ -118,14 +118,29 @@ function gateCondition(raw: unknown): SonarGateCondition {
     ...(actualValue === undefined ? {} : { actualValue: text(actualValue) }) };
 }
 
-function parseAnalysis(raw: Record<string, unknown>): SonarPullRequestAnalysis {
-  const { key, branch, commitSha, analysisDate, status, qualityGateStatus } = raw;
-  const sha = commitSha == null ? null : text(commitSha);
+function parseCommitSha(commit: unknown, commitSha: unknown): string | null {
+  const nestedRecord = commit == null ? undefined : fields(commit);
+  const nested = nestedRecord?.sha == null ? null : text(nestedRecord.sha);
+  const direct = commitSha == null ? null : text(commitSha);
+  if (nested !== null && direct !== null && nested !== direct) return malformed();
+  const sha = direct ?? nested;
   if (sha !== null && !/^[a-f0-9]{40}$/.test(sha)) return malformed();
+  return sha;
+}
+
+function parseAnalysis(raw: Record<string, unknown>): SonarPullRequestAnalysis | null {
+  const { key, branch, commit, commitSha, analysisDate, status, qualityGateStatus } = raw;
+  const pullRequestKey = text(key);
+  const branchName = text(branch);
+  const sha = parseCommitSha(commit, commitSha);
+  const statusRecord = status == null ? undefined : fields(status);
+  const rawGate = qualityGateStatus ?? statusRecord?.qualityGateStatus;
+  const resolvedGate = rawGate == null ? null : gateStatus(rawGate);
+  if (analysisDate == null) return null;
   const date = text(analysisDate);
   if (!Number.isFinite(Date.parse(date))) return malformed();
-  return { pullRequestKey: text(key), branch: text(branch), commitSha: sha, analysisDate: date,
-    qualityGateStatus: gateStatus(qualityGateStatus ?? fields(status).qualityGateStatus) };
+  if (resolvedGate === null) return null;
+  return { pullRequestKey, branch: branchName, commitSha: sha, analysisDate: date, qualityGateStatus: resolvedGate };
 }
 
 function targetParams({ branch, pullRequest }: SonarTarget): URLSearchParams {

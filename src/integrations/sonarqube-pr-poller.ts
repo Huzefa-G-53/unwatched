@@ -116,7 +116,7 @@ async function pollGate(options: SonarPrPollOptions): Promise<SonarPrGateSnapsho
     for (let poll = 0; poll < Math.ceil(timeoutMs / pollIntervalMs) && now() < deadline; poll++) {
       const current = await read(() => client.getPullRequestAnalysis({ projectKey, pullRequest, signal }));
       if (current?.pullRequestKey === pullRequest && current.commitSha && /^[a-f0-9]{40}$/.test(current.commitSha)) analyzedHeadSha = current.commitSha;
-      if (current?.pullRequestKey === pullRequest && current.commitSha === expectedHeadSha) {
+      if (current?.pullRequestKey === pullRequest && current.commitSha === expectedHeadSha && current.qualityGateStatus !== 'NONE') {
         const snapshot = await read(() => exactSnapshot(options, signal, current));
         if (snapshot && now() < deadline && !signal.aborted) return snapshot;
       }

@@ -525,6 +525,43 @@ describe('offline PR client boundaries', () => {
     await expect(client.getPullRequestAnalysis({ projectKey, pullRequest: '7' })).rejects.toThrow(/^SonarQube returned a malformed response$/);
   });
 
+  it('reads nested Sonar commit.sha and keeps polling while PR analysis is pending', async () => {
+    const listPayloads = [
+      { pullRequests: [{ key: '7', branch: 'upgrade' }] },
+      { pullRequests: [{ key: '7', branch: 'upgrade', commit: { sha: newHead } }] },
+      { pullRequests: [{ key: '7', branch: 'upgrade', commit: { sha: newHead }, analysisDate: date, status: { qualityGateStatus: 'NONE' } }] },
+      { pullRequests: [{ key: '7', branch: 'upgrade', commit: { sha: newHead }, analysisDate: date, status: { qualityGateStatus: 'OK' } }] },
+      { pullRequests: [{ key: '7', branch: 'upgrade', commit: { sha: newHead }, analysisDate: date, status: { qualityGateStatus: 'OK' } }] },
+    ];
+    let listCalls = 0;
+    const fetchImpl = vi.fn<typeof fetch>(async (url) => {
+      const address = new URL(String(url));
+      if (address.pathname === '/api/project_pull_requests/list') {
+        return response(listPayloads[Math.min(listCalls++, listPayloads.length - 1)]);
+      }
+      if (address.pathname === '/api/qualitygates/project_status') {
+        return response({ projectStatus: { status: 'OK', conditions: [{ status: 'OK', metricKey: 'new_violations', actualValue: '0' }] } });
+      }
+      if (address.pathname === '/api/issues/search') {
+        return response({ paging: { total: 0 }, issues: [] });
+      }
+      throw new Error('Unexpected Sonar route');
+    });
+    const client = createSonarQubeClient({ token: sonarToken, fetchImpl });
+    const timer = clock(50, 5);
+    const snapshot = await pollSonarPullRequestGate({ client, projectKey, pullRequest: '7', expectedHeadSha: newHead, ...timer });
+    expect(snapshot).toMatchObject({ status: 'OK', analyzedHeadSha: newHead, matchesExpectedHead: true, newIssuesCount: 0 });
+    expect(listCalls).toBe(5);
+    expect(timer.now()).toBe(15);
+
+    const malformedFetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(response({ pullRequests: [{ key: '7', branch: 'upgrade', commit: { sha: 'invalid' }, analysisDate: date, status: { qualityGateStatus: 'OK' } }] }))
+      .mockResolvedValueOnce(response({ pullRequests: [{ key: '7', branch: 'upgrade', commit: { sha: oldHead }, commitSha: newHead, analysisDate: date, status: { qualityGateStatus: 'OK' } }] }));
+    const malformedClient = createSonarQubeClient({ token: sonarToken, fetchImpl: malformedFetch });
+    await expect(malformedClient.getPullRequestAnalysis({ projectKey, pullRequest: '7' })).rejects.toThrow(/^SonarQube returned a malformed response$/);
+    await expect(malformedClient.getPullRequestAnalysis({ projectKey, pullRequest: '7' })).rejects.toThrow(/^SonarQube returned a malformed response$/);
+  });
+
   it('blocks unsafe request inputs and refuses unconfirmed Ready state', async () => {
     const { client, fetchImpl } = githubMock(async () => newHead, `${BRANCH_PREFIX}fixture`, { incomplete: true });
     await expect(client.listOpenNightShiftPullRequests({ ...target, owner: '../other' })).rejects.toThrow('Invalid GitHub PR data');
