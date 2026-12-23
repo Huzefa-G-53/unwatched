@@ -6,18 +6,18 @@ import { decodeAnalystFailure } from '../contracts/analyst-diagnostics.js';
 import type { AnalystFailureEvidence } from '../contracts/analyst-diagnostics.js';
 import { baselineExecutionIncomplete, runStageA } from '../engine/stage-runner.js';
 import { candidateCheckpoint } from '../execution-budget.js';
-import { analystOperation, AnalystWorkflowFailure, checkpointFailure } from './analyst-operation.js';
+import { analystOperation, AnalystWorkflowFailure, checkpointFailure, isolationEligible } from './analyst-operation.js';
 import { defineWorkflow, toolStep } from '@future-agi/omega-core';
 import type { JsonObject, ToolDefinition } from '@future-agi/omega-core';
 import { parseMigrationPlan, parseProbeManifest, parseStageExperimentResult } from '../contracts/schemas.js';
 import { isMochaProbeCommand } from '../engine/mocha-probe.js';
 import { resolveSafeProbePath, verifyProbeLock } from '../engine/probe-lock.js';
 import { getOmegaCheckpointFile, getOmegaToolJournal, measureOmegaUsage, omegaUsageObserver, parseTokenUsage } from '../integrations/omega-runtime.js';
-import { baselineEvidenceNormalizer, analystRedactor, generateBehavioralProbe, MigrationAnalystError, runMigrationAnalysis, validateAnalystInputs } from '../agents/migration-analyst.js';
+import { baselineEvidenceNormalizer, analystRedactor, generateBehavioralProbe, MigrationAnalystError, probeExtensions, probeStem, runMigrationAnalysis, validateAnalystInputs } from '../agents/migration-analyst.js';
 import type { AnalystEvidenceSummary, BehavioralProbeOptions, BehavioralProbeResult, MigrationAnalysisOptions } from '../agents/migration-analyst.js';
 import { inside, isMissing, isSafeRelativePath, object, sha256 } from '../agents/analyst-safety.js';
 import { stateDirectory } from '../integrations/state-files.js';
-import { assertPinnedBaseline } from '../agents/probe-worktree.js';
+import { assertPinnedBaseline, cleanupFailedProbeFiles } from '../agents/probe-worktree.js';
 
 export interface MigrationAnalystWorkflowOptions extends MigrationAnalysisOptions, Pick<BehavioralProbeOptions, 'baselineCommit' | 'stageAExecutor' | 'digestBaseline'> {
   /** Refuse to invoke a model when looking for an already-verified probe. */
@@ -185,10 +185,10 @@ async function verifyFailedOperation(options: MigrationAnalystWorkflowOptions, t
     const saved = toolContent(stored.run.steps.find(step => step.nodeId === node)?.output);
     return record?.status === 'succeeded' && isDeepStrictEqual(record.result, content) && isDeepStrictEqual(saved, content);
   })) throw checkpointFailure(evidence);
+  if ((await readdir(archive)).some(name => name.startsWith('.pending-'))) throw checkpointFailure(evidence);
   if (evidence.reservationStarted === false) {
     const plan = impact.plan === undefined ? undefined : parseMigrationPlan(impact.plan);
-    if ((plan && await reservationStore(archive, threadId, plan).load() !== undefined) ||
-      (await readdir(archive)).some(name => name.startsWith('.pending-'))) throw checkpointFailure(evidence);
+    if (plan && await reservationStore(archive, threadId, plan).load() !== undefined) throw checkpointFailure(evidence);
   }
 }
 
@@ -211,6 +211,12 @@ export async function runMigrationAnalystWorkflow(options: MigrationAnalystWorkf
     try { content = await trace.run(() => execute(input, trace, onEvidence)); }
     catch (error) {
       failure = trace.failure(error);
+      if (operation === PROBE && failure.reservationStarted === true && isolationEligible(failure)) {
+        try {
+          await assertPinnedBaseline(options.worktreePath, options.baselineCommit);
+          await cleanupFailedProbeFiles(options.worktreePath, probeStem(candidate.idempotencyKey), probeExtensions);
+        } catch { /* Leave files intact so checkout verification escalates to recovery. */ }
+      }
       content = { failure: { ...failure }, baselineCommit: options.baselineCommit };
     }
     // L1 emits only bounded summaries. Copy JSON data, omitting optional undefined fields,

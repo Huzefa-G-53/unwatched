@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineWorkflow, toolStep } from '@future-agi/omega-core';
 import * as stageRunner from '../src/engine/stage-runner.js';
 import { checkoutFingerprint, engineerGit } from '../src/agents/engineer-audit.js';
+import { decodeAnalystFailure } from '../src/contracts/analyst-diagnostics.js';
 import { sha256 } from '../src/agents/analyst-safety.js';
 import { parseTargetRepoConfig, parseUpgradeCandidate, WIP_CAP } from '../src/contracts/schemas.js';
 import { acquirePinnedWorktree } from '../src/engine/worktree-manager.js';
@@ -608,6 +609,42 @@ export const value = 'fixed';`);
     expect(installer).not.toHaveBeenCalled();
     expect(await worktrees(input)).toHaveLength(1);
     await assertNoRawState(root, restored);
+  });
+
+  it('Analyst resilience: quarantines a failed baseline probe without suite fallback and continues the shift', async () => {
+    const first = await fixture(root, 'clean', { probe: true });
+    const second = await fixture(join(root, 'other'), 'clean', { repoId: 'second' });
+    const failingProbe = { fileExtension: '.test.mjs', testCaseNames: ['remains stable'],
+      code: "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { widgetLabel } from '../../app.mjs';\ntest('remains stable', () => assert.equal(widgetLabel(' widget '), 'wrong:value'));\n" };
+    first.omegaRunner.mockReset()
+      .mockResolvedValueOnce({ content: JSON.stringify({ idempotencyKey: first.input.candidate.idempotencyKey,
+        breakingChanges: ['Preserve behavior'], affectedFiles: ['app.mjs'], sonarRiskNotes: [], shouldDefer: false, deferReason: null }) })
+      .mockResolvedValue({ content: JSON.stringify(failingProbe) });
+    const runs = join(root, 'runs');
+    let elapsed = 0;
+    const result = await runOvernightShift({ cwd: root, repos: [first.input.repo, second.input.repo], localOnly: true,
+      durationMs: 60_000, intervalMs: 60_000, marginMs: 0,
+      now: () => Date.parse(date) + elapsed, monotonicNow: () => elapsed,
+      sleep: async (ms: number) => { elapsed += ms; },
+      discover: async (repo: typeof first.input.repo) => repo.id === first.input.repo.id
+        ? [{ ...first.input.candidate, priorityScore: 10 }] : [second.input.candidate],
+      pipelineOptions: async (_: unknown, item: { repoKey: string }) => item.repoKey === first.input.repo.id ? first.input : second.input,
+    });
+    expect(result.reason).toBe('DEADLINE');
+    const manifest = await readOvernightManifest(result.runId, join(runs, result.runId, 'overnight.json'));
+    const pass = await (await shiftStateStore(runs, manifest.passes[0]!, [])).read();
+    expect(pass?.queue).toMatchObject([
+      { status: 'FAILED', outcome: 'ANALYST_FAILED', analystFailure: { operation: 'behavioral-probe',
+        failureClass: 'PROBE_VALIDATION_FAILED', reservationStarted: true, probeExecutionStarted: true,
+        writerLaunched: true, terminationVerified: true, safelyIsolated: true } },
+      { status: 'COMPLETED', outcome: 'CLEAN_UPGRADE' },
+    ]);
+    expect(first.omegaRunner).toHaveBeenCalledTimes(3);
+    expect(first.installer).not.toHaveBeenCalled();
+    expect(second.installer).toHaveBeenCalledOnce();
+    expect(await worktrees(first.input)).toHaveLength(1);
+    expect(() => decodeAnalystFailure({ ...pass!.queue[0]!.analystFailure!, terminationVerified: false })).toThrow();
+    expect(() => decodeAnalystFailure({ ...pass!.queue[0]!.analystFailure!, operation: 'impact-analysis' })).toThrow();
   });
 
   it('Analyst resilience: keeps recovery when the probe writer returns no termination evidence', async () => {

@@ -69,8 +69,8 @@ export type BehavioralProbeResult =
   | { status: 'passed'; probeManifest: ProbeManifest; stageAResult: StageExperimentResult; probeCommandArgs: CommandArgs; baseline: BaselineExperiment };
 
 const planFields = ['idempotencyKey', 'breakingChanges', 'affectedFiles', 'sonarRiskNotes', 'shouldDefer', 'deferReason'];
-const extensions = ['.test.js', '.test.cjs', '.test.mjs', '.test.ts'] as const;
-type ProbeExtension = (typeof extensions)[number];
+export const probeExtensions = ['.test.js', '.test.cjs', '.test.mjs', '.test.ts'] as const;
+type ProbeExtension = (typeof probeExtensions)[number];
 interface ProbeArtifact { fileExtension: ProbeExtension; code: string; testCaseNames: string[] }
 export interface ProbeReservation {
   identity: string;
@@ -219,7 +219,7 @@ sonarRiskNotes describe findings that already exist on the baseline branch. Exis
   return plan;
 }
 
-function probeStem(key: string): string {
+export function probeStem(key: string): string {
   const stem = key.startsWith('nightshift/') ? key.slice('nightshift/'.length) : key;
   if (!/^[a-z0-9][a-z0-9._-]{0,159}$/i.test(stem) || stem.includes('..') || stem.endsWith('.')
     || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(stem)) throw new MigrationAnalystError('PROBE_PATH');
@@ -228,7 +228,7 @@ function probeStem(key: string): string {
 
 function readProbe(reply: string, redact: (text: string) => string): ProbeArtifact {
   const raw = jsonObject(reply, 130_000);
-  const extension = extensions.find((item) => item === raw?.fileExtension);
+  const extension = probeExtensions.find((item) => item === raw?.fileExtension);
   if (!raw || Object.keys(raw).length !== 3 || !extension || typeof raw.code !== 'string' || !raw.code.trim()
     || Buffer.byteLength(raw.code) > 64_000 || redactEvidenceText(redact(raw.code)) !== raw.code || raw.code.includes('\0')) throw new MigrationAnalystError('PROBE_INVALID');
   const names: unknown = raw.testCaseNames;
@@ -308,7 +308,7 @@ async function prepareProbe(options: BehavioralProbeOptions, stem: string, runne
   const saved = await options.probeProgress?.load();
   if (saved !== undefined) {
     const row = object(saved);
-    const extension = extensions.find((value) => value === row?.fileExtension);
+    const extension = probeExtensions.find((value) => value === row?.fileExtension);
     if (!row || !extension || typeof row.identity !== 'string' || (row.attempt !== 1 && row.attempt !== 2)) {
       throw new MigrationAnalystError('CHECKPOINT_FAILED');
     }
@@ -373,7 +373,7 @@ async function runProbe(options: BehavioralProbeOptions, recordUsage: (usage: Us
     probeDirectory: '.nightshift/probes/', applicationFiles: [...applicationFiles] };
   const instructions = `Write a targeted pre-upgrade probe using the supplied application usage, behavioral assertions and concrete migration hypotheses. ${untrustedData}
 Import a listed application file relative to probeDirectory and execute its behavior (or drive it through an in-process request). Use usage and test excerpts to choose realistic inputs and independently expected outputs, status, headers or errors. Do not test the upgraded dependency in isolation, check module/function existence, assert literals unrelated to execution, skip tests, or manufacture a regression. Do not change source, use an external network or rely on credentials or mutable machine state. Register each case with an inline test or it callback and a literal title, and include an assert comparison or expect matcher on an application-derived result in every case. Use the runner conventions provided.
-Return exactly fileExtension, code, testCaseNames. Allowed extensions: ${extensions.join(', ')}. If evidence cannot support an executable behavioral case, return exactly {"skipReason":"no-grounded-behavior"} instead.`;
+Return exactly fileExtension, code, testCaseNames. Allowed extensions: ${probeExtensions.join(', ')}. If evidence cannot support an executable behavioral case, return exactly {"skipReason":"no-grounded-behavior"} instead.`;
   const grounded = (artifact: ProbeArtifact) => {
     if (!hasGroundedProbe(artifact.code, `.nightshift/probes/${stem}.probe${artifact.fileExtension}`, artifact.testCaseNames, applicationFiles)) {
       throw new MigrationAnalystError('PROBE_INVALID');

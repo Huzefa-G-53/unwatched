@@ -42,6 +42,15 @@ const phases = ['analysis', 'model', 'validation', 'probe-setup', 'probe-executi
 const flags = ['responseReceived', 'reservationStarted', 'probeExecutionStarted', 'writerLaunched', 'terminationVerified'] as const;
 const keys = ['operation', 'phase', 'failureClass', 'observedFailureClass', 'attempt', 'retryCount', 'elapsedMs', ...flags, 'safelyIsolated', 'stop', 'timeoutSource'];
 
+function validIsolation(row: Record<string, unknown>): boolean {
+  if (row.safelyIsolated !== true) return true;
+  if (typeof row.reservationStarted !== 'boolean' || typeof row.probeExecutionStarted !== 'boolean') return false;
+  if (row.operation !== 'behavioral-probe') {
+    return row.writerLaunched === false && !row.reservationStarted && !row.probeExecutionStarted;
+  }
+  return row.writerLaunched === false || (row.writerLaunched === true && row.terminationVerified === true);
+}
+
 export function decodeAnalystFailure(value: unknown): AnalystFailureEvidence {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Analyst failure evidence');
   const row = value as Record<string, unknown>;
@@ -54,7 +63,7 @@ export function decodeAnalystFailure(value: unknown): AnalystFailureEvidence {
     flags.some(flag => row[flag] !== null && typeof row[flag] !== 'boolean') || typeof row.safelyIsolated !== 'boolean' ||
     (row.stop !== undefined && row.stop !== 'CANDIDATE_TIMEOUT' && row.stop !== 'OPERATOR_SHUTDOWN') ||
     (row.timeoutSource !== undefined && row.timeoutSource !== 'local' && row.timeoutSource !== 'provider') ||
-    (row.safelyIsolated && (row.writerLaunched !== false || row.reservationStarted !== false || row.probeExecutionStarted !== false))) {
+    !validIsolation(row)) {
     throw new Error('Invalid Analyst failure evidence');
   }
   return row as unknown as AnalystFailureEvidence;

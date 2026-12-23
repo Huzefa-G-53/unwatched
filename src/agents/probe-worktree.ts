@@ -1,4 +1,4 @@
-import { lstat, mkdir, open, readdir, realpath } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, realpath, rmdir, unlink } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { resolveSafeProbePath } from '../engine/probe-lock.js';
 import { runCommand, sanitizeChildEnv } from '../engine/process-runner.js';
@@ -150,4 +150,30 @@ export async function probeSlotIsVacant(root: string, name: string): Promise<boo
     const entries = await readdir(join(root, probeDirectory));
     return !entries.some((entry) => entry.toLowerCase().startsWith(`${name.toLowerCase()}.probe.`));
   } catch (error) { return isMissing(error); }
+}
+
+/** Remove only this candidate's temporary probe file after a verified baseline failure. */
+export async function cleanupFailedProbeFiles(root: string, stem: string, extensions: readonly string[]): Promise<void> {
+  const realRoot = await realpath(root);
+  try { await verifyDirectories(realRoot, false); }
+  catch (error) {
+    if (isMissing(error)) return;
+    throw error;
+  }
+  const directory = join(realRoot, probeDirectory);
+  for (const extension of extensions) {
+    const target = join(directory, `${stem}.probe${extension}`);
+    const entry = await lstat(target).catch((error: unknown) => {
+      if (isMissing(error)) return undefined;
+      throw error;
+    });
+    if (!entry) continue;
+    if (!entry.isFile() || entry.isSymbolicLink() || entry.nlink !== 1 || relative(target, await realpath(target))) {
+      throw new MigrationAnalystError('PROBE_PATH');
+    }
+    await unlink(target);
+  }
+  for (const part of [probeDirectory, '.nightshift']) {
+    await rmdir(join(realRoot, part)).catch(() => undefined);
+  }
 }

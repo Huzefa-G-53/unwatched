@@ -51,7 +51,13 @@ export function analystOperation(operation: AnalystOperation) {
 }
 
 export function isolationEligible(evidence: AnalystFailureEvidence): boolean {
-  if (evidence.reservationStarted !== false || evidence.probeExecutionStarted !== false || evidence.writerLaunched !== false) return false;
+  const writerSettled = evidence.writerLaunched === false ||
+    (evidence.writerLaunched === true && evidence.terminationVerified === true);
+  if (typeof evidence.reservationStarted !== 'boolean' || typeof evidence.probeExecutionStarted !== 'boolean' || !writerSettled) {
+    return false;
+  }
+  if (evidence.operation !== 'behavioral-probe' &&
+    (evidence.reservationStarted || evidence.probeExecutionStarted || evidence.writerLaunched)) return false;
   return evidence.failureClass !== 'CHECKPOINT_FAILED' && evidence.failureClass !== 'UNKNOWN_ANALYST_FAILURE' &&
-    evidence.failureClass !== 'PROBE_GENERATION_FAILED' && !(evidence.failureClass === 'EXECUTION_CANCELLED' && !evidence.stop);
+    !(evidence.failureClass === 'EXECUTION_CANCELLED' && !evidence.stop);
 }
