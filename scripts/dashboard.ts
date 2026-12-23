@@ -368,6 +368,20 @@ function send(res: ServerResponse, status: number, contentType: string, body: st
   res.end(headOnly ? undefined : body);
 }
 
+async function findReportFile(runsDir: string, requestedRunId: string, wantsJson: boolean): Promise<string | undefined> {
+  const filename = wantsJson ? 'morning-report.json' : 'morning-report.html';
+  const entries = await readdir(runsDir, { withFileTypes: true }).catch(() => []);
+  const allowlist = new Map<string, string>();
+  for (const entry of entries) {
+    if (entry.isDirectory() && RUN_ID_PATTERN.test(entry.name)) {
+      allowlist.set(entry.name, entry.name);
+    }
+  }
+  const verifiedRunId = allowlist.get(requestedRunId);
+  if (!verifiedRunId) return undefined;
+  return readSafeFile(runsDir, verifiedRunId, filename);
+}
+
 async function handleRequest(options: DashboardOptions, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const headOnly = req.method === 'HEAD';
   if (req.method !== 'GET' && !headOnly) {
@@ -388,9 +402,8 @@ async function handleRequest(options: DashboardOptions, req: IncomingMessage, re
   }
   const match = /^\/reports\/([^/]+)(\/json)?$/.exec(url.pathname);
   if (match?.[1] && RUN_ID_PATTERN.test(match[1])) {
-    const runId = match[1];
     const wantsJson = match[2] === '/json';
-    const content = await readSafeFile(runsDir, runId, wantsJson ? 'morning-report.json' : 'morning-report.html');
+    const content = await findReportFile(runsDir, match[1], wantsJson);
     if (content === undefined) {
       send(res, 404, 'text/plain; charset=utf-8', 'Report not found', headOnly);
       return;
