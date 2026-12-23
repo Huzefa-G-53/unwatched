@@ -129,6 +129,10 @@ describe('IndependentReviewer offline linked worktrees', { timeout: 90_000 }, ()
       expect(agent).toMatchObject({ instructions: expect.stringContaining('copy the top-level JSON packet field requiredApprovalEvidence verbatim as one complete string in verdict.evidence') });
       expect(agent).toMatchObject({ instructions: expect.stringContaining('RAW_UPGRADE for an unrepaired upgrade or REPAIRED_UPGRADE after repair') });
       expect(agent).toMatchObject({ instructions: expect.stringContaining('If the field is absent or does not match the final passing stage in stages, do not approve') });
+      for (const requirement of ['verdict.classification is NOISE_FALSE_POSITIVE', 'verdict.deferReason is null',
+        'findings contains no BLOCKER', 'verdict.evidence contains requiredApprovalEvidence verbatim', 'REQUEST_CHANGES or REJECT']) {
+        expect(agent).toMatchObject({ instructions: expect.stringContaining(requirement) });
+      }
       const packet = JSON.parse(prompt) as { requiredApprovalEvidence: string; stages: { stage: string }[] };
       expect(packet.stages.at(-1)?.stage).toBe('RAW_UPGRADE');
       expect(packet.requiredApprovalEvidence).toMatch(/^RAW_UPGRADE: CLEAN_UPGRADE;/);
