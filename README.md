@@ -74,6 +74,51 @@ npm test
 git diff --check
 ```
 
+## Live Run Evidence
+
+NightShift was evaluated against our [MailDev fork](https://github.com/Huzefa-G-53/maildev).
+
+| Execution | Duration | Result |
+|---|---|---|
+| Original unattended shift | 6h 00m 00.010s | 14 passes, 21 dependency candidates, 0 PRs |
+| Post-fix smoke test | 4m 14s | 1 merged PR |
+| Post-fix publishing shift | 1h 19m 08s | 5 merged PRs |
+
+### Unattended execution
+
+The original shift completed its configured six-hour window and reached `DEADLINE`. It exposed output-comparison defects and recurring model timeouts that prevented successful migration publication.
+
+The persisted execution state records `21,600,010 ms`. The text log spans `1.62` seconds less than six hours because the scheduler records its start before emitting the first log event. The original timestamps are preserved.
+
+[Six-hour run log](runs/official-six-hour-20261223-085534.log) · [Execution state](runs/98b092a4-5c0f-49fc-9ef2-ae92ad994e7e/overnight.json) · [Morning Report](runs/98b092a4-5c0f-49fc-9ef2-ae92ad994e7e/morning-report.md)
+
+### Successful dependency migrations
+
+Following fixes to output comparison, model execution budgets, agent instructions and SonarQube polling, subsequent live executions produced six merged dependency upgrades.
+
+| Dependency | Upgrade | Pull request |
+|---|---|---|
+| async | 3.2.3 → 3.2.6 | [#1](https://github.com/Huzefa-G-53/maildev/pull/1) |
+| dompurify | 3.1.6 → 3.5.2 | [#2](https://github.com/Huzefa-G-53/maildev/pull/2) |
+| socket.io | 4.7.5 → 4.8.4 | [#3](https://github.com/Huzefa-G-53/maildev/pull/3) |
+| nyc | 17.0.0 → 18.0.0 | [#4](https://github.com/Huzefa-G-53/maildev/pull/4) |
+| expect | 29.7.0 → 30.5.2 | [#5](https://github.com/Huzefa-G-53/maildev/pull/5) |
+| jest-mock | 29.7.0 → 30.5.2 | [#6](https://github.com/Huzefa-G-53/maildev/pull/6) |
+
+All six passed their existing test suites, anti-cheat checks, independent review and SonarQube PR Quality Gates.
+
+The publishing shift also blocked a prohibited file modification during a live Tirion repair attempt on Mocha and halted when a permission failure interrupted the mime migration.
+
+[Publishing log](runs/official-final-20261223.log) · [Morning Report](runs/013566be-b508-4d07-b907-df8790f9feef/morning-report.md) · [SonarQube Cloud](https://sonarcloud.io/dashboard?id=Huzefa-G-53_unwatched&branch=main)
+
+### Recovery and limitations
+
+Run `npm run demo:pull-the-plug` to reproduce interrupted repair recovery using a temporary Git repository and controlled offline fixtures.
+
+All six merged upgrades were clean migrations without application-code repairs or generated behavioral probes. The successful publishing executions occurred separately from the original six-hour shift.
+
+See the [complete execution evidence](runs/README.md) for timestamps, verification records, failure analysis, coverage normalization trade-offs and known limitations.
+
 ## AI Tools & Models Disclosure
 
-NightShift uses Tirion CLI for headless repairs and Tirion Desktop for development and review. Omega (`@future-agi/omega-*`) provides the agent and workflow runtime. SonarQube Cloud and its MCP server provide quality-gate and issue evidence; they do not replace the deterministic checks. Omega sends prompts to the operator's configured OpenAI-compatible LLM endpoint and model. Google Antigravity and AI assistants invoked through Tirion helped design, implement, test, and review this repository. The routed runtime model is not fixed by the project.
+NightShift uses Tirion CLI for headless repairs and Tirion Desktop for development and review. Omega (`@future-agi/omega-*`) provides the agent and workflow runtime. SonarQube Cloud and its MCP server provide quality-gate and issue evidence; they do not replace the deterministic checks. Omega sends prompts to the operator's configured OpenAI-compatible LLM endpoint and model. OpenAI Codex, Google Antigravity, and AI assistants invoked through Tirion helped design, implement, test, and review this repository. The routed runtime model is not fixed by the project.

@@ -1,0 +1,1954 @@
+{
+  "shiftId": "013566be-b508-4d07-b907-df8790f9feef",
+  "startedAt": "2026-12-23T09:50:59.317Z",
+  "endedAt": "2026-12-23T11:10:07.581Z",
+  "durationMs": 4748264,
+  "candidates": [
+    {
+      "idempotencyKey": "dep-maildev-dompurify-f88a71d16dbd0b6a6a3e-3.5.2",
+      "packageName": "dompurify",
+      "currentVersion": "3.1.6",
+      "targetVersion": "3.5.2",
+      "repoName": "MailDev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-1",
+      "status": "COMPLETED",
+      "outcome": "PROMOTED_READY",
+      "tokenUsage": {
+        "promptTokens": 4079,
+        "completionTokens": 418,
+        "totalTokens": 13458
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-nodemailer-c29aff8a18bc48597318-11.1.0",
+      "packageName": "nodemailer",
+      "currentVersion": "6.9.14",
+      "targetVersion": "11.1.0",
+      "repoName": "MailDev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-2",
+      "status": "FAILED",
+      "outcome": "ANALYST_FAILED",
+      "reason": "MODEL_TIMEOUT (behavioral-probe, local timeout): The Analyst model request exceeded its local or upstream time limit.",
+      "analystFailure": {
+        "operation": "behavioral-probe",
+        "phase": "model",
+        "failureClass": "MODEL_TIMEOUT",
+        "attempt": 1,
+        "retryCount": 0,
+        "elapsedMs": 240740,
+        "responseReceived": true,
+        "reservationStarted": false,
+        "probeExecutionStarted": false,
+        "writerLaunched": false,
+        "terminationVerified": null,
+        "safelyIsolated": true,
+        "timeoutSource": "local"
+      },
+      "tokenUsage": {
+        "promptTokens": 7190,
+        "completionTokens": 588,
+        "totalTokens": 16538
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-mocha-5a35c4c958808383ee73-12.0.3",
+      "packageName": "mocha",
+      "currentVersion": "9.2.2",
+      "targetVersion": "12.0.3",
+      "repoName": "MailDev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-3",
+      "status": "FAILED",
+      "outcome": "CHEAT_ABORT",
+      "tokenUsage": {
+        "promptTokens": 4642,
+        "completionTokens": 144,
+        "totalTokens": 7676
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-http-proxy-middleware-e6f8f145abe3c6f2b485-4.2.2",
+      "packageName": "http-proxy-middleware",
+      "currentVersion": "3.0.3",
+      "targetVersion": "4.2.2",
+      "repoName": "MailDev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-4",
+      "status": "COMPLETED",
+      "outcome": "DEFERRED_UNEXPLAINED_OUTPUT",
+      "tokenUsage": {
+        "promptTokens": 3895,
+        "completionTokens": 643,
+        "totalTokens": 12084
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-express-a7dca128c326219c8996-5.3.0",
+      "packageName": "express",
+      "currentVersion": "4.21.2",
+      "targetVersion": "5.3.0",
+      "repoName": "MailDev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-5",
+      "status": "COMPLETED",
+      "outcome": "DEFERRED",
+      "reason": "Express 4.21.2 to 5.3.0 is a major framework upgrade; release evidence is incomplete and lacks the 5.0.0 major boundary notes required to confirm breaking changes, and 3 advisories have no details available. Node v22.24.0 satisfies express engines >=18.0.0, so the blocker is the missing major-release evidence and unresolved security advisory review, not the Node runtime.",
+      "tokenUsage": {
+        "promptTokens": 4722,
+        "completionTokens": 747,
+        "totalTokens": 14804
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-compression-95765f5e46539a33b72e-1.8.2",
+      "packageName": "compression",
+      "currentVersion": "1.7.4",
+      "targetVersion": "1.8.2",
+      "repoName": "MailDev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-6",
+      "status": "FAILED",
+      "outcome": "ANALYST_FAILED",
+      "reason": "MODEL_TIMEOUT (behavioral-probe, local timeout): The Analyst model request exceeded its local or upstream time limit.",
+      "analystFailure": {
+        "operation": "behavioral-probe",
+        "phase": "model",
+        "failureClass": "MODEL_TIMEOUT",
+        "attempt": 1,
+        "retryCount": 0,
+        "elapsedMs": 240979,
+        "responseReceived": true,
+        "reservationStarted": false,
+        "probeExecutionStarted": false,
+        "writerLaunched": false,
+        "terminationVerified": null,
+        "safelyIsolated": true,
+        "timeoutSource": "local"
+      },
+      "tokenUsage": {
+        "promptTokens": 3585,
+        "completionTokens": 388,
+        "totalTokens": 9973
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-smtp-server-01162092b93141dc93d0-3.23.1",
+      "packageName": "smtp-server",
+      "currentVersion": "3.13.4",
+      "targetVersion": "3.23.1",
+      "repoName": "MailDev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-7",
+      "status": "FAILED",
+      "outcome": "ANALYST_FAILED",
+      "reason": "PROBE_VALIDATION_FAILED (behavioral-probe): The behavioral probe was invalid or did not pass verification.",
+      "analystFailure": {
+        "operation": "behavioral-probe",
+        "phase": "validation",
+        "failureClass": "PROBE_VALIDATION_FAILED",
+        "attempt": 1,
+        "retryCount": 0,
+        "elapsedMs": 185595,
+        "responseReceived": true,
+        "reservationStarted": false,
+        "probeExecutionStarted": false,
+        "writerLaunched": false,
+        "terminationVerified": null,
+        "safelyIsolated": true
+      },
+      "tokenUsage": {
+        "promptTokens": 5242,
+        "completionTokens": 366,
+        "totalTokens": 10672
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-socket.io-a613071473cddf372943-4.8.4",
+      "packageName": "socket.io",
+      "currentVersion": "4.7.5",
+      "targetVersion": "4.8.4",
+      "repoName": "MailDev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-8",
+      "status": "COMPLETED",
+      "outcome": "PROMOTED_READY",
+      "tokenUsage": {
+        "promptTokens": 3367,
+        "completionTokens": 399,
+        "totalTokens": 10817
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-jsdom-5174a8ca8df94841fa68-31.3.0",
+      "packageName": "jsdom",
+      "currentVersion": "24.1.1",
+      "targetVersion": "31.3.0",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-9",
+      "status": "SKIPPED_WIP",
+      "outcome": "WIP_LIMIT",
+      "tokenUsage": {
+        "promptTokens": 3113,
+        "completionTokens": 212,
+        "totalTokens": 8083
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-nyc-57f089322cdc9eea9208-18.0.0",
+      "packageName": "nyc",
+      "currentVersion": "17.0.0",
+      "targetVersion": "18.0.0",
+      "repoName": "MailDev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-10",
+      "status": "COMPLETED",
+      "outcome": "PROMOTED_READY",
+      "tokenUsage": {
+        "promptTokens": 2349,
+        "completionTokens": 387,
+        "totalTokens": 7949
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-commander-008bfabfed6bf4e8db03-15.1.0",
+      "packageName": "commander",
+      "currentVersion": "12.1.0",
+      "targetVersion": "15.1.0",
+      "repoName": "MailDev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-11",
+      "status": "FAILED",
+      "outcome": "ANALYST_FAILED",
+      "reason": "MODEL_TIMEOUT (behavioral-probe, local timeout): The Analyst model request exceeded its local or upstream time limit.",
+      "analystFailure": {
+        "operation": "behavioral-probe",
+        "phase": "model",
+        "failureClass": "MODEL_TIMEOUT",
+        "attempt": 1,
+        "retryCount": 0,
+        "elapsedMs": 240755,
+        "responseReceived": true,
+        "reservationStarted": false,
+        "probeExecutionStarted": false,
+        "writerLaunched": false,
+        "terminationVerified": null,
+        "safelyIsolated": true,
+        "timeoutSource": "local"
+      },
+      "tokenUsage": {
+        "promptTokens": 5207,
+        "completionTokens": 440,
+        "totalTokens": 11351
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-expect-67b0866793edc76cd7b3-30.5.2",
+      "packageName": "expect",
+      "currentVersion": "29.7.0",
+      "targetVersion": "30.5.2",
+      "repoName": "MailDev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-12",
+      "status": "COMPLETED",
+      "outcome": "PROMOTED_READY",
+      "tokenUsage": {
+        "promptTokens": 4135,
+        "completionTokens": 619,
+        "totalTokens": 11848
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-jest-d03aa0005d3817973021-30.5.2",
+      "packageName": "jest",
+      "currentVersion": "29.7.0",
+      "targetVersion": "30.5.2",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-13",
+      "status": "SKIPPED_WIP",
+      "outcome": "WIP_LIMIT",
+      "tokenUsage": {
+        "promptTokens": 845,
+        "completionTokens": 142,
+        "totalTokens": 3497
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-jest-mock-17b0b61cce8a3d6f0670-30.5.2",
+      "packageName": "jest-mock",
+      "currentVersion": "29.7.0",
+      "targetVersion": "30.5.2",
+      "repoName": "MailDev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-14",
+      "status": "COMPLETED",
+      "outcome": "PROMOTED_READY",
+      "tokenUsage": {
+        "promptTokens": 2706,
+        "completionTokens": 513,
+        "totalTokens": 6986
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-mime-c6d699947c5964d16ce5-4.1.2",
+      "packageName": "mime",
+      "currentVersion": "2.4.4",
+      "targetVersion": "4.1.2",
+      "repoName": "MailDev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-15",
+      "status": "IN_PROGRESS",
+      "outcome": "RECOVERY_REQUIRED",
+      "tokenUsage": {
+        "promptTokens": 3742,
+        "completionTokens": 141,
+        "totalTokens": 6253
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-sass-8c7dd23d76936c516684-2.3.0",
+      "packageName": "sass",
+      "currentVersion": "1.77.8",
+      "targetVersion": "2.3.0",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-16",
+      "status": "PENDING",
+      "tokenUsage": null
+    },
+    {
+      "idempotencyKey": "dep-maildev-iconv-lite-60f994023f92ae6fbbe8-0.7.3",
+      "packageName": "iconv-lite",
+      "currentVersion": "0.5.0",
+      "targetVersion": "0.7.3",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-17",
+      "status": "PENDING",
+      "tokenUsage": null
+    },
+    {
+      "idempotencyKey": "dep-maildev-async-e68dbde843693dfeba33-3.2.6",
+      "packageName": "async",
+      "currentVersion": "3.2.3",
+      "targetVersion": "3.2.6",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-18",
+      "status": "PENDING",
+      "tokenUsage": null
+    },
+    {
+      "idempotencyKey": "dep-maildev-cors-22a18b90986e79dfd67c-2.8.6",
+      "packageName": "cors",
+      "currentVersion": "2.8.5",
+      "targetVersion": "2.8.6",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-19",
+      "status": "PENDING",
+      "tokenUsage": null
+    },
+    {
+      "idempotencyKey": "dep-maildev-nodemon-d301334e5f72c19a44c2-3.1.14",
+      "packageName": "nodemon",
+      "currentVersion": "3.1.4",
+      "targetVersion": "3.1.14",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-20",
+      "status": "PENDING",
+      "tokenUsage": null
+    },
+    {
+      "idempotencyKey": "dep-maildev-standard-80e6930773cc6fbee97e-17.1.2",
+      "packageName": "standard",
+      "currentVersion": "17.1.0",
+      "targetVersion": "17.1.2",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-21",
+      "status": "PENDING",
+      "tokenUsage": null
+    }
+  ],
+  "runStatus": "RECOVERY_REQUIRED",
+  "missingPasses": 0,
+  "stopReason": "RECOVERY_REQUIRED",
+  "configuredDurationMs": 21600000,
+  "totalPasses": 1,
+  "reposScanned": 1,
+  "zeroChangePassesCount": 0,
+  "candidatesDiscovered": 21,
+  "upgradesAttempted": 13,
+  "upgradesCompleted": 7,
+  "skippedByMemory": 0,
+  "skippedWip": 2,
+  "tokenUsage": {
+    "promptTokens": 58819,
+    "completionTokens": 6147,
+    "totalTokens": 151989
+  },
+  "upgrades": [
+    {
+      "idempotencyKey": "dep-maildev-dompurify-f88a71d16dbd0b6a6a3e-3.5.2",
+      "packageName": "dompurify",
+      "currentVersion": "3.1.6",
+      "targetVersion": "3.5.2",
+      "repoName": "MailDev",
+      "status": "PROMOTED_READY",
+      "headSha": "5611ae7f4d80328c5aec2dcfb3d8b882100c8557",
+      "attemptsUsed": 0,
+      "durationMs": 334227,
+      "tokenUsage": {
+        "promptTokens": 4079,
+        "completionTokens": 418,
+        "totalTokens": 13458
+      },
+      "prNumber": 2,
+      "stageSummary": {
+        "original": "BASELINE_PASS",
+        "rawUpgrade": "CLEAN_UPGRADE"
+      },
+      "antiCheatPassed": true,
+      "antiCheatViolations": [],
+      "sonarGate": {
+        "status": "OK",
+        "analyzedHeadSha": "5611ae7f4d80328c5aec2dcfb3d8b882100c8557",
+        "matchesExpectedHead": true
+      },
+      "reviewerSummary": {
+        "decision": "NOISE_FALSE_POSITIVE",
+        "canPromoteToReady": true,
+        "blockerCount": 0,
+        "summary": "APPROVE",
+        "confidence": 0.85
+      },
+      "seenCount": 1,
+      "firstSeenAt": "2026-12-23T09:51:07.849Z",
+      "lastSeenAt": "2026-12-23T09:51:07.849Z",
+      "behavioralEvidence": {
+        "original": {
+          "suite": "passed",
+          "probe": "not-run",
+          "observation": "Existing suite passed."
+        },
+        "raw": {
+          "suite": "passed",
+          "probe": "not-run",
+          "observation": "Existing suite passed."
+        },
+        "cleanInstall": {
+          "head": "5611ae7f4d80328c5aec2dcfb3d8b882100c8557",
+          "tree": "d56cb410f28b795572acd9f82ad7527d367eccab",
+          "probeDigest": null,
+          "result": "passed"
+        }
+      },
+      "engineeringDiagnostics": {
+        "baselineCount": 41,
+        "raw": {
+          "category": "RUNNER_NOISE",
+          "suite": "passed",
+          "suiteCount": 41,
+          "probe": "not-run",
+          "suiteOutput": "runner-noise",
+          "probeOutput": "not-compared",
+          "probeSkipReason": "no-testable-breaking-changes"
+        }
+      },
+      "reviewerInvoked": true,
+      "pipelineRunId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-1",
+      "prUrl": "https://github.com/Huzefa-G-53/maildev/pull/2",
+      "anchor": "upgrade-1",
+      "disposition": "Ready for review",
+      "current": true,
+      "readyForReview": true,
+      "evidence": {
+        "regression": false,
+        "silent": false,
+        "repaired": false,
+        "stages": [
+          {
+            "label": "A · Original",
+            "classification": "BASELINE_PASS",
+            "result": "Passed",
+            "suite": "passed",
+            "probe": "not-run",
+            "observation": "Existing suite passed."
+          },
+          {
+            "label": "B · Raw upgrade",
+            "classification": "CLEAN_UPGRADE",
+            "result": "Verified clean",
+            "suite": "passed",
+            "probe": "not-run",
+            "observation": "Existing suite passed."
+          },
+          {
+            "label": "C · Repaired upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          }
+        ],
+        "affectedBehavior": "Not recorded",
+        "integrity": "Not recorded",
+        "cleanInstall": "Passed on verified head",
+        "cleanInstallTree": "d56cb410f28b795572acd9f82ad7527d367eccab"
+      },
+      "sonarVerification": "OK · matches PR head",
+      "nextAction": "Reconcile the PR, SonarQube analysis, and review evidence before merging."
+    },
+    {
+      "idempotencyKey": "dep-maildev-nodemailer-c29aff8a18bc48597318-11.1.0",
+      "packageName": "nodemailer",
+      "currentVersion": "6.9.14",
+      "targetVersion": "11.1.0",
+      "repoName": "MailDev",
+      "status": "ANALYST_FAILED",
+      "headSha": null,
+      "attemptsUsed": 0,
+      "durationMs": 476160,
+      "tokenUsage": {
+        "promptTokens": 7190,
+        "completionTokens": 588,
+        "totalTokens": 16538
+      },
+      "analystReason": "MODEL_TIMEOUT (behavioral-probe, local timeout): The Analyst model request exceeded its local or upstream time limit.",
+      "stageSummary": {},
+      "antiCheatPassed": null,
+      "antiCheatViolations": [],
+      "sonarGate": {
+        "status": "UNRECORDED",
+        "analyzedHeadSha": null,
+        "matchesExpectedHead": false
+      },
+      "reviewerSummary": {
+        "decision": null,
+        "canPromoteToReady": null,
+        "blockerCount": null,
+        "summary": "Not reviewed"
+      },
+      "seenCount": 1,
+      "firstSeenAt": "2026-12-23T09:56:46.895Z",
+      "lastSeenAt": "2026-12-23T09:56:46.895Z",
+      "pipelineRunId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-2",
+      "anchor": "upgrade-2",
+      "disposition": "Quarantined · Analyst failed before engineering",
+      "current": true,
+      "readyForReview": false,
+      "evidence": {
+        "regression": false,
+        "silent": false,
+        "repaired": false,
+        "stages": [
+          {
+            "label": "A · Original",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          },
+          {
+            "label": "B · Raw upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          },
+          {
+            "label": "C · Repaired upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          }
+        ],
+        "affectedBehavior": "Not recorded",
+        "integrity": "Not recorded",
+        "cleanInstall": "Not recorded",
+        "cleanInstallTree": null
+      },
+      "sonarVerification": "Not recorded",
+      "nextAction": "Check the recorded Analyst failure before admitting this upgrade to a new shift."
+    },
+    {
+      "idempotencyKey": "dep-maildev-mocha-5a35c4c958808383ee73-12.0.3",
+      "packageName": "mocha",
+      "currentVersion": "9.2.2",
+      "targetVersion": "12.0.3",
+      "repoName": "MailDev",
+      "status": "CHEAT_ABORT",
+      "headSha": null,
+      "attemptsUsed": 1,
+      "durationMs": 229751,
+      "tokenUsage": {
+        "promptTokens": 4642,
+        "completionTokens": 144,
+        "totalTokens": 7676
+      },
+      "stageSummary": {
+        "original": "BASELINE_PASS",
+        "rawUpgrade": "BEHAVIORAL_REGRESSION"
+      },
+      "antiCheatPassed": false,
+      "antiCheatViolations": [
+        {
+          "code": "FORBIDDEN_PATH_MODIFIED",
+          "filePath": "",
+          "snippet": "",
+          "message": "Blocked by anti-cheat verification"
+        }
+      ],
+      "sonarGate": {
+        "status": "UNRECORDED",
+        "analyzedHeadSha": null,
+        "matchesExpectedHead": false
+      },
+      "reviewerSummary": {
+        "decision": null,
+        "canPromoteToReady": null,
+        "blockerCount": null,
+        "summary": "Not reviewed"
+      },
+      "seenCount": 1,
+      "firstSeenAt": "2026-12-23T10:04:58.939Z",
+      "lastSeenAt": "2026-12-23T10:04:58.939Z",
+      "behavioralEvidence": {
+        "original": {
+          "suite": "passed",
+          "probe": "not-run",
+          "observation": "Existing suite passed."
+        },
+        "raw": {
+          "suite": "failed",
+          "probe": "not-run"
+        }
+      },
+      "engineeringDiagnostics": {
+        "baselineCount": 41,
+        "raw": {
+          "category": "SUITE_FAILED",
+          "suite": "failed",
+          "suiteCount": null,
+          "probe": "not-run",
+          "suiteOutput": "changed",
+          "probeOutput": "not-compared",
+          "probeSkipReason": "no-testable-breaking-changes"
+        },
+        "repairs": [
+          {
+            "exitCode": 1,
+            "kind": "exit",
+            "transportAttempts": 1,
+            "boundary": "repair-transport"
+          }
+        ]
+      },
+      "pipelineRunId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-3",
+      "anchor": "upgrade-3",
+      "disposition": "Aborted by anti-cheat",
+      "current": true,
+      "readyForReview": false,
+      "evidence": {
+        "regression": true,
+        "silent": false,
+        "repaired": false,
+        "stages": [
+          {
+            "label": "A · Original",
+            "classification": "BASELINE_PASS",
+            "result": "Passed",
+            "suite": "passed",
+            "probe": "not-run",
+            "observation": "Existing suite passed."
+          },
+          {
+            "label": "B · Raw upgrade",
+            "classification": "BEHAVIORAL_REGRESSION",
+            "result": "Regression",
+            "suite": "failed",
+            "probe": "not-run",
+            "observation": "Not recorded"
+          },
+          {
+            "label": "C · Repaired upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          }
+        ],
+        "affectedBehavior": "Not recorded",
+        "integrity": "Not recorded",
+        "cleanInstall": "Not recorded",
+        "cleanInstallTree": null
+      },
+      "sonarVerification": "Not recorded",
+      "nextAction": "Restore the protected checks and rerun against the original locked probe."
+    },
+    {
+      "idempotencyKey": "dep-maildev-http-proxy-middleware-e6f8f145abe3c6f2b485-4.2.2",
+      "packageName": "http-proxy-middleware",
+      "currentVersion": "3.0.3",
+      "targetVersion": "4.2.2",
+      "repoName": "MailDev",
+      "status": "DEFERRED_UNEXPLAINED_OUTPUT",
+      "headSha": null,
+      "attemptsUsed": 0,
+      "durationMs": 249252,
+      "tokenUsage": {
+        "promptTokens": 3895,
+        "completionTokens": 643,
+        "totalTokens": 12084
+      },
+      "stageSummary": {
+        "original": "BASELINE_PASS"
+      },
+      "antiCheatPassed": true,
+      "antiCheatViolations": [],
+      "sonarGate": {
+        "status": "UNRECORDED",
+        "analyzedHeadSha": null,
+        "matchesExpectedHead": false
+      },
+      "reviewerSummary": {
+        "decision": null,
+        "canPromoteToReady": null,
+        "blockerCount": null,
+        "summary": "Not reviewed"
+      },
+      "seenCount": 1,
+      "firstSeenAt": "2026-12-23T10:08:53.627Z",
+      "lastSeenAt": "2026-12-23T10:08:53.627Z",
+      "behavioralEvidence": {
+        "original": {
+          "suite": "passed",
+          "probe": "not-run",
+          "observation": "Existing suite passed."
+        },
+        "raw": {
+          "suite": "passed",
+          "probe": "not-run",
+          "observation": "Existing suite passed."
+        }
+      },
+      "engineeringDiagnostics": {
+        "baselineCount": 41,
+        "raw": {
+          "category": "UNEXPLAINED_SUITE_OUTPUT",
+          "suite": "passed",
+          "suiteCount": 41,
+          "probe": "not-run",
+          "suiteOutput": "changed",
+          "probeOutput": "not-compared",
+          "probeSkipReason": "no-grounded-behavior"
+        }
+      },
+      "pipelineRunId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-4",
+      "anchor": "upgrade-4",
+      "disposition": "Deferred · passing suite output changed without a confirmed regression",
+      "current": true,
+      "readyForReview": false,
+      "evidence": {
+        "regression": false,
+        "silent": false,
+        "repaired": false,
+        "stages": [
+          {
+            "label": "A · Original",
+            "classification": "BASELINE_PASS",
+            "result": "Passed",
+            "suite": "passed",
+            "probe": "not-run",
+            "observation": "Existing suite passed."
+          },
+          {
+            "label": "B · Raw upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "passed",
+            "probe": "not-run",
+            "observation": "Existing suite passed."
+          },
+          {
+            "label": "C · Repaired upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          }
+        ],
+        "affectedBehavior": "Not recorded",
+        "integrity": "Not recorded",
+        "cleanInstall": "Not recorded",
+        "cleanInstallTree": null
+      },
+      "sonarVerification": "Not recorded",
+      "nextAction": "Reproduce the suite output change or add a locked probe before retrying."
+    },
+    {
+      "idempotencyKey": "dep-maildev-express-a7dca128c326219c8996-5.3.0",
+      "packageName": "express",
+      "currentVersion": "4.21.2",
+      "targetVersion": "5.3.0",
+      "repoName": "MailDev",
+      "status": "DEFERRED",
+      "headSha": null,
+      "attemptsUsed": 0,
+      "durationMs": 213884,
+      "tokenUsage": {
+        "promptTokens": 4722,
+        "completionTokens": 747,
+        "totalTokens": 14804
+      },
+      "analystReason": "Express 4.21.2 to 5.3.0 is a major framework upgrade; release evidence is incomplete and lacks the 5.0.0 major boundary notes required to confirm breaking changes, and 3 advisories have no details available. Node v22.24.0 satisfies express engines >=18.0.0, so the blocker is the missing major-release evidence and unresolved security advisory review, not the Node runtime.",
+      "stageSummary": {},
+      "antiCheatPassed": null,
+      "antiCheatViolations": [],
+      "sonarGate": {
+        "status": "UNRECORDED",
+        "analyzedHeadSha": null,
+        "matchesExpectedHead": false
+      },
+      "reviewerSummary": {
+        "decision": null,
+        "canPromoteToReady": null,
+        "blockerCount": null,
+        "summary": "Not reviewed"
+      },
+      "seenCount": 1,
+      "firstSeenAt": "2026-12-23T10:13:08.040Z",
+      "lastSeenAt": "2026-12-23T10:13:08.040Z",
+      "pipelineRunId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-5",
+      "anchor": "upgrade-5",
+      "disposition": "Deferred",
+      "current": true,
+      "readyForReview": false,
+      "evidence": {
+        "regression": false,
+        "silent": false,
+        "repaired": false,
+        "stages": [
+          {
+            "label": "A · Original",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          },
+          {
+            "label": "B · Raw upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          },
+          {
+            "label": "C · Repaired upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          }
+        ],
+        "affectedBehavior": "Not recorded",
+        "integrity": "Not recorded",
+        "cleanInstall": "Not recorded",
+        "cleanInstallTree": null
+      },
+      "sonarVerification": "Not recorded",
+      "nextAction": "Review the recorded deferral and retry only when its prerequisite is met."
+    },
+    {
+      "idempotencyKey": "dep-maildev-compression-95765f5e46539a33b72e-1.8.2",
+      "packageName": "compression",
+      "currentVersion": "1.7.4",
+      "targetVersion": "1.8.2",
+      "repoName": "MailDev",
+      "status": "ANALYST_FAILED",
+      "headSha": null,
+      "attemptsUsed": 0,
+      "durationMs": 396977,
+      "tokenUsage": {
+        "promptTokens": 3585,
+        "completionTokens": 388,
+        "totalTokens": 9973
+      },
+      "analystReason": "MODEL_TIMEOUT (behavioral-probe, local timeout): The Analyst model request exceeded its local or upstream time limit.",
+      "stageSummary": {},
+      "antiCheatPassed": null,
+      "antiCheatViolations": [],
+      "sonarGate": {
+        "status": "UNRECORDED",
+        "analyzedHeadSha": null,
+        "matchesExpectedHead": false
+      },
+      "reviewerSummary": {
+        "decision": null,
+        "canPromoteToReady": null,
+        "blockerCount": null,
+        "summary": "Not reviewed"
+      },
+      "seenCount": 1,
+      "firstSeenAt": "2026-12-23T10:16:47.068Z",
+      "lastSeenAt": "2026-12-23T10:16:47.068Z",
+      "pipelineRunId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-6",
+      "anchor": "upgrade-6",
+      "disposition": "Quarantined · Analyst failed before engineering",
+      "current": true,
+      "readyForReview": false,
+      "evidence": {
+        "regression": false,
+        "silent": false,
+        "repaired": false,
+        "stages": [
+          {
+            "label": "A · Original",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          },
+          {
+            "label": "B · Raw upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          },
+          {
+            "label": "C · Repaired upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          }
+        ],
+        "affectedBehavior": "Not recorded",
+        "integrity": "Not recorded",
+        "cleanInstall": "Not recorded",
+        "cleanInstallTree": null
+      },
+      "sonarVerification": "Not recorded",
+      "nextAction": "Check the recorded Analyst failure before admitting this upgrade to a new shift."
+    },
+    {
+      "idempotencyKey": "dep-maildev-smtp-server-01162092b93141dc93d0-3.23.1",
+      "packageName": "smtp-server",
+      "currentVersion": "3.13.4",
+      "targetVersion": "3.23.1",
+      "repoName": "MailDev",
+      "status": "ANALYST_FAILED",
+      "headSha": null,
+      "attemptsUsed": 0,
+      "durationMs": 349595,
+      "tokenUsage": {
+        "promptTokens": 5242,
+        "completionTokens": 366,
+        "totalTokens": 10672
+      },
+      "analystReason": "PROBE_VALIDATION_FAILED (behavioral-probe): The behavioral probe was invalid or did not pass verification.",
+      "stageSummary": {},
+      "antiCheatPassed": null,
+      "antiCheatViolations": [],
+      "sonarGate": {
+        "status": "UNRECORDED",
+        "analyzedHeadSha": null,
+        "matchesExpectedHead": false
+      },
+      "reviewerSummary": {
+        "decision": null,
+        "canPromoteToReady": null,
+        "blockerCount": null,
+        "summary": "Not reviewed"
+      },
+      "seenCount": 1,
+      "firstSeenAt": "2026-12-23T10:23:41.859Z",
+      "lastSeenAt": "2026-12-23T10:23:41.859Z",
+      "pipelineRunId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-7",
+      "anchor": "upgrade-7",
+      "disposition": "Quarantined · Analyst failed before engineering",
+      "current": true,
+      "readyForReview": false,
+      "evidence": {
+        "regression": false,
+        "silent": false,
+        "repaired": false,
+        "stages": [
+          {
+            "label": "A · Original",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          },
+          {
+            "label": "B · Raw upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          },
+          {
+            "label": "C · Repaired upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          }
+        ],
+        "affectedBehavior": "Not recorded",
+        "integrity": "Not recorded",
+        "cleanInstall": "Not recorded",
+        "cleanInstallTree": null
+      },
+      "sonarVerification": "Not recorded",
+      "nextAction": "Check the recorded Analyst failure before admitting this upgrade to a new shift."
+    },
+    {
+      "idempotencyKey": "dep-maildev-socket.io-a613071473cddf372943-4.8.4",
+      "packageName": "socket.io",
+      "currentVersion": "4.7.5",
+      "targetVersion": "4.8.4",
+      "repoName": "MailDev",
+      "status": "PROMOTED_READY",
+      "headSha": "60be203b36154de5da085bcfb881dd2db10e0263",
+      "attemptsUsed": 0,
+      "durationMs": 292396,
+      "tokenUsage": {
+        "promptTokens": 3367,
+        "completionTokens": 399,
+        "totalTokens": 10817
+      },
+      "prNumber": 3,
+      "stageSummary": {
+        "original": "BASELINE_PASS",
+        "rawUpgrade": "CLEAN_UPGRADE"
+      },
+      "antiCheatPassed": true,
+      "antiCheatViolations": [],
+      "sonarGate": {
+        "status": "OK",
+        "analyzedHeadSha": "60be203b36154de5da085bcfb881dd2db10e0263",
+        "matchesExpectedHead": true
+      },
+      "reviewerSummary": {
+        "decision": "NOISE_FALSE_POSITIVE",
+        "canPromoteToReady": true,
+        "blockerCount": 0,
+        "summary": "APPROVE",
+        "confidence": 0.94
+      },
+      "seenCount": 1,
+      "firstSeenAt": "2026-12-23T10:29:47.895Z",
+      "lastSeenAt": "2026-12-23T10:29:47.895Z",
+      "behavioralEvidence": {
+        "original": {
+          "suite": "passed",
+          "probe": "not-run",
+          "observation": "Existing suite passed."
+        },
+        "raw": {
+          "suite": "passed",
+          "probe": "not-run",
+          "observation": "Existing suite passed."
+        },
+        "cleanInstall": {
+          "head": "60be203b36154de5da085bcfb881dd2db10e0263",
+          "tree": "db39917e349bce72b83dfc80995250147239cdb3",
+          "probeDigest": null,
+          "result": "passed"
+        }
+      },
+      "engineeringDiagnostics": {
+        "baselineCount": 41,
+        "raw": {
+          "category": "RUNNER_NOISE",
+          "suite": "passed",
+          "suiteCount": 41,
+          "probe": "not-run",
+          "suiteOutput": "runner-noise",
+          "probeOutput": "not-compared",
+          "probeSkipReason": "no-testable-breaking-changes"
+        }
+      },
+      "reviewerInvoked": true,
+      "pipelineRunId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-8",
+      "prUrl": "https://github.com/Huzefa-G-53/maildev/pull/3",
+      "anchor": "upgrade-8",
+      "disposition": "Ready for review",
+      "current": true,
+      "readyForReview": true,
+      "evidence": {
+        "regression": false,
+        "silent": false,
+        "repaired": false,
+        "stages": [
+          {
+            "label": "A · Original",
+            "classification": "BASELINE_PASS",
+            "result": "Passed",
+            "suite": "passed",
+            "probe": "not-run",
+            "observation": "Existing suite passed."
+          },
+          {
+            "label": "B · Raw upgrade",
+            "classification": "CLEAN_UPGRADE",
+            "result": "Verified clean",
+            "suite": "passed",
+            "probe": "not-run",
+            "observation": "Existing suite passed."
+          },
+          {
+            "label": "C · Repaired upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          }
+        ],
+        "affectedBehavior": "Not recorded",
+        "integrity": "Not recorded",
+        "cleanInstall": "Passed on verified head",
+        "cleanInstallTree": "db39917e349bce72b83dfc80995250147239cdb3"
+      },
+      "sonarVerification": "OK · matches PR head",
+      "nextAction": "Reconcile the PR, SonarQube analysis, and review evidence before merging."
+    },
+    {
+      "idempotencyKey": "dep-maildev-nyc-57f089322cdc9eea9208-18.0.0",
+      "packageName": "nyc",
+      "currentVersion": "17.0.0",
+      "targetVersion": "18.0.0",
+      "repoName": "MailDev",
+      "status": "PROMOTED_READY",
+      "headSha": "a2b7ee1eecb1ee08a0e714179049fa3d80510158",
+      "attemptsUsed": 0,
+      "durationMs": 292116,
+      "tokenUsage": {
+        "promptTokens": 2349,
+        "completionTokens": 387,
+        "totalTokens": 7949
+      },
+      "prNumber": 4,
+      "stageSummary": {
+        "original": "BASELINE_PASS",
+        "rawUpgrade": "CLEAN_UPGRADE"
+      },
+      "antiCheatPassed": true,
+      "antiCheatViolations": [],
+      "sonarGate": {
+        "status": "OK",
+        "analyzedHeadSha": "a2b7ee1eecb1ee08a0e714179049fa3d80510158",
+        "matchesExpectedHead": true
+      },
+      "reviewerSummary": {
+        "decision": "NOISE_FALSE_POSITIVE",
+        "canPromoteToReady": true,
+        "blockerCount": 0,
+        "summary": "APPROVE",
+        "confidence": 0.95
+      },
+      "seenCount": 1,
+      "firstSeenAt": "2026-12-23T10:38:21.313Z",
+      "lastSeenAt": "2026-12-23T10:38:21.313Z",
+      "behavioralEvidence": {
+        "original": {
+          "suite": "passed",
+          "probe": "not-run",
+          "observation": "Existing suite passed."
+        },
+        "raw": {
+          "suite": "passed",
+          "probe": "not-run",
+          "observation": "Existing suite passed."
+        },
+        "cleanInstall": {
+          "head": "a2b7ee1eecb1ee08a0e714179049fa3d80510158",
+          "tree": "d630d0a58981e06d71af669fed3a27b2ca92581b",
+          "probeDigest": null,
+          "result": "passed"
+        }
+      },
+      "engineeringDiagnostics": {
+        "baselineCount": 41,
+        "raw": {
+          "category": "RUNNER_NOISE",
+          "suite": "passed",
+          "suiteCount": 41,
+          "probe": "not-run",
+          "suiteOutput": "runner-noise",
+          "probeOutput": "not-compared",
+          "probeSkipReason": "no-grounded-behavior"
+        }
+      },
+      "reviewerInvoked": true,
+      "pipelineRunId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-10",
+      "prUrl": "https://github.com/Huzefa-G-53/maildev/pull/4",
+      "anchor": "upgrade-9",
+      "disposition": "Ready for review",
+      "current": true,
+      "readyForReview": true,
+      "evidence": {
+        "regression": false,
+        "silent": false,
+        "repaired": false,
+        "stages": [
+          {
+            "label": "A · Original",
+            "classification": "BASELINE_PASS",
+            "result": "Passed",
+            "suite": "passed",
+            "probe": "not-run",
+            "observation": "Existing suite passed."
+          },
+          {
+            "label": "B · Raw upgrade",
+            "classification": "CLEAN_UPGRADE",
+            "result": "Verified clean",
+            "suite": "passed",
+            "probe": "not-run",
+            "observation": "Existing suite passed."
+          },
+          {
+            "label": "C · Repaired upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          }
+        ],
+        "affectedBehavior": "Not recorded",
+        "integrity": "Not recorded",
+        "cleanInstall": "Passed on verified head",
+        "cleanInstallTree": "d630d0a58981e06d71af669fed3a27b2ca92581b"
+      },
+      "sonarVerification": "OK · matches PR head",
+      "nextAction": "Reconcile the PR, SonarQube analysis, and review evidence before merging."
+    },
+    {
+      "idempotencyKey": "dep-maildev-commander-008bfabfed6bf4e8db03-15.1.0",
+      "packageName": "commander",
+      "currentVersion": "12.1.0",
+      "targetVersion": "15.1.0",
+      "repoName": "MailDev",
+      "status": "ANALYST_FAILED",
+      "headSha": null,
+      "attemptsUsed": 0,
+      "durationMs": 421190,
+      "tokenUsage": {
+        "promptTokens": 5207,
+        "completionTokens": 440,
+        "totalTokens": 11351
+      },
+      "analystReason": "MODEL_TIMEOUT (behavioral-probe, local timeout): The Analyst model request exceeded its local or upstream time limit.",
+      "stageSummary": {},
+      "antiCheatPassed": null,
+      "antiCheatViolations": [],
+      "sonarGate": {
+        "status": "UNRECORDED",
+        "analyzedHeadSha": null,
+        "matchesExpectedHead": false
+      },
+      "reviewerSummary": {
+        "decision": null,
+        "canPromoteToReady": null,
+        "blockerCount": null,
+        "summary": "Not reviewed"
+      },
+      "seenCount": 1,
+      "firstSeenAt": "2026-12-23T10:43:19.094Z",
+      "lastSeenAt": "2026-12-23T10:43:19.094Z",
+      "pipelineRunId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-11",
+      "anchor": "upgrade-10",
+      "disposition": "Quarantined · Analyst failed before engineering",
+      "current": true,
+      "readyForReview": false,
+      "evidence": {
+        "regression": false,
+        "silent": false,
+        "repaired": false,
+        "stages": [
+          {
+            "label": "A · Original",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          },
+          {
+            "label": "B · Raw upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          },
+          {
+            "label": "C · Repaired upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          }
+        ],
+        "affectedBehavior": "Not recorded",
+        "integrity": "Not recorded",
+        "cleanInstall": "Not recorded",
+        "cleanInstallTree": null
+      },
+      "sonarVerification": "Not recorded",
+      "nextAction": "Check the recorded Analyst failure before admitting this upgrade to a new shift."
+    },
+    {
+      "idempotencyKey": "dep-maildev-expect-67b0866793edc76cd7b3-30.5.2",
+      "packageName": "expect",
+      "currentVersion": "29.7.0",
+      "targetVersion": "30.5.2",
+      "repoName": "MailDev",
+      "status": "PROMOTED_READY",
+      "headSha": "bc83531e17fb2d1d50ec9e88ba8d490deeb117ae",
+      "attemptsUsed": 0,
+      "durationMs": 320462,
+      "tokenUsage": {
+        "promptTokens": 4135,
+        "completionTokens": 619,
+        "totalTokens": 11848
+      },
+      "prNumber": 5,
+      "stageSummary": {
+        "original": "BASELINE_PASS",
+        "rawUpgrade": "CLEAN_UPGRADE"
+      },
+      "antiCheatPassed": true,
+      "antiCheatViolations": [],
+      "sonarGate": {
+        "status": "OK",
+        "analyzedHeadSha": "bc83531e17fb2d1d50ec9e88ba8d490deeb117ae",
+        "matchesExpectedHead": true
+      },
+      "reviewerSummary": {
+        "decision": "NOISE_FALSE_POSITIVE",
+        "canPromoteToReady": true,
+        "blockerCount": 0,
+        "summary": "APPROVE",
+        "confidence": 0.78
+      },
+      "seenCount": 1,
+      "firstSeenAt": "2026-12-23T10:50:38.385Z",
+      "lastSeenAt": "2026-12-23T10:50:38.385Z",
+      "behavioralEvidence": {
+        "original": {
+          "suite": "passed",
+          "probe": "not-run",
+          "observation": "Existing suite passed."
+        },
+        "raw": {
+          "suite": "passed",
+          "probe": "not-run",
+          "observation": "Existing suite passed."
+        },
+        "cleanInstall": {
+          "head": "bc83531e17fb2d1d50ec9e88ba8d490deeb117ae",
+          "tree": "b2d35871aa5fb09fb99f4af77711742c43acbd32",
+          "probeDigest": null,
+          "result": "passed"
+        }
+      },
+      "engineeringDiagnostics": {
+        "baselineCount": 41,
+        "raw": {
+          "category": "RUNNER_NOISE",
+          "suite": "passed",
+          "suiteCount": 41,
+          "probe": "not-run",
+          "suiteOutput": "runner-noise",
+          "probeOutput": "not-compared",
+          "probeSkipReason": "no-testable-breaking-changes"
+        }
+      },
+      "reviewerInvoked": true,
+      "pipelineRunId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-12",
+      "prUrl": "https://github.com/Huzefa-G-53/maildev/pull/5",
+      "anchor": "upgrade-11",
+      "disposition": "Ready for review",
+      "current": true,
+      "readyForReview": true,
+      "evidence": {
+        "regression": false,
+        "silent": false,
+        "repaired": false,
+        "stages": [
+          {
+            "label": "A · Original",
+            "classification": "BASELINE_PASS",
+            "result": "Passed",
+            "suite": "passed",
+            "probe": "not-run",
+            "observation": "Existing suite passed."
+          },
+          {
+            "label": "B · Raw upgrade",
+            "classification": "CLEAN_UPGRADE",
+            "result": "Verified clean",
+            "suite": "passed",
+            "probe": "not-run",
+            "observation": "Existing suite passed."
+          },
+          {
+            "label": "C · Repaired upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          }
+        ],
+        "affectedBehavior": "Not recorded",
+        "integrity": "Not recorded",
+        "cleanInstall": "Passed on verified head",
+        "cleanInstallTree": "b2d35871aa5fb09fb99f4af77711742c43acbd32"
+      },
+      "sonarVerification": "OK · matches PR head",
+      "nextAction": "Reconcile the PR, SonarQube analysis, and review evidence before merging."
+    },
+    {
+      "idempotencyKey": "dep-maildev-jest-mock-17b0b61cce8a3d6f0670-30.5.2",
+      "packageName": "jest-mock",
+      "currentVersion": "29.7.0",
+      "targetVersion": "30.5.2",
+      "repoName": "MailDev",
+      "status": "PROMOTED_READY",
+      "headSha": "bed05efa7cccf6e56bfb3abfd3fb48f291cd813f",
+      "attemptsUsed": 0,
+      "durationMs": 261091,
+      "tokenUsage": {
+        "promptTokens": 2706,
+        "completionTokens": 513,
+        "totalTokens": 6986
+      },
+      "prNumber": 6,
+      "stageSummary": {
+        "original": "BASELINE_PASS",
+        "rawUpgrade": "CLEAN_UPGRADE"
+      },
+      "antiCheatPassed": true,
+      "antiCheatViolations": [],
+      "sonarGate": {
+        "status": "OK",
+        "analyzedHeadSha": "bed05efa7cccf6e56bfb3abfd3fb48f291cd813f",
+        "matchesExpectedHead": true
+      },
+      "reviewerSummary": {
+        "decision": "NOISE_FALSE_POSITIVE",
+        "canPromoteToReady": true,
+        "blockerCount": 0,
+        "summary": "APPROVE",
+        "confidence": 0.94
+      },
+      "seenCount": 1,
+      "firstSeenAt": "2026-12-23T11:00:59.121Z",
+      "lastSeenAt": "2026-12-23T11:00:59.121Z",
+      "behavioralEvidence": {
+        "original": {
+          "suite": "passed",
+          "probe": "not-run",
+          "observation": "Existing suite passed."
+        },
+        "raw": {
+          "suite": "passed",
+          "probe": "not-run",
+          "observation": "Existing suite passed."
+        },
+        "cleanInstall": {
+          "head": "bed05efa7cccf6e56bfb3abfd3fb48f291cd813f",
+          "tree": "7bd8c12792ce1f5591b1ed0387b8c127d6493583",
+          "probeDigest": null,
+          "result": "passed"
+        }
+      },
+      "engineeringDiagnostics": {
+        "baselineCount": 41,
+        "raw": {
+          "category": "RUNNER_NOISE",
+          "suite": "passed",
+          "suiteCount": 41,
+          "probe": "not-run",
+          "suiteOutput": "runner-noise",
+          "probeOutput": "not-compared",
+          "probeSkipReason": "no-testable-breaking-changes"
+        }
+      },
+      "reviewerInvoked": true,
+      "pipelineRunId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-14",
+      "prUrl": "https://github.com/Huzefa-G-53/maildev/pull/6",
+      "anchor": "upgrade-12",
+      "disposition": "Ready for review",
+      "current": true,
+      "readyForReview": true,
+      "evidence": {
+        "regression": false,
+        "silent": false,
+        "repaired": false,
+        "stages": [
+          {
+            "label": "A · Original",
+            "classification": "BASELINE_PASS",
+            "result": "Passed",
+            "suite": "passed",
+            "probe": "not-run",
+            "observation": "Existing suite passed."
+          },
+          {
+            "label": "B · Raw upgrade",
+            "classification": "CLEAN_UPGRADE",
+            "result": "Verified clean",
+            "suite": "passed",
+            "probe": "not-run",
+            "observation": "Existing suite passed."
+          },
+          {
+            "label": "C · Repaired upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          }
+        ],
+        "affectedBehavior": "Not recorded",
+        "integrity": "Not recorded",
+        "cleanInstall": "Passed on verified head",
+        "cleanInstallTree": "7bd8c12792ce1f5591b1ed0387b8c127d6493583"
+      },
+      "sonarVerification": "OK · matches PR head",
+      "nextAction": "Reconcile the PR, SonarQube analysis, and review evidence before merging."
+    },
+    {
+      "idempotencyKey": "dep-maildev-mime-c6d699947c5964d16ce5-4.1.2",
+      "packageName": "mime",
+      "currentVersion": "2.4.4",
+      "targetVersion": "4.1.2",
+      "repoName": "MailDev",
+      "status": "RECOVERY_REQUIRED",
+      "headSha": null,
+      "attemptsUsed": 0,
+      "durationMs": 281285,
+      "tokenUsage": {
+        "promptTokens": 3742,
+        "completionTokens": 141,
+        "totalTokens": 6253
+      },
+      "stageSummary": {},
+      "antiCheatPassed": null,
+      "antiCheatViolations": [],
+      "sonarGate": {
+        "status": "UNRECORDED",
+        "analyzedHeadSha": null,
+        "matchesExpectedHead": false
+      },
+      "reviewerSummary": {
+        "decision": null,
+        "canPromoteToReady": null,
+        "blockerCount": null,
+        "summary": "Not reviewed"
+      },
+      "seenCount": 1,
+      "firstSeenAt": "2026-12-23T11:05:26.264Z",
+      "lastSeenAt": "2026-12-23T11:05:26.264Z",
+      "engineeringDiagnostics": {
+        "baselineCount": 41,
+        "raw": {
+          "category": "SUITE_FAILED",
+          "suite": "failed",
+          "suiteCount": 44,
+          "probe": "not-run",
+          "suiteOutput": "changed",
+          "probeOutput": "not-compared",
+          "probeSkipReason": "no-testable-breaking-changes"
+        },
+        "repairs": [
+          {
+            "exitCode": 1,
+            "kind": "exit",
+            "transportAttempts": 1,
+            "boundary": "repair-transport",
+            "transport": "permission-denied"
+          }
+        ]
+      },
+      "pipelineRunId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-15",
+      "anchor": "upgrade-13",
+      "disposition": "Recovery required",
+      "current": true,
+      "readyForReview": false,
+      "evidence": {
+        "regression": false,
+        "silent": false,
+        "repaired": false,
+        "stages": [
+          {
+            "label": "A · Original",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          },
+          {
+            "label": "B · Raw upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          },
+          {
+            "label": "C · Repaired upgrade",
+            "classification": null,
+            "result": "Not recorded",
+            "suite": "Not recorded",
+            "probe": "Not recorded",
+            "observation": "Not recorded"
+          }
+        ],
+        "affectedBehavior": "Not recorded",
+        "integrity": "Not recorded",
+        "cleanInstall": "Not recorded",
+        "cleanInstallTree": null
+      },
+      "sonarVerification": "Not recorded",
+      "nextAction": "Preserve the checkout and reconcile the interrupted run before retrying."
+    }
+  ],
+  "timeline": [
+    {
+      "timestamp": "2026-12-23T09:51:07.662Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "DISCOVERY_COMPLETED",
+      "message": "DISCOVERY_COMPLETED"
+    },
+    {
+      "timestamp": "2026-12-23T09:51:07.702Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "UPGRADE_STARTED",
+      "message": "UPGRADE_STARTED"
+    },
+    {
+      "timestamp": "2026-12-23T09:56:46.683Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "PROMOTED_READY",
+      "message": "PROMOTED_READY"
+    },
+    {
+      "timestamp": "2026-12-23T09:56:46.725Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "UPGRADE_STARTED",
+      "message": "UPGRADE_STARTED"
+    },
+    {
+      "timestamp": "2026-12-23T10:04:58.682Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "ANALYST_FAILED",
+      "message": "ANALYST_FAILED"
+    },
+    {
+      "timestamp": "2026-12-23T10:04:58.723Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "UPGRADE_STARTED",
+      "message": "UPGRADE_STARTED"
+    },
+    {
+      "timestamp": "2026-12-23T10:08:53.462Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "CHEAT_ABORT",
+      "message": "CHEAT_ABORT"
+    },
+    {
+      "timestamp": "2026-12-23T10:08:53.477Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "UPGRADE_STARTED",
+      "message": "UPGRADE_STARTED"
+    },
+    {
+      "timestamp": "2026-12-23T10:13:07.873Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "DEFERRED_UNEXPLAINED_OUTPUT",
+      "message": "DEFERRED_UNEXPLAINED_OUTPUT"
+    },
+    {
+      "timestamp": "2026-12-23T10:13:07.889Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "UPGRADE_STARTED",
+      "message": "UPGRADE_STARTED"
+    },
+    {
+      "timestamp": "2026-12-23T10:16:46.876Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "DEFERRED",
+      "message": "DEFERRED"
+    },
+    {
+      "timestamp": "2026-12-23T10:16:46.907Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "UPGRADE_STARTED",
+      "message": "UPGRADE_STARTED"
+    },
+    {
+      "timestamp": "2026-12-23T10:23:41.604Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "ANALYST_FAILED",
+      "message": "ANALYST_FAILED"
+    },
+    {
+      "timestamp": "2026-12-23T10:23:41.641Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "UPGRADE_STARTED",
+      "message": "UPGRADE_STARTED"
+    },
+    {
+      "timestamp": "2026-12-23T10:29:47.685Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "ANALYST_FAILED",
+      "message": "ANALYST_FAILED"
+    },
+    {
+      "timestamp": "2026-12-23T10:29:47.711Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "UPGRADE_STARTED",
+      "message": "UPGRADE_STARTED"
+    },
+    {
+      "timestamp": "2026-12-23T10:34:46.385Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "PROMOTED_READY",
+      "message": "PROMOTED_READY"
+    },
+    {
+      "timestamp": "2026-12-23T10:34:46.409Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "UPGRADE_STARTED",
+      "message": "UPGRADE_STARTED"
+    },
+    {
+      "timestamp": "2026-12-23T10:38:21.145Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "SKIPPED_WIP",
+      "message": "SKIPPED_WIP"
+    },
+    {
+      "timestamp": "2026-12-23T10:38:21.146Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "WIP_LIMIT",
+      "message": "WIP_LIMIT"
+    },
+    {
+      "timestamp": "2026-12-23T10:38:21.162Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "UPGRADE_STARTED",
+      "message": "UPGRADE_STARTED"
+    },
+    {
+      "timestamp": "2026-12-23T10:43:18.932Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "PROMOTED_READY",
+      "message": "PROMOTED_READY"
+    },
+    {
+      "timestamp": "2026-12-23T10:43:18.948Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "UPGRADE_STARTED",
+      "message": "UPGRADE_STARTED"
+    },
+    {
+      "timestamp": "2026-12-23T10:50:38.210Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "ANALYST_FAILED",
+      "message": "ANALYST_FAILED"
+    },
+    {
+      "timestamp": "2026-12-23T10:50:38.225Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "UPGRADE_STARTED",
+      "message": "UPGRADE_STARTED"
+    },
+    {
+      "timestamp": "2026-12-23T10:56:04.009Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "PROMOTED_READY",
+      "message": "PROMOTED_READY"
+    },
+    {
+      "timestamp": "2026-12-23T10:56:04.021Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "UPGRADE_STARTED",
+      "message": "UPGRADE_STARTED"
+    },
+    {
+      "timestamp": "2026-12-23T11:00:58.939Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "SKIPPED_WIP",
+      "message": "SKIPPED_WIP"
+    },
+    {
+      "timestamp": "2026-12-23T11:00:58.939Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "WIP_LIMIT",
+      "message": "WIP_LIMIT"
+    },
+    {
+      "timestamp": "2026-12-23T11:00:58.960Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "UPGRADE_STARTED",
+      "message": "UPGRADE_STARTED"
+    },
+    {
+      "timestamp": "2026-12-23T11:05:26.107Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "PROMOTED_READY",
+      "message": "PROMOTED_READY"
+    },
+    {
+      "timestamp": "2026-12-23T11:05:26.121Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "UPGRADE_STARTED",
+      "message": "UPGRADE_STARTED"
+    },
+    {
+      "timestamp": "2026-12-23T11:10:07.553Z",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a",
+      "category": "RECOVERY_REQUIRED",
+      "message": "RECOVERY_REQUIRED"
+    },
+    {
+      "timestamp": "2026-12-23T11:10:07.581Z",
+      "category": "RECOVERY_REQUIRED",
+      "message": "RECOVERY_REQUIRED",
+      "runId": "013566be-b508-4d07-b907-df8790f9feef"
+    }
+  ],
+  "crashRecoveries": [],
+  "briefing": "Guardian recorded 21 unique candidates and attempted 13. 5 PRs are ready for review. 1 behavioral regression recorded; 0 verified as repaired. 16 candidates need attention. Run evidence may be incomplete.",
+  "metrics": {
+    "unique": 21,
+    "attempted": 13,
+    "recordedAttempts": 13,
+    "completed": 7,
+    "failed": 5,
+    "capacity": 2,
+    "pending": 7,
+    "ready": 5,
+    "retainedDrafts": 0,
+    "deferred": 1,
+    "behavioralRegressions": 1,
+    "silentRegressions": 0,
+    "repaired": 0,
+    "localSuccesses": 0,
+    "recoveryEvents": 0,
+    "needsAttention": 16
+  },
+  "activity": [
+    "1 repair attempt across identified pipeline runs.",
+    "IndependentReviewer ran on 5 recorded final reviews.",
+    "Omega: 58819 prompt · 6147 completion · 151989 total tokens reported.",
+    "Per-agent timings, call counts and Tirion token usage are not recorded.",
+    "Cost: not recorded"
+  ],
+  "queueOnly": [
+    {
+      "idempotencyKey": "dep-maildev-jsdom-5174a8ca8df94841fa68-31.3.0",
+      "packageName": "jsdom",
+      "currentVersion": "24.1.1",
+      "targetVersion": "31.3.0",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-9",
+      "status": "SKIPPED_WIP",
+      "outcome": "WIP_LIMIT",
+      "tokenUsage": {
+        "promptTokens": 3113,
+        "completionTokens": 212,
+        "totalTokens": 8083
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-jest-d03aa0005d3817973021-30.5.2",
+      "packageName": "jest",
+      "currentVersion": "29.7.0",
+      "targetVersion": "30.5.2",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-13",
+      "status": "SKIPPED_WIP",
+      "outcome": "WIP_LIMIT",
+      "tokenUsage": {
+        "promptTokens": 845,
+        "completionTokens": 142,
+        "totalTokens": 3497
+      }
+    },
+    {
+      "idempotencyKey": "dep-maildev-sass-8c7dd23d76936c516684-2.3.0",
+      "packageName": "sass",
+      "currentVersion": "1.77.8",
+      "targetVersion": "2.3.0",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-16",
+      "status": "PENDING",
+      "tokenUsage": null
+    },
+    {
+      "idempotencyKey": "dep-maildev-iconv-lite-60f994023f92ae6fbbe8-0.7.3",
+      "packageName": "iconv-lite",
+      "currentVersion": "0.5.0",
+      "targetVersion": "0.7.3",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-17",
+      "status": "PENDING",
+      "tokenUsage": null
+    },
+    {
+      "idempotencyKey": "dep-maildev-async-e68dbde843693dfeba33-3.2.6",
+      "packageName": "async",
+      "currentVersion": "3.2.3",
+      "targetVersion": "3.2.6",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-18",
+      "status": "PENDING",
+      "tokenUsage": null
+    },
+    {
+      "idempotencyKey": "dep-maildev-cors-22a18b90986e79dfd67c-2.8.6",
+      "packageName": "cors",
+      "currentVersion": "2.8.5",
+      "targetVersion": "2.8.6",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-19",
+      "status": "PENDING",
+      "tokenUsage": null
+    },
+    {
+      "idempotencyKey": "dep-maildev-nodemon-d301334e5f72c19a44c2-3.1.14",
+      "packageName": "nodemon",
+      "currentVersion": "3.1.4",
+      "targetVersion": "3.1.14",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-20",
+      "status": "PENDING",
+      "tokenUsage": null
+    },
+    {
+      "idempotencyKey": "dep-maildev-standard-80e6930773cc6fbee97e-17.1.2",
+      "packageName": "standard",
+      "currentVersion": "17.1.0",
+      "targetVersion": "17.1.2",
+      "repoName": "maildev",
+      "runId": "6eb62308-7c5a-4dc2-b1f9-71172c4be13a-21",
+      "status": "PENDING",
+      "tokenUsage": null
+    }
+  ]
+}

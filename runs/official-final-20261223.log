@@ -1,0 +1,145 @@
+[2026-12-23T09:47:07.762Z] [shift:0ae4f1a4-69f8-4803-9663-f85a4a057179] [PASS 0] [SHIFT_STARTED] mode=publish durationMs=21600000 intervalMs=900000 wipCap=3
+[2026-12-23T09:47:07.856Z] [shift:0ae4f1a4-69f8-4803-9663-f85a4a057179] [PASS 0] [STARTUP_CLEANUP] repo=maildev cleaned=0 preserved=0
+[2026-12-23T09:47:07.870Z] [shift:0ae4f1a4-69f8-4803-9663-f85a4a057179] [PASS 1] [PASS_STARTED] passId=23ce59f4-71e2-4f1f-bf38-743dd4551396
+[2026-12-23T09:47:16.737Z] [shift:0ae4f1a4-69f8-4803-9663-f85a4a057179] [PASS 1] [DISCOVERY] candidates=21 repos=1 failures=0
+[2026-12-23T09:47:16.783Z] [shift:0ae4f1a4-69f8-4803-9663-f85a4a057179] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:47:20.302Z] [shift:0ae4f1a4-69f8-4803-9663-f85a4a057179] [PASS 1] [WORKTREE_READY] repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:47:37.606Z] [shift:0ae4f1a4-69f8-4803-9663-f85a4a057179] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:48:36.635Z] [shift:0ae4f1a4-69f8-4803-9663-f85a4a057179] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:48:52.894Z] [shift:0ae4f1a4-69f8-4803-9663-f85a4a057179] [PASS 1] [ANALYST_FAILED] status=ANALYST_FAILED reason=EXECUTION_CANCELLED (impact-analysis): Operator shutdown. The Analyst operation stopped at the execution deadline or on cancellation. operation=impact-analysis phase=model failureClass=EXECUTION_CANCELLED attempt=1 retryCount=0 elapsedMs=32501 responseReceived=true reservationStarted=false probeExecutionStarted=false writerLaunched=false terminationVerified=null safelyIsolated=true stop=OPERATOR_SHUTDOWN repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:48:52.900Z] [shift:0ae4f1a4-69f8-4803-9663-f85a4a057179] [PASS 1] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T09:48:52.914Z] [shift:0ae4f1a4-69f8-4803-9663-f85a4a057179] [PASS 0] [SHUTDOWN]
+[2026-12-23T09:48:52.956Z] [shift:0ae4f1a4-69f8-4803-9663-f85a4a057179] [PASS 0] [REPORT_WRITTEN] markdown=D:\NightShift\runs\0ae4f1a4-69f8-4803-9663-f85a4a057179\morning-report.md html=D:\NightShift\runs\0ae4f1a4-69f8-4803-9663-f85a4a057179\morning-report.html json=D:\NightShift\runs\0ae4f1a4-69f8-4803-9663-f85a4a057179\morning-report.json
+[2026-12-23T09:51:00.040Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 0] [SHIFT_STARTED] mode=publish durationMs=21600000 intervalMs=900000 wipCap=3
+[2026-12-23T09:51:00.131Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 0] [STARTUP_CLEANUP] repo=maildev cleaned=0 preserved=0
+[2026-12-23T09:51:00.146Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PASS_STARTED] passId=6eb62308-7c5a-4dc2-b1f9-71172c4be13a
+[2026-12-23T09:51:07.672Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [DISCOVERY] candidates=21 repos=1 failures=0
+[2026-12-23T09:51:07.710Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:51:10.898Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [WORKTREE_READY] repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:51:25.929Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:53:35.701Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:53:36.211Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:54:09.038Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:54:09.526Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PUBLICATION_STARTED] repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:55:20.298Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [SONAR_POLL] status=OK head=5611ae7f4d80328c5aec2dcfb3d8b882100c8557 repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:56:39.662Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [SONAR_POLL] status=OK head=5611ae7f4d80328c5aec2dcfb3d8b882100c8557 repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:56:41.920Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PR_LIFECYCLE_COMPLETED] repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:56:42.821Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:56:46.720Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PROMOTED_READY] status=PROMOTED_READY pr=2 verdict=NOISE_FALSE_POSITIVE promptTokens=4079 completionTokens=418 totalTokens=13458 repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:56:46.754Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nodemailer from=6.9.14 to=11.1.0
+[2026-12-23T09:56:50.172Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [WORKTREE_READY] repo=maildev pkg=nodemailer from=6.9.14 to=11.1.0
+[2026-12-23T09:57:05.012Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=nodemailer from=6.9.14 to=11.1.0
+[2026-12-23T10:04:43.895Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=nodemailer from=6.9.14 to=11.1.0
+[2026-12-23T10:04:58.718Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ANALYST_FAILED] status=ANALYST_FAILED reason=MODEL_TIMEOUT (behavioral-probe, local timeout): The Analyst model request exceeded its local or upstream time limit. operation=behavioral-probe phase=model failureClass=MODEL_TIMEOUT attempt=1 retryCount=0 elapsedMs=240740 responseReceived=true reservationStarted=false probeExecutionStarted=false writerLaunched=false terminationVerified=null safelyIsolated=true timeoutSource=local promptTokens=7190 completionTokens=588 totalTokens=16538 repo=maildev pkg=nodemailer from=6.9.14 to=11.1.0
+[2026-12-23T10:04:58.745Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mocha from=9.2.2 to=12.0.3
+[2026-12-23T10:05:02.238Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [WORKTREE_READY] repo=maildev pkg=mocha from=9.2.2 to=12.0.3
+[2026-12-23T10:05:17.391Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=mocha from=9.2.2 to=12.0.3
+[2026-12-23T10:06:29.956Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=mocha from=9.2.2 to=12.0.3
+[2026-12-23T10:06:30.663Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=mocha from=9.2.2 to=12.0.3
+[2026-12-23T10:08:46.081Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [TIRION_ATTEMPT] durationMs=80033 exitCode=1 kind=exit repo=maildev pkg=mocha from=9.2.2 to=12.0.3 attempt=1
+[2026-12-23T10:08:48.124Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=mocha from=9.2.2 to=12.0.3
+[2026-12-23T10:08:49.516Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=mocha from=9.2.2 to=12.0.3
+[2026-12-23T10:08:53.472Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [CHEAT_ABORT] status=CHEAT_ABORT promptTokens=4642 completionTokens=144 totalTokens=7676 repo=maildev pkg=mocha from=9.2.2 to=12.0.3
+[2026-12-23T10:08:53.486Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T10:08:57.249Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [WORKTREE_READY] repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T10:09:11.778Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T10:12:30.093Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T10:12:30.858Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T10:13:02.271Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T10:13:03.839Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T10:13:07.884Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=3895 completionTokens=643 totalTokens=12084 repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T10:13:07.898Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=express from=4.21.2 to=5.3.0
+[2026-12-23T10:13:11.833Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [WORKTREE_READY] repo=maildev pkg=express from=4.21.2 to=5.3.0
+[2026-12-23T10:13:26.999Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=express from=4.21.2 to=5.3.0
+[2026-12-23T10:16:41.500Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=express from=4.21.2 to=5.3.0
+[2026-12-23T10:16:42.904Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=express from=4.21.2 to=5.3.0
+[2026-12-23T10:16:46.903Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [DEFERRED] status=DEFERRED reason=Express 4.21.2 to 5.3.0 is a major framework upgrade; release evidence is incomplete and lacks the 5.0.0 major boundary notes required to confirm breaking changes, and 3 advisories have no details available. Node v22.24.0 satisfies express engines >=18.0.0, so the blocker is the missing major-release evidence and unresolved security advisory review, not the Node runtime. promptTokens=4722 completionTokens=747 totalTokens=14804 repo=maildev pkg=express from=4.21.2 to=5.3.0
+[2026-12-23T10:16:46.928Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=compression from=1.7.4 to=1.8.2
+[2026-12-23T10:16:50.893Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [WORKTREE_READY] repo=maildev pkg=compression from=1.7.4 to=1.8.2
+[2026-12-23T10:17:05.144Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=compression from=1.7.4 to=1.8.2
+[2026-12-23T10:23:25.007Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=compression from=1.7.4 to=1.8.2
+[2026-12-23T10:23:41.636Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ANALYST_FAILED] status=ANALYST_FAILED reason=MODEL_TIMEOUT (behavioral-probe, local timeout): The Analyst model request exceeded its local or upstream time limit. operation=behavioral-probe phase=model failureClass=MODEL_TIMEOUT attempt=1 retryCount=0 elapsedMs=240979 responseReceived=true reservationStarted=false probeExecutionStarted=false writerLaunched=false terminationVerified=null safelyIsolated=true timeoutSource=local promptTokens=3585 completionTokens=388 totalTokens=9973 repo=maildev pkg=compression from=1.7.4 to=1.8.2
+[2026-12-23T10:23:41.650Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T10:23:46.133Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [WORKTREE_READY] repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T10:24:02.143Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T10:29:32.367Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T10:29:47.707Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ANALYST_FAILED] status=ANALYST_FAILED reason=PROBE_VALIDATION_FAILED (behavioral-probe): The behavioral probe was invalid or did not pass verification. operation=behavioral-probe phase=validation failureClass=PROBE_VALIDATION_FAILED attempt=1 retryCount=0 elapsedMs=185595 responseReceived=true reservationStarted=false probeExecutionStarted=false writerLaunched=false terminationVerified=null safelyIsolated=true promptTokens=5242 completionTokens=366 totalTokens=10672 repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T10:29:47.722Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T10:29:51.799Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [WORKTREE_READY] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T10:30:08.849Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T10:32:12.841Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T10:32:13.774Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T10:32:45.773Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T10:32:46.669Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PUBLICATION_STARTED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T10:34:00.438Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [SONAR_POLL] status=OK head=60be203b36154de5da085bcfb881dd2db10e0263 repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T10:34:36.844Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [SONAR_POLL] status=OK head=60be203b36154de5da085bcfb881dd2db10e0263 repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T10:34:40.037Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PR_LIFECYCLE_COMPLETED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T10:34:41.247Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T10:34:46.404Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PROMOTED_READY] status=PROMOTED_READY pr=3 verdict=NOISE_FALSE_POSITIVE promptTokens=3367 completionTokens=399 totalTokens=10817 repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T10:34:46.419Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T10:34:50.913Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [WORKTREE_READY] repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T10:35:05.437Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T10:36:53.006Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T10:36:54.059Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T10:37:30.844Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T10:37:31.842Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PUBLICATION_STARTED] repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T10:38:21.156Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [SKIPPED_WIP] status=WIP_LIMIT promptTokens=3113 completionTokens=212 totalTokens=8083 repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T10:38:21.171Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T10:38:25.845Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [WORKTREE_READY] repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T10:38:42.423Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T10:40:12.367Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T10:40:13.565Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T10:40:53.424Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T10:40:54.665Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PUBLICATION_STARTED] repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T10:42:23.108Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [SONAR_POLL] status=OK head=a2b7ee1eecb1ee08a0e714179049fa3d80510158 repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T10:43:09.563Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [SONAR_POLL] status=OK head=a2b7ee1eecb1ee08a0e714179049fa3d80510158 repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T10:43:13.104Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PR_LIFECYCLE_COMPLETED] repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T10:43:14.533Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T10:43:18.944Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PROMOTED_READY] status=PROMOTED_READY pr=4 verdict=NOISE_FALSE_POSITIVE promptTokens=2349 completionTokens=387 totalTokens=7949 repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T10:43:18.959Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T10:43:23.774Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [WORKTREE_READY] repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T10:43:40.188Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T10:50:21.545Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T10:50:38.220Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ANALYST_FAILED] status=ANALYST_FAILED reason=MODEL_TIMEOUT (behavioral-probe, local timeout): The Analyst model request exceeded its local or upstream time limit. operation=behavioral-probe phase=model failureClass=MODEL_TIMEOUT attempt=1 retryCount=0 elapsedMs=240755 responseReceived=true reservationStarted=false probeExecutionStarted=false writerLaunched=false terminationVerified=null safelyIsolated=true timeoutSource=local promptTokens=5207 completionTokens=440 totalTokens=11351 repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T10:50:38.235Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T10:50:44.202Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [WORKTREE_READY] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T10:51:01.712Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T10:52:26.632Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T10:52:27.998Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T10:53:08.796Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T10:53:10.765Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PUBLICATION_STARTED] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T10:54:35.700Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [SONAR_POLL] status=OK head=bc83531e17fb2d1d50ec9e88ba8d490deeb117ae repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T10:55:54.755Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [SONAR_POLL] status=OK head=bc83531e17fb2d1d50ec9e88ba8d490deeb117ae repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T10:55:58.504Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PR_LIFECYCLE_COMPLETED] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T10:55:59.981Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T10:56:04.018Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PROMOTED_READY] status=PROMOTED_READY pr=5 verdict=NOISE_FALSE_POSITIVE promptTokens=4135 completionTokens=619 totalTokens=11848 repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T10:56:04.029Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T10:56:09.339Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [WORKTREE_READY] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T10:56:25.998Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T10:57:44.551Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T10:57:46.056Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T10:59:01.653Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T10:59:03.188Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PUBLICATION_STARTED] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T11:00:58.953Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [SKIPPED_WIP] status=WIP_LIMIT promptTokens=845 completionTokens=142 totalTokens=3497 repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T11:00:58.970Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T11:01:05.345Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [WORKTREE_READY] repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T11:01:25.657Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T11:02:32.280Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T11:02:33.790Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T11:03:11.768Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T11:03:13.215Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PUBLICATION_STARTED] repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T11:04:32.891Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [SONAR_POLL] status=OK head=bed05efa7cccf6e56bfb3abfd3fb48f291cd813f repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T11:05:15.362Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [SONAR_POLL] status=OK head=bed05efa7cccf6e56bfb3abfd3fb48f291cd813f repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T11:05:19.732Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PR_LIFECYCLE_COMPLETED] repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T11:05:21.582Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T11:05:26.117Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PROMOTED_READY] status=PROMOTED_READY pr=6 verdict=NOISE_FALSE_POSITIVE promptTokens=2706 completionTokens=513 totalTokens=6986 repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T11:05:26.130Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T11:05:31.994Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [WORKTREE_READY] repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T11:05:48.505Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T11:07:04.258Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T11:07:05.776Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T11:10:05.771Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [TIRION_ATTEMPT] durationMs=113696 exitCode=1 kind=exit transportFailure=permission-denied repo=maildev pkg=mime from=2.4.4 to=4.1.2 attempt=1
+[2026-12-23T11:10:07.565Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [RECOVERY_REQUIRED] status=RECOVERY_REQUIRED promptTokens=3742 completionTokens=141 totalTokens=6253 repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T11:10:07.572Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 1] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T11:10:07.587Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 0] [RECOVERY_REQUIRED]
+[2026-12-23T11:10:07.647Z] [shift:013566be-b508-4d07-b907-df8790f9feef] [PASS 0] [REPORT_WRITTEN] markdown=D:\NightShift\runs\013566be-b508-4d07-b907-df8790f9feef\morning-report.md html=D:\NightShift\runs\013566be-b508-4d07-b907-df8790f9feef\morning-report.html json=D:\NightShift\runs\013566be-b508-4d07-b907-df8790f9feef\morning-report.json

@@ -1,0 +1,744 @@
+[2026-12-23T03:25:53.974Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 0] [SHIFT_STARTED] mode=publish durationMs=21600000 intervalMs=900000 wipCap=3
+[2026-12-23T03:25:54.125Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 0] [STARTUP_CLEANUP] repo=maildev cleaned=0 preserved=0
+[2026-12-23T03:25:54.148Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PASS_STARTED] passId=4bdd06f3-569f-4c42-a012-7275a7d9a4d9
+[2026-12-23T03:26:08.281Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DISCOVERY] candidates=21 repos=1 failures=0
+[2026-12-23T03:26:08.342Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T03:26:13.173Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T03:26:41.475Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T03:28:08.124Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T03:28:10.676Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T03:28:17.626Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED] status=DEFERRED reason=No test coverage exists for the DOMPurify sanitize call site (lib/mailserver.js:312), release notes are incomplete/truncated across 3.1.6→3.5.2, advisory details are unavailable for 25 advisories, and SonarQube rule javascript:S8479 flags the exact usage line; the unresolved blocker is the inability to verify sanitization output parity and security impact before merge. promptTokens=3060 completionTokens=480 totalTokens=7915 repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T03:28:17.652Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nodemailer from=6.9.14 to=11.1.0
+[2026-12-23T03:28:23.471Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=nodemailer from=6.9.14 to=11.1.0
+[2026-12-23T03:28:55.289Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=nodemailer from=6.9.14 to=11.1.0
+[2026-12-23T03:31:11.362Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=nodemailer from=6.9.14 to=11.1.0
+[2026-12-23T03:31:42.490Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_FAILED] status=ANALYST_FAILED reason=MODEL_TIMEOUT (impact-analysis, local timeout): The Analyst model request exceeded its local or upstream time limit. operation=impact-analysis phase=model failureClass=MODEL_TIMEOUT attempt=1 retryCount=0 elapsedMs=92029 responseReceived=true reservationStarted=false probeExecutionStarted=false writerLaunched=false terminationVerified=null safelyIsolated=true timeoutSource=local repo=maildev pkg=nodemailer from=6.9.14 to=11.1.0
+[2026-12-23T03:31:42.512Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mocha from=9.2.2 to=12.0.3
+[2026-12-23T03:31:49.318Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=mocha from=9.2.2 to=12.0.3
+[2026-12-23T03:32:12.422Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=mocha from=9.2.2 to=12.0.3
+[2026-12-23T03:34:27.744Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=mocha from=9.2.2 to=12.0.3
+[2026-12-23T03:34:50.275Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_FAILED] status=ANALYST_FAILED reason=MODEL_TIMEOUT (impact-analysis, local timeout): The Analyst model request exceeded its local or upstream time limit. operation=impact-analysis phase=model failureClass=MODEL_TIMEOUT attempt=1 retryCount=0 elapsedMs=92816 responseReceived=true reservationStarted=false probeExecutionStarted=false writerLaunched=false terminationVerified=null safelyIsolated=true timeoutSource=local repo=maildev pkg=mocha from=9.2.2 to=12.0.3
+[2026-12-23T03:34:50.307Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T03:34:55.375Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T03:35:16.845Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T03:36:16.320Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T03:36:18.185Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T03:36:23.596Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED] status=DEFERRED reason=Confirmed breaking change: http-proxy-middleware 4.x is ESM-only but test/middleware.test.js line 14 uses CommonJS require(); v4.0.0 also requires Node.js >=22.15.0 and 4 npm advisories lack detail, requiring security review before merging. promptTokens=3745 completionTokens=460 totalTokens=6870 repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T03:36:23.613Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=express from=4.21.2 to=5.3.0
+[2026-12-23T03:36:28.904Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=express from=4.21.2 to=5.3.0
+[2026-12-23T03:36:50.778Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=express from=4.21.2 to=5.3.0
+[2026-12-23T03:39:01.362Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=express from=4.21.2 to=5.3.0
+[2026-12-23T03:39:22.771Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_FAILED] status=ANALYST_FAILED reason=MODEL_TIMEOUT (impact-analysis, local timeout): The Analyst model request exceeded its local or upstream time limit. operation=impact-analysis phase=model failureClass=MODEL_TIMEOUT attempt=1 retryCount=0 elapsedMs=92919 responseReceived=true reservationStarted=false probeExecutionStarted=false writerLaunched=false terminationVerified=null safelyIsolated=true timeoutSource=local repo=maildev pkg=express from=4.21.2 to=5.3.0
+[2026-12-23T03:39:22.799Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=compression from=1.7.4 to=1.8.2
+[2026-12-23T03:39:28.067Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=compression from=1.7.4 to=1.8.2
+[2026-12-23T03:39:52.825Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=compression from=1.7.4 to=1.8.2
+[2026-12-23T03:43:18.466Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=compression from=1.7.4 to=1.8.2
+[2026-12-23T03:43:42.364Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_FAILED] status=ANALYST_FAILED reason=MODEL_TIMEOUT (behavioral-probe, local timeout): The Analyst model request exceeded its local or upstream time limit. operation=behavioral-probe phase=model failureClass=MODEL_TIMEOUT attempt=1 retryCount=0 elapsedMs=90957 responseReceived=true reservationStarted=false probeExecutionStarted=false writerLaunched=false terminationVerified=null safelyIsolated=true timeoutSource=local promptTokens=3435 completionTokens=414 totalTokens=9025 repo=maildev pkg=compression from=1.7.4 to=1.8.2
+[2026-12-23T03:43:42.410Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T03:43:47.828Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T03:44:11.321Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T03:45:43.326Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T03:45:45.177Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T03:45:50.533Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED] status=DEFERRED reason=Unresolved blockers: npm audit reports 2 advisories for smtp-server with no details available, which is security-sensitive and needs specific review before merge; and v3.22.0's documented early-talker strictness (421 disconnect on pre-greeting or incomplete input) intersects the app's SMTP acceptance at lib/mailserver.js:195, so incoming client behavior must be verified before approval. promptTokens=5092 completionTokens=425 totalTokens=10265 repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T03:45:50.550Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T03:45:56.402Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T03:46:19.795Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T03:47:20.946Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T03:47:22.154Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T03:48:11.482Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T03:48:13.872Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T03:48:19.275Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=2355 completionTokens=186 totalTokens=4280 repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T03:48:19.294Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T03:48:25.204Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T03:48:47.103Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T03:50:04.434Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T03:50:06.614Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T03:50:12.620Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED] status=DEFERRED reason=Unresolved security advisory (npm audit count 1, details unavailable) and SonarQube finding on lib/mailserver.js:312 (DOM-based attack prevention) require specific security review; release notes are incomplete for major boundaries 29.0.0 and 30.0.0, and no tests exist to verify DOMPurify compatibility with jsdom 31.3.0. promptTokens=2963 completionTokens=309 totalTokens=6653 repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T03:50:12.638Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T03:50:19.004Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T03:50:42.872Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T03:51:46.951Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T03:51:49.917Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T03:51:57.967Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED] status=DEFERRED reason=Unresolved blocker: repository Node.js engine version is not confirmed against nyc v18 transitive dependency requirement (node 20 || >=22), and the single npm audit advisory lacks available details; nyc is invoked by package.json scripts.test so an unsupported Node version would fail the test command. promptTokens=1240 completionTokens=324 totalTokens=4572 repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T03:51:57.990Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T03:52:06.937Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T03:52:34.846Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T03:53:57.645Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T03:53:59.922Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T03:54:05.642Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED] status=DEFERRED reason=commander 15.1.0 is ESM-only while maildev loads it with CommonJS `require('commander')` at index.js:8; commander 15 require(esm) requires Node.js >= 22.12.0 per v15.0.0 release notes, but the application's Node engine is not provided, so runtime compatibility cannot be confirmed. promptTokens=5057 completionTokens=475 totalTokens=8877 repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T03:54:05.660Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T03:54:12.157Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T03:54:37.044Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T03:56:14.832Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T03:56:16.466Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T03:57:14.748Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T03:57:17.422Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T03:57:23.563Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=3089 completionTokens=386 totalTokens=6467 repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T03:57:23.580Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T03:57:30.383Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T03:57:55.587Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T03:59:11.934Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T03:59:13.461Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T04:01:03.464Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T04:01:06.338Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T04:01:20.704Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=695 completionTokens=125 totalTokens=3313 repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T04:01:20.731Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T04:01:27.696Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T04:01:51.659Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T04:03:24.500Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T04:03:27.088Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T04:03:32.623Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED] status=DEFERRED reason=Incomplete release evidence for the jest-mock 30.0.0 major boundary; no release notes intersect the application's observable use of jest-mock APIs (jest.fn, jest.spyOn, mockRestore, toHaveBeenCalledWith) in test/auth.test.js and test/outgoing.test.js; affected test files contain SonarQube blocker findings for empty or missing assertions at test/auth.test.js:49, :57, :73, and :88, reducing confidence that behavioral changes from the major upgrade would be detected. promptTokens=1667 completionTokens=425 totalTokens=5170 repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T04:03:32.642Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T04:03:39.766Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T04:04:06.907Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T04:05:23.575Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T04:05:26.459Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T04:05:31.954Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED] status=DEFERRED reason=Incomplete release evidence across the v3.0.0 and v4.0.0 major boundaries plus zero observable direct usage sites prevent verifying whether the documented CJS-to-ESM/TypeScript migration and Node >=16 engine requirement intersect maildev's runtime; no advisory count or remediation resolves this gap. promptTokens=3592 completionTokens=382 totalTokens=7393 repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T04:05:31.971Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=sass from=1.77.8 to=2.3.0
+[2026-12-23T04:05:39.007Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=sass from=1.77.8 to=2.3.0
+[2026-12-23T04:06:03.121Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=sass from=1.77.8 to=2.3.0
+[2026-12-23T04:08:18.049Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=sass from=1.77.8 to=2.3.0
+[2026-12-23T04:08:39.812Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_FAILED] status=ANALYST_FAILED reason=MODEL_TIMEOUT (impact-analysis, local timeout): The Analyst model request exceeded its local or upstream time limit. operation=impact-analysis phase=model failureClass=MODEL_TIMEOUT attempt=1 retryCount=0 elapsedMs=93496 responseReceived=true reservationStarted=false probeExecutionStarted=false writerLaunched=false terminationVerified=null safelyIsolated=true timeoutSource=local repo=maildev pkg=sass from=1.77.8 to=2.3.0
+[2026-12-23T04:08:39.852Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T04:08:47.190Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T04:09:15.889Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T04:10:52.356Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T04:10:55.246Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T04:11:00.893Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED] status=DEFERRED reason=Insufficient evidence: no direct usage detected, but transitive usage unknown; missing release notes for 0.6.x versions between 0.5.0 and 0.7.0; no call sites or tests to verify behavioral changes such as encodingExists prototype fix or StringDecoder.end compatibility removal. promptTokens=2752 completionTokens=186 totalTokens=6927 repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T04:11:00.909Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:11:08.415Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:11:33.901Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:12:53.135Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:12:55.082Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:13:45.510Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:13:48.637Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:13:54.291Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=3644 completionTokens=204 totalTokens=6498 repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:13:54.310Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T04:14:01.894Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T04:14:28.065Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T04:15:35.965Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T04:15:37.930Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T04:16:33.656Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T04:16:36.891Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T04:16:42.465Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=2625 completionTokens=182 totalTokens=4526 repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T04:16:42.482Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:16:50.559Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:17:17.058Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:18:20.552Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:18:22.550Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:19:09.238Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:19:12.442Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:19:20.028Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=2367 completionTokens=167 totalTokens=4362 repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:19:20.116Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:19:29.682Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [WORKTREE_READY] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:20:03.967Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [BASELINE_PREPARED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:20:57.133Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ANALYST_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:20:59.222Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ENGINEERING_STARTED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:21:59.962Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [ENGINEER_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:22:03.211Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PIPELINE_FINALIZED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:22:08.931Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=884 completionTokens=158 totalTokens=1778 repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:22:08.950Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 1] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T04:37:08.995Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [PASS_STARTED] passId=3b41ae85-bcc1-4013-b415-c9ea1d24483a
+[2026-12-23T04:37:24.518Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [DISCOVERY] candidates=16 repos=1 failures=0
+[2026-12-23T04:37:24.543Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T04:37:25.511Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T04:37:25.534Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T04:37:26.423Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T04:37:26.443Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T04:37:27.272Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T04:37:27.291Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T04:37:40.848Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [WORKTREE_READY] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T04:38:15.745Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [BASELINE_PREPARED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T04:39:46.622Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [ANALYST_COMPLETED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T04:39:53.796Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [ENGINEERING_STARTED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T04:41:56.129Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [ENGINEER_COMPLETED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T04:42:00.625Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [PIPELINE_FINALIZED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T04:42:09.282Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=2355 completionTokens=186 totalTokens=4867 repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T04:42:09.300Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T04:42:10.262Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T04:42:10.281Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T04:42:11.223Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T04:42:11.287Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T04:42:14.048Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T04:42:14.116Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T04:42:28.073Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [WORKTREE_READY] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T04:43:13.644Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [BASELINE_PREPARED] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T04:44:33.788Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [ANALYST_COMPLETED] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T04:44:37.706Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [PIPELINE_FINALIZED] repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T04:44:44.996Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [DEFERRED] status=DEFERRED reason=Release evidence incomplete for expect 30.0.0 major boundary; no documented changes matched application usage, but insufficient evidence to confirm absence of breaking changes affecting test assertions. promptTokens=3089 completionTokens=420 totalTokens=5980 repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T04:44:45.012Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T04:44:54.250Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [WORKTREE_READY] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T04:45:32.083Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [BASELINE_PREPARED] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T04:46:41.843Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [ANALYST_COMPLETED] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T04:46:46.002Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [PIPELINE_FINALIZED] repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T04:46:53.791Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [DEFERRED] status=DEFERRED reason=Unresolved blocker: Jest major-version upgrade 29.7.0 to 30.5.2 has incomplete release evidence (missing 30.0.0 notes, partial/truncated status) and zero confirmed application call sites, but truncated file evidence prevents verifying whether any Jest config, snapshots, or tests exist that intersect Jest 30 breaking changes despite mocha being the test runner. promptTokens=695 completionTokens=210 totalTokens=3143 repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T04:46:53.807Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T04:46:54.805Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T04:46:54.824Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T04:46:56.045Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T04:46:56.079Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T04:46:57.513Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T04:46:57.542Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:47:08.485Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [WORKTREE_READY] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:47:40.605Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [BASELINE_PREPARED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:49:07.275Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [ANALYST_COMPLETED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:49:09.739Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [ENGINEERING_STARTED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:50:03.636Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [ENGINEER_COMPLETED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:50:07.487Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [PIPELINE_FINALIZED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:50:13.747Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=3644 completionTokens=215 totalTokens=6186 repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T04:50:13.766Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T04:50:23.647Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [WORKTREE_READY] repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T04:50:54.414Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [BASELINE_PREPARED] repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T04:52:07.559Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [ANALYST_COMPLETED] repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T04:52:11.788Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [PIPELINE_FINALIZED] repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T04:52:18.606Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [DEFERRED] status=DEFERRED reason=SonarQube S5122 MAJOR finding on lib/web.js:110 requires human security review to confirm that enabling CORS via app.use(cors()) is safe in this deployment context; this security-sensitive concern intersects the application's cors() usage and is unresolved, though it is not introduced by the cors 2.8.5 to 2.8.6 patch itself. promptTokens=2625 completionTokens=264 totalTokens=5808 repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T04:52:18.624Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:52:33.104Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [WORKTREE_READY] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:53:24.017Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [BASELINE_PREPARED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:54:47.716Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [ANALYST_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:54:51.010Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [ENGINEERING_STARTED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:55:40.478Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [ENGINEER_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:55:44.114Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [PIPELINE_FINALIZED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:55:48.591Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=2367 completionTokens=167 totalTokens=4283 repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T04:55:48.606Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:55:56.992Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [WORKTREE_READY] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:56:17.924Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [BASELINE_PREPARED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:57:12.945Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [ANALYST_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:57:15.641Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [ENGINEERING_STARTED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:58:46.066Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [ENGINEER_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:58:51.992Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [PIPELINE_FINALIZED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:58:59.982Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=884 completionTokens=140 totalTokens=1998 repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T04:59:00.002Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 2] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T05:14:00.038Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [PASS_STARTED] passId=46ab382f-40de-4891-b4d4-c845019775b1
+[2026-12-23T05:14:11.224Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [DISCOVERY] candidates=16 repos=1 failures=0
+[2026-12-23T05:14:11.244Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T05:14:12.224Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T05:14:12.239Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T05:14:12.873Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T05:14:12.887Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T05:14:13.519Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T05:14:13.528Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T05:14:22.482Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [WORKTREE_READY] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T05:14:43.068Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [BASELINE_PREPARED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T05:16:47.928Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [PIPELINE_FINALIZED] repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T05:17:06.049Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [ANALYST_FAILED] status=ANALYST_FAILED reason=MODEL_TIMEOUT (impact-analysis, local timeout): The Analyst model request exceeded its local or upstream time limit. operation=impact-analysis phase=model failureClass=MODEL_TIMEOUT attempt=1 retryCount=0 elapsedMs=92015 responseReceived=true reservationStarted=false probeExecutionStarted=false writerLaunched=false terminationVerified=null safelyIsolated=true timeoutSource=local repo=maildev pkg=socket.io from=4.7.5 to=4.8.4
+[2026-12-23T05:17:06.061Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T05:17:06.757Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T05:17:06.766Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T05:17:07.406Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T05:17:07.418Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T05:17:08.064Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T05:17:08.081Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T05:17:08.717Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T05:17:08.729Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T05:17:09.367Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T05:17:09.380Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T05:17:10.227Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T05:17:10.243Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T05:17:10.882Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T05:17:10.895Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T05:17:11.533Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T05:17:11.544Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:17:18.467Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [WORKTREE_READY] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:17:37.305Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [BASELINE_PREPARED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:19:22.258Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [ANALYST_COMPLETED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:19:24.199Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [ENGINEERING_STARTED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:20:00.626Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [ENGINEER_COMPLETED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:20:05.172Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [PIPELINE_FINALIZED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:20:09.988Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=3644 completionTokens=204 totalTokens=7244 repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:20:10.002Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T05:20:10.848Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T05:20:10.859Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:20:17.517Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [WORKTREE_READY] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:20:34.477Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [BASELINE_PREPARED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:21:23.234Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [ANALYST_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:21:25.107Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [ENGINEERING_STARTED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:22:00.386Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [ENGINEER_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:22:03.262Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [PIPELINE_FINALIZED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:22:08.205Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=2367 completionTokens=145 totalTokens=3928 repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:22:08.219Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:22:16.390Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [WORKTREE_READY] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:22:34.801Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [BASELINE_PREPARED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:23:23.093Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [ANALYST_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:23:25.019Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [ENGINEERING_STARTED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:24:10.241Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [ENGINEER_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:24:13.147Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [PIPELINE_FINALIZED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:24:21.548Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=884 completionTokens=151 totalTokens=2452 repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:24:21.563Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 3] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T05:39:21.620Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [PASS_STARTED] passId=6d802653-782e-44cc-8b96-3736faafe676
+[2026-12-23T05:39:31.968Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [DISCOVERY] candidates=15 repos=1 failures=0
+[2026-12-23T05:39:31.980Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T05:39:33.008Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T05:39:33.022Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T05:39:33.893Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T05:39:33.905Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T05:39:34.764Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T05:39:34.774Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T05:39:35.652Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T05:39:35.663Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T05:39:36.652Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T05:39:36.663Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T05:39:37.646Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T05:39:37.658Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T05:39:38.592Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T05:39:38.604Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T05:39:39.366Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T05:39:39.376Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T05:39:40.266Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T05:39:40.277Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T05:39:41.028Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T05:39:41.039Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T05:39:41.832Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T05:39:41.843Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:39:50.902Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [WORKTREE_READY] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:40:14.428Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [BASELINE_PREPARED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:42:12.986Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [ANALYST_COMPLETED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:42:17.584Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [ENGINEERING_STARTED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:44:36.198Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [ENGINEER_COMPLETED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:44:42.172Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [PIPELINE_FINALIZED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:44:49.594Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=3644 completionTokens=232 totalTokens=6751 repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T05:44:49.616Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T05:44:51.035Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T05:44:51.051Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:45:06.584Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [WORKTREE_READY] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:45:46.579Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [BASELINE_PREPARED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:47:04.411Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [ANALYST_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:47:06.777Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [ENGINEERING_STARTED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:47:46.060Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [ENGINEER_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:47:49.521Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [PIPELINE_FINALIZED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:47:55.478Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=2367 completionTokens=163 totalTokens=4266 repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T05:47:55.491Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:48:03.735Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [WORKTREE_READY] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:48:26.085Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [BASELINE_PREPARED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:49:22.216Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [ANALYST_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:49:25.312Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [ENGINEERING_STARTED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:50:19.924Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [ENGINEER_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:50:24.430Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [PIPELINE_FINALIZED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:50:31.318Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=884 completionTokens=158 totalTokens=2967 repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T05:50:31.340Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 4] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T06:05:31.379Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [PASS_STARTED] passId=9099c9fe-0e47-4bda-ad88-3c865de8db5e
+[2026-12-23T06:05:41.045Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [DISCOVERY] candidates=15 repos=1 failures=0
+[2026-12-23T06:05:41.063Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T06:05:42.137Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T06:05:42.149Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T06:05:43.111Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T06:05:43.125Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T06:05:43.982Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T06:05:43.994Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T06:05:44.853Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T06:05:44.864Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T06:05:45.735Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T06:05:45.749Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T06:05:46.563Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T06:05:46.574Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T06:05:47.288Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T06:05:47.300Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T06:05:48.101Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T06:05:48.112Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T06:05:48.821Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T06:05:48.833Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T06:05:49.518Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T06:05:49.529Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T06:05:50.390Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T06:05:50.447Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T06:05:58.890Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [WORKTREE_READY] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T06:06:17.813Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [BASELINE_PREPARED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T06:08:10.494Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [ANALYST_COMPLETED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T06:08:13.159Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [ENGINEERING_STARTED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T06:08:51.578Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [ENGINEER_COMPLETED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T06:08:55.339Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [PIPELINE_FINALIZED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T06:09:01.224Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=3644 completionTokens=204 totalTokens=7800 repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T06:09:01.233Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T06:09:02.036Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T06:09:02.047Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:09:10.782Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [WORKTREE_READY] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:09:30.565Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [BASELINE_PREPARED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:10:25.809Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [ANALYST_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:10:28.382Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [ENGINEERING_STARTED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:11:06.945Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [ENGINEER_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:11:10.934Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [PIPELINE_FINALIZED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:11:15.747Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=2367 completionTokens=145 totalTokens=4004 repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:11:15.759Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:11:25.034Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [WORKTREE_READY] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:11:46.445Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [BASELINE_PREPARED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:12:43.599Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [ANALYST_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:12:45.919Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [ENGINEERING_STARTED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:13:30.014Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [ENGINEER_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:13:33.570Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [PIPELINE_FINALIZED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:13:38.413Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=884 completionTokens=158 totalTokens=2373 repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:13:38.425Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 5] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T06:28:38.460Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [PASS_STARTED] passId=b0d69bff-313a-4e47-a897-2b1bacb14762
+[2026-12-23T06:28:48.661Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [DISCOVERY] candidates=15 repos=1 failures=0
+[2026-12-23T06:28:48.675Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T06:28:49.590Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T06:28:49.602Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T06:28:50.443Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T06:28:50.454Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T06:28:51.321Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T06:28:51.332Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T06:28:52.390Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T06:28:52.402Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T06:28:53.196Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T06:28:53.209Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T06:28:54.132Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T06:28:54.145Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T06:28:55.071Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T06:28:55.158Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T06:28:55.974Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T06:28:55.987Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T06:28:56.841Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T06:28:56.854Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T06:28:57.781Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T06:28:57.794Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T06:28:58.630Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T06:28:58.643Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T06:29:08.334Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [WORKTREE_READY] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T06:29:32.554Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [BASELINE_PREPARED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T06:32:53.416Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [PIPELINE_FINALIZED] repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T06:33:18.711Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [ANALYST_FAILED] status=ANALYST_FAILED reason=MODEL_TIMEOUT (behavioral-probe, local timeout): The Analyst model request exceeded its local or upstream time limit. operation=behavioral-probe phase=model failureClass=MODEL_TIMEOUT attempt=1 retryCount=0 elapsedMs=91186 responseReceived=true reservationStarted=false probeExecutionStarted=false writerLaunched=false terminationVerified=null safelyIsolated=true timeoutSource=local promptTokens=3644 completionTokens=379 totalTokens=7703 repo=maildev pkg=async from=3.2.3 to=3.2.6
+[2026-12-23T06:33:18.728Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T06:33:20.176Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T06:33:20.193Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:33:38.891Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [WORKTREE_READY] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:34:18.656Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [BASELINE_PREPARED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:35:33.306Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [ANALYST_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:35:37.976Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [ENGINEERING_STARTED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:36:31.573Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [ENGINEER_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:36:37.182Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [PIPELINE_FINALIZED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:36:43.772Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=2367 completionTokens=145 totalTokens=4056 repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:36:43.785Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:36:57.510Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [WORKTREE_READY] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:37:28.153Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [BASELINE_PREPARED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:38:31.542Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [ANALYST_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:38:35.140Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [ENGINEERING_STARTED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:39:39.956Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [ENGINEER_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:39:45.848Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [PIPELINE_FINALIZED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:39:52.226Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=884 completionTokens=140 totalTokens=2222 repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:39:52.239Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 6] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T06:54:52.269Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [PASS_STARTED] passId=26ed0089-7c1f-4dc1-9508-97afaa41f0c4
+[2026-12-23T06:55:06.628Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [DISCOVERY] candidates=14 repos=1 failures=0
+[2026-12-23T06:55:06.647Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T06:55:07.852Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T06:55:07.873Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T06:55:08.783Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T06:55:08.803Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T06:55:09.749Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T06:55:09.769Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T06:55:10.830Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T06:55:10.853Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T06:55:11.996Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T06:55:12.017Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T06:55:13.019Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T06:55:13.036Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T06:55:13.858Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T06:55:13.961Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T06:55:14.793Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T06:55:14.814Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T06:55:15.696Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T06:55:15.717Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T06:55:16.828Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T06:55:16.848Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T06:55:17.749Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T06:55:17.769Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T06:55:18.565Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T06:55:18.585Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:55:27.292Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [WORKTREE_READY] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:55:47.464Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [BASELINE_PREPARED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:56:53.306Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [ANALYST_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:56:56.138Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [ENGINEERING_STARTED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:57:35.732Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [ENGINEER_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:57:39.094Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [PIPELINE_FINALIZED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:57:43.329Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=2367 completionTokens=145 totalTokens=4853 repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T06:57:43.339Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:57:53.835Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [WORKTREE_READY] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:58:19.860Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [BASELINE_PREPARED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:59:15.976Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [ANALYST_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T06:59:18.836Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [ENGINEERING_STARTED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:00:04.534Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [ENGINEER_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:00:08.688Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [PIPELINE_FINALIZED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:00:14.452Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=884 completionTokens=158 totalTokens=2501 repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:00:14.465Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 7] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T07:15:14.493Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [PASS_STARTED] passId=eb741fd1-3f3f-4e3e-8a2a-a7dbdf360c02
+[2026-12-23T07:15:25.346Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [DISCOVERY] candidates=14 repos=1 failures=0
+[2026-12-23T07:15:25.362Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T07:15:26.506Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T07:15:26.518Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T07:15:27.445Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T07:15:27.456Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T07:15:28.414Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T07:15:28.428Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T07:15:29.720Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T07:15:29.740Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T07:15:31.065Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T07:15:31.078Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T07:15:32.391Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T07:15:32.412Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T07:15:33.733Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T07:15:33.753Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T07:15:34.978Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T07:15:34.991Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T07:15:36.372Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T07:15:36.404Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T07:15:37.665Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T07:15:37.679Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T07:15:38.574Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T07:15:38.587Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T07:15:39.507Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T07:15:39.519Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:15:49.814Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [WORKTREE_READY] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:16:11.744Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [BASELINE_PREPARED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:17:02.264Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [ANALYST_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:17:04.834Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [ENGINEERING_STARTED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:17:41.882Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [ENGINEER_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:17:45.784Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [PIPELINE_FINALIZED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:17:50.835Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=2367 completionTokens=167 totalTokens=3652 repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:17:50.847Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:18:01.382Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [WORKTREE_READY] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:18:20.882Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [BASELINE_PREPARED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:19:35.253Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [ANALYST_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:19:38.261Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [ENGINEERING_STARTED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:20:28.777Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [ENGINEER_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:20:35.244Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [PIPELINE_FINALIZED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:20:41.919Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=884 completionTokens=162 totalTokens=2548 repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:20:42.001Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 8] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T07:35:42.039Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [PASS_STARTED] passId=ec30532f-ec54-4b7e-b571-e5bd98472034
+[2026-12-23T07:35:55.546Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [DISCOVERY] candidates=14 repos=1 failures=0
+[2026-12-23T07:35:55.559Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T07:35:56.649Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T07:35:56.665Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T07:35:57.785Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T07:35:57.806Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T07:35:59.134Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T07:35:59.153Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T07:36:00.602Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T07:36:00.616Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T07:36:02.199Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T07:36:02.219Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T07:36:03.685Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T07:36:03.714Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T07:36:05.462Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T07:36:05.476Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T07:36:06.659Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T07:36:06.679Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T07:36:08.267Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T07:36:08.302Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T07:36:09.677Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T07:36:09.835Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T07:36:11.371Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T07:36:11.389Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T07:36:12.277Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T07:36:12.295Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:36:24.994Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [WORKTREE_READY] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:36:56.277Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [BASELINE_PREPARED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:38:18.615Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [ANALYST_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:38:23.526Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [ENGINEERING_STARTED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:39:12.771Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [ENGINEER_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:39:17.011Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [PIPELINE_FINALIZED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:39:23.805Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=2367 completionTokens=167 totalTokens=3999 repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:39:23.826Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:39:36.306Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [WORKTREE_READY] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:40:04.708Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [BASELINE_PREPARED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:41:18.181Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [ANALYST_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:41:22.679Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [ENGINEERING_STARTED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:42:14.949Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [ENGINEER_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:42:18.998Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [PIPELINE_FINALIZED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:42:24.764Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=884 completionTokens=140 totalTokens=2624 repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T07:42:24.776Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 9] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T07:57:24.797Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [PASS_STARTED] passId=6b375cb4-acd6-404d-bffe-e8486250ef03
+[2026-12-23T07:57:39.632Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [DISCOVERY] candidates=14 repos=1 failures=0
+[2026-12-23T07:57:39.646Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T07:57:40.938Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T07:57:40.951Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T07:57:42.037Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T07:57:42.049Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T07:57:43.239Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T07:57:43.255Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T07:57:44.577Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T07:57:44.589Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T07:57:45.691Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T07:57:45.703Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T07:57:47.107Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T07:57:47.119Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T07:57:48.540Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T07:57:48.552Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T07:57:49.688Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T07:57:49.700Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T07:57:51.007Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T07:57:51.030Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T07:57:52.478Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T07:57:52.498Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T07:57:53.800Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T07:57:53.823Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T07:57:55.677Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T07:57:55.695Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:58:08.826Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [WORKTREE_READY] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T07:58:44.627Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [BASELINE_PREPARED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:00:23.027Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [ANALYST_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:00:26.890Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [ENGINEERING_STARTED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:01:17.311Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [ENGINEER_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:01:23.276Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [PIPELINE_FINALIZED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:01:30.490Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=2367 completionTokens=167 totalTokens=4673 repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:01:30.506Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:01:45.002Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [WORKTREE_READY] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:02:12.706Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [BASELINE_PREPARED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:03:15.793Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [ANALYST_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:03:18.335Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [ENGINEERING_STARTED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:03:57.164Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [ENGINEER_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:04:00.990Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [PIPELINE_FINALIZED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:04:05.435Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=884 completionTokens=162 totalTokens=2804 repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:04:05.447Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 10] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T08:19:05.478Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [PASS_STARTED] passId=7426a92b-4d4d-4836-8a9a-d64df20c8d01
+[2026-12-23T08:19:14.350Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [DISCOVERY] candidates=14 repos=1 failures=0
+[2026-12-23T08:19:14.363Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T08:19:15.441Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T08:19:15.453Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T08:19:16.454Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T08:19:16.467Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T08:19:17.422Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T08:19:17.434Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T08:19:18.457Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T08:19:18.468Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T08:19:19.391Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T08:19:19.402Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T08:19:20.315Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T08:19:20.325Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T08:19:21.334Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T08:19:21.345Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T08:19:22.262Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T08:19:22.273Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T08:19:23.182Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T08:19:23.192Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T08:19:24.217Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T08:19:24.229Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T08:19:25.136Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T08:19:25.149Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T08:19:26.073Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T08:19:26.149Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:19:35.654Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [WORKTREE_READY] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:19:54.676Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [BASELINE_PREPARED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:20:57.618Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [ANALYST_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:21:00.500Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [ENGINEERING_STARTED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:21:36.023Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [ENGINEER_COMPLETED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:21:40.036Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [PIPELINE_FINALIZED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:21:44.528Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=2367 completionTokens=145 totalTokens=4174 repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:21:44.540Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:21:54.323Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [WORKTREE_READY] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:22:13.889Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [BASELINE_PREPARED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:23:05.743Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [ANALYST_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:23:08.614Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [ENGINEERING_STARTED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:23:52.060Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [ENGINEER_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:23:56.835Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [PIPELINE_FINALIZED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:24:01.516Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=884 completionTokens=162 totalTokens=2402 repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:24:01.527Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 11] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T08:39:01.556Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [PASS_STARTED] passId=2af721c4-a31f-4e79-8199-907637aceaa3
+[2026-12-23T08:39:10.963Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [DISCOVERY] candidates=14 repos=1 failures=0
+[2026-12-23T08:39:10.976Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T08:39:12.176Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T08:39:12.190Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T08:39:13.256Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T08:39:13.270Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T08:39:14.567Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T08:39:14.581Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T08:39:15.843Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T08:39:15.855Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T08:39:16.879Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T08:39:16.891Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T08:39:17.934Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T08:39:17.948Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T08:39:19.078Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T08:39:19.091Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T08:39:20.109Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T08:39:20.121Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T08:39:21.147Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T08:39:21.159Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T08:39:22.314Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T08:39:22.326Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T08:39:23.349Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T08:39:23.360Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T08:39:24.414Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T08:39:24.426Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:39:35.252Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [WORKTREE_READY] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:39:56.686Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [BASELINE_PREPARED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:42:09.723Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [PIPELINE_FINALIZED] repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:42:30.044Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [ANALYST_FAILED] status=ANALYST_FAILED reason=MODEL_TIMEOUT (impact-analysis, local timeout): The Analyst model request exceeded its local or upstream time limit. operation=impact-analysis phase=model failureClass=MODEL_TIMEOUT attempt=1 retryCount=0 elapsedMs=92127 responseReceived=true reservationStarted=false probeExecutionStarted=false writerLaunched=false terminationVerified=null safelyIsolated=true timeoutSource=local repo=maildev pkg=nodemon from=3.1.4 to=3.1.14
+[2026-12-23T08:42:30.055Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:42:41.158Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [WORKTREE_READY] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:43:03.953Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [BASELINE_PREPARED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:44:16.308Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [ANALYST_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:44:19.403Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [ENGINEERING_STARTED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:45:01.594Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [ENGINEER_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:45:05.657Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [PIPELINE_FINALIZED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:45:10.374Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=884 completionTokens=312 totalTokens=4325 repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T08:45:10.386Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 12] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T09:00:10.415Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [PASS_STARTED] passId=1235a9bb-0802-4fae-bd74-ebda5fc48f22
+[2026-12-23T09:00:21.275Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [DISCOVERY] candidates=13 repos=1 failures=0
+[2026-12-23T09:00:21.285Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:00:22.405Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:00:22.417Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T09:00:23.436Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T09:00:23.446Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T09:00:24.622Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T09:00:24.633Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T09:00:25.751Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T09:00:25.762Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T09:00:26.724Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T09:00:26.743Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T09:00:27.860Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T09:00:27.871Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T09:00:28.948Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T09:00:28.959Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T09:00:29.907Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T09:00:29.917Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T09:00:30.883Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T09:00:30.895Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T09:00:31.977Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T09:00:31.987Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T09:00:32.943Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T09:00:32.954Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T09:00:33.940Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T09:00:33.950Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:00:44.240Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [WORKTREE_READY] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:01:06.042Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [BASELINE_PREPARED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:01:56.587Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [ANALYST_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:01:59.551Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [ENGINEERING_STARTED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:02:40.978Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [ENGINEER_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:02:45.117Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [PIPELINE_FINALIZED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:02:51.312Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=884 completionTokens=162 totalTokens=2134 repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:02:51.324Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 13] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T09:17:51.355Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [PASS_STARTED] passId=d28bdef4-e12e-47b0-af6d-8e30d2e6c403
+[2026-12-23T09:17:59.918Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [DISCOVERY] candidates=13 repos=1 failures=0
+[2026-12-23T09:17:59.929Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:18:01.064Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=dompurify from=3.1.6 to=3.5.2
+[2026-12-23T09:18:01.075Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T09:18:02.057Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=http-proxy-middleware from=3.0.3 to=4.2.2
+[2026-12-23T09:18:02.069Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T09:18:03.313Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=smtp-server from=3.13.4 to=3.23.1
+[2026-12-23T09:18:03.324Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T09:18:04.534Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jsdom from=24.1.1 to=31.3.0
+[2026-12-23T09:18:04.544Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T09:18:05.630Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=nyc from=17.0.0 to=18.0.0
+[2026-12-23T09:18:05.641Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T09:18:06.724Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=commander from=12.1.0 to=15.1.0
+[2026-12-23T09:18:06.734Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T09:18:07.714Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=expect from=29.7.0 to=30.5.2
+[2026-12-23T09:18:07.726Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T09:18:08.695Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest from=29.7.0 to=30.5.2
+[2026-12-23T09:18:08.706Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T09:18:09.911Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=jest-mock from=29.7.0 to=30.5.2
+[2026-12-23T09:18:09.921Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T09:18:10.917Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=mime from=2.4.4 to=4.1.2
+[2026-12-23T09:18:10.928Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T09:18:11.923Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=iconv-lite from=0.5.0 to=0.7.3
+[2026-12-23T09:18:12.011Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T09:18:13.009Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [SKIPPED_BY_MEMORY] status=SKIPPED_BY_MEMORY repo=maildev pkg=cors from=2.8.5 to=2.8.6
+[2026-12-23T09:18:13.021Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [UPGRADE_STARTED] pinned=7fa023ead9974e681550b0c31136f90545d6650a repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:18:23.181Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [WORKTREE_READY] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:18:44.882Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [BASELINE_PREPARED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:19:29.624Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [ANALYST_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:19:32.687Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [ENGINEERING_STARTED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:20:17.360Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [ENGINEER_COMPLETED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:20:22.622Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [PIPELINE_FINALIZED] repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:20:27.802Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [DEFERRED_UNEXPLAINED_OUTPUT] status=DEFERRED_UNEXPLAINED_OUTPUT promptTokens=884 completionTokens=158 totalTokens=1665 repo=maildev pkg=standard from=17.1.0 to=17.1.2
+[2026-12-23T09:20:27.814Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 14] [PASS_COMPLETED] fatal=false consecutiveErrors=0
+[2026-12-23T09:25:52.151Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 0] [DEADLINE]
+[2026-12-23T09:25:52.354Z] [shift:98b092a4-5c0f-49fc-9ef2-ae92ad994e7e] [PASS 0] [REPORT_WRITTEN] markdown=D:\NightShift\runs\98b092a4-5c0f-49fc-9ef2-ae92ad994e7e\morning-report.md html=D:\NightShift\runs\98b092a4-5c0f-49fc-9ef2-ae92ad994e7e\morning-report.html json=D:\NightShift\runs\98b092a4-5c0f-49fc-9ef2-ae92ad994e7e\morning-report.json
