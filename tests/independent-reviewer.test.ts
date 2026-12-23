@@ -138,6 +138,18 @@ describe('IndependentReviewer offline linked worktrees', { timeout: 90_000 }, ()
     expect(runner).toHaveBeenCalledTimes(1);
   });
 
+  it('accepts a reply wrapped in one JSON code fence and allows the reviewer 240 seconds', async () => {
+    const input = await fixture(root);
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const fenced = `\`\`\`json\n${approve}\n\`\`\``;
+      expect(await reviewMigration({ ...input, runner: fake(fenced) })).toMatchObject({ decision: 'APPROVE', canPromoteToReady: true });
+      expect(timeout).toHaveBeenCalledWith(240_000);
+      expect(await reviewMigration({ ...input, runner: fake(`${fenced} trailing`, `${fenced} trailing`) }))
+        .toMatchObject({ blockingCodes: ['REPLY_INVALID'], canPromoteToReady: false });
+    } finally { timeout.mockRestore(); }
+  });
+
   it('supports successful raw stages bound to the tree but never promotes a local-only approval', async () => {
     const input = await fixture(root, true);
     const sha = (await engineerGit(input.worktreePath, 'rev-parse', 'HEAD^{tree}')).trim();

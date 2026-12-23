@@ -17,6 +17,8 @@ import type { AnalystSonarClient, CallSiteEvidence, ReleaseContext, ReleaseConte
 import { MigrationAnalystError } from './analyst-errors.js';
 import { credentialRedactor, isSafeRelativePath, object, redactEvidenceText, sha256 } from './analyst-safety.js';
 import { hasGroundedProbe } from './probe-grounding.js';
+import { stripJsonFence } from './json-reply.js';
+import { MODEL_BUDGET_MS } from '../execution-budget.js';
 import { assertPinnedBaseline, probeCommand, probeSlotIsVacant, ReservedProbe } from './probe-worktree.js';
 
 export { MigrationAnalystError } from './analyst-errors.js';
@@ -115,7 +117,7 @@ export function validateAnalystInputs(options: AnalystOptions): { repo: TargetRe
 async function prompt(options: AnalystOptions, instructions: string, payload: object): Promise<string> {
   try {
     return await runOmegaPrompt({ runtime: options.runtime, name: 'MigrationAnalyst', instructions,
-      prompt: JSON.stringify(payload), maxTurns: 1, signal: options.signal ?? AbortSignal.timeout(90_000),
+      prompt: JSON.stringify(payload), maxTurns: 1, signal: options.signal ?? AbortSignal.timeout(MODEL_BUDGET_MS),
       ...(options.runner ? { runner: options.runner } : {}),
     });
   } catch { throw new MigrationAnalystError('OMEGA_FAILED'); }
@@ -152,7 +154,7 @@ function summarize(evidence: CallSiteEvidence, redact: (text: string) => string,
 
 function jsonObject(reply: string, max = 32_000): Record<string, unknown> | undefined {
   if (reply.length > max) return undefined;
-  try { return object(JSON.parse(reply)); } catch { return undefined; }
+  try { return object(JSON.parse(stripJsonFence(reply))); } catch { return undefined; }
 }
 
 function checkedPlan(value: unknown, redact: (text: string) => string): MigrationPlan {

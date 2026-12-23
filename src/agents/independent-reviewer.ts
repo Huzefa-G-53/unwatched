@@ -5,6 +5,7 @@ import type { ReviewVerdict } from '../contracts/schemas.js';
 import { runOmegaPrompt } from '../integrations/omega-runtime.js';
 import type { OmegaPromptRunner, OmegaRuntime } from '../integrations/omega-runtime.js';
 import { object } from './analyst-safety.js';
+import { stripJsonFence } from './json-reply.js';
 import { boundedText, collectBoundedReviewPacket, evidenceSummary, fitPacket, reviewRedactor, reviewSnapshotMatches, verifyReviewerHardGates } from './reviewer-context.js';
 import type { BlockingCode, ReviewEvidence, ReviewerGateInput, ReviewSnapshot } from './reviewer-context.js';
 
@@ -99,7 +100,7 @@ async function ask<T>(input: ModelOptions, mode: string, schema: string, packet:
       signal.throwIfAborted();
     } catch { return failure(); }
     try {
-      if (reply.length <= 32_000) return parse(JSON.parse(reply));
+      if (reply.length <= 32_000) return parse(JSON.parse(stripJsonFence(reply)));
     } catch { /* Never reuse the invalid reply. */ }
   }
   return 'REPLY_INVALID';

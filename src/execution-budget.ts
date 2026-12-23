@@ -3,7 +3,8 @@ import { addAbortListener } from 'node:events';
 import { performance } from 'node:perf_hooks';
 
 export const CANDIDATE_BUDGET_MS = 45 * 60_000;
-export const REVIEW_MODEL_BUDGET_MS = 90_000;
+export const MODEL_BUDGET_MS = 240_000;
+export const REVIEW_MODEL_BUDGET_MS = MODEL_BUDGET_MS;
 
 export class ExecutionStopped extends Error {
   constructor(readonly reason: 'CANDIDATE_TIMEOUT' | 'OPERATOR_SHUTDOWN') { super(reason); }

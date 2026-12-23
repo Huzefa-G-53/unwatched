@@ -258,6 +258,18 @@ describe('MigrationAnalyst 1A', () => {
     expect(first?.[0]).not.toBe(correction?.[0]);
   });
 
+  it('accepts a plan wrapped in one JSON code fence and gives the model a 240 second deadline', async () => {
+    await put('source.mjs', source);
+    const fenced = `\`\`\`json\n${JSON.stringify(plan)}\n\`\`\``;
+    const runner = vi.fn<OmegaPromptRunner>().mockResolvedValue({ content: fenced });
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      await expect(runMigrationAnalysis(analysisOptions(await runtime(), runner))).resolves.toEqual(plan);
+      expect(timeout).toHaveBeenCalledWith(240_000);
+    } finally { timeout.mockRestore(); }
+    expect(runner).toHaveBeenCalledOnce();
+  });
+
   it('redacts a config-only credential even when it crosses the source snippet limit', async () => {
     const onlyInConfig = 'option-boundary-'.repeat(45);
     await put('source.mjs', `import '@org/widget'; // ${onlyInConfig}`);
