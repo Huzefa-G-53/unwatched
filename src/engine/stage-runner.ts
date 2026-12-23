@@ -114,18 +114,19 @@ function normalizedProbeCapture(result: ProcessResult, cwd: string, probe: Comma
   return normalizedCapture('probe', observed, cwd, normalize);
 }
 
-const warningHeader = /^(\(node:[1-9]\d*\)) (\[DEP\d{4}\] DeprecationWarning|Warning): .+$/;
+const warningHeader = /^(\(node:[1-9]\d*\)) (?:\[[A-Z0-9_]+\] )?(?:[A-Z][A-Za-z]*)?Warning: .+$/;
 
-function stableSuiteStderr(stderr: string): string | readonly ['node-warning', string] {
-  // Only one warning with Node's matching trace hint is identifiable from text.
-  // Additional lines could be application output or warning continuations.
-  const lines = stderr.split('\n');
-  if (lines.length !== 3 || lines[2] !== '') return stderr;
-  const first = warningHeader.exec(lines[0] ?? '');
-  if (!first?.[1]) return stderr;
-  const trace = first[2] === 'Warning' ? 'warnings' : 'deprecation';
-  if (lines[1] !== `(Use \`node --trace-${trace} ...\` to show where the warning was created)`) return stderr;
-  return ['node-warning', stderr.slice(first[1].length)];
+type StableStderrLine = string | readonly ['node-warning', string];
+
+function stableSuiteStderr(stderr: string): string | readonly StableStderrLine[] {
+  let normalized = false;
+  const lines = stderr.split('\n').map((line): StableStderrLine => {
+    const match = warningHeader.exec(line);
+    if (!match?.[1]) return line;
+    normalized = true;
+    return ['node-warning', line.slice(match[1].length)];
+  });
+  return normalized ? lines : stderr;
 }
 
 function suiteComparison(result: ProcessResult, legacy = false): NonNullable<BaselineExperiment['suiteComparison']> {

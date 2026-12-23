@@ -155,24 +155,34 @@ describe('offline stage experiments', () => {
       .toMatchObject({ category: 'RUNNER_NOISE', suiteOutput: 'runner-noise' });
   }, 30_000);
 
-  it('preserves warning-shaped lines inside multiline stderr diagnostics', async () => {
-    const warning = (pid: number) => `(node:${pid}) Warning: fixture warning\n` +
-      '(Use `node --trace-warnings ...` to show where the warning was created)\n';
-    const output = (stderr: string) => writeFile(join(cwd, 'suite.mjs'), `process.stderr.write(${JSON.stringify(stderr)});`);
-    await output(warning(1234));
-    const single = await runStageA(cwd, repo);
-    await output(warning(5678));
-    expect(readUpgradeEvidence(await runStageC(cwd, repo, single))?.diagnostics).toMatchObject({ category: 'RUNNER_NOISE' });
-    for (const prefix of [() => 'worker report:\n', warning]) {
-      await output(`${prefix(1234)}(node:1234) Warning: worker record\n`);
-      const baseline = await runStageA(cwd, repo);
-      await output(`${prefix(5678)}(node:5678) Warning: worker record\n`);
-      expect(await runStageC(cwd, repo, baseline)).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT' });
-    }
-    await output(`${warning(1234)}worker record unchanged\n`);
-    const mixed = await runStageA(cwd, repo);
-    await output(`${warning(5678)}worker record unchanged\n`);
-    expect(await runStageC(cwd, repo, mixed)).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT' });
+  it('normalizes PIDs on all Node warning lines while keeping other stderr verbatim', async () => {
+    const multiWarning = (pid: number) =>
+      `(node:${pid}) [DEP0060] DeprecationWarning: The \`util._extend\` API is deprecated.\n` +
+      '(Use `node --trace-deprecation ...` to show where the warning was created)\n' +
+      `(node:${pid}) Warning: Setting the NODE_TLS_REJECT_UNAUTHORIZED environment variable to '0' makes TLS connections insecure.\n` +
+      `(node:${pid}) ExperimentalWarning: CommonJS module loading ES module.\n`;
+    const output = (stderr: string) => writeFile(join(cwd, 'suite.mjs'),
+      `process.stdout.write(${JSON.stringify(mochaSpecOutput(31, null))}); process.stderr.write(${JSON.stringify(stderr)});`);
+
+    await output(multiWarning(5368));
+    const multiBaseline = await runStageA(cwd, repo);
+    await output(multiWarning(1648));
+    expect(readUpgradeEvidence(await runStageC(cwd, repo, multiBaseline))?.diagnostics)
+      .toMatchObject({ category: 'RUNNER_NOISE', suiteOutput: 'runner-noise' });
+
+    await output(`${multiWarning(1234)}worker record unchanged\n`);
+    const withUnchangedStderr = await runStageA(cwd, repo);
+    await output(`${multiWarning(5678)}worker record unchanged\n`);
+    expect(readUpgradeEvidence(await runStageC(cwd, repo, withUnchangedStderr))?.diagnostics)
+      .toMatchObject({ category: 'RUNNER_NOISE', suiteOutput: 'runner-noise' });
+
+    await output(`${multiWarning(5678)}worker record changed\n`);
+    expect(await runStageC(cwd, repo, withUnchangedStderr)).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT' });
+
+    await output(`worker report 1234:\n${multiWarning(1234)}`);
+    const withChangingPrefix = await runStageA(cwd, repo);
+    await output(`worker report 5678:\n${multiWarning(5678)}`);
+    expect(await runStageC(cwd, repo, withChangingPrefix)).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT' });
   }, 30_000);
 
   it('separates validated TAP timing from unexplained passing-suite output', async () => {
