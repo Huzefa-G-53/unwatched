@@ -114,10 +114,27 @@ function normalizedProbeCapture(result: ProcessResult, cwd: string, probe: Comma
   return normalizedCapture('probe', observed, cwd, normalize);
 }
 
-function suiteComparison(result: ProcessResult): NonNullable<BaselineExperiment['suiteComparison']> {
+const warningHeader = /^(\(node:[1-9]\d*\)) (\[DEP\d{4}\] DeprecationWarning|Warning): .+$/;
+
+function stableSuiteStderr(stderr: string): string | readonly ['node-warning', string] {
+  // Only one warning with Node's matching trace hint is identifiable from text.
+  // Additional lines could be application output or warning continuations.
+  const lines = stderr.split('\n');
+  if (lines.length !== 3 || lines[2] !== '') return stderr;
+  const first = warningHeader.exec(lines[0] ?? '');
+  if (!first?.[1]) return stderr;
+  const trace = first[2] === 'Warning' ? 'warnings' : 'deprecation';
+  if (lines[1] !== `(Use \`node --trace-${trace} ...\` to show where the warning was created)`) return stderr;
+  return ['node-warning', stderr.slice(first[1].length)];
+}
+
+function suiteComparison(result: ProcessResult, legacy = false): NonNullable<BaselineExperiment['suiteComparison']> {
   const text = (value: string) => stripVTControlCharacters(value).replaceAll('\r\n', '\n');
-  const hash = (value: string) => createHash('sha256').update(JSON.stringify([value, text(result.stderr)])).digest('hex');
-  return { exact: hash(text(result.stdout)), stable: hash(normalizeSuiteTiming(result.stdout)) };
+  const stderr = text(result.stderr);
+  const hash = (stdout: string, errors: ReturnType<typeof stableSuiteStderr>) =>
+    createHash('sha256').update(JSON.stringify([stdout, errors])).digest('hex');
+  const stableStderr = legacy ? stderr : stableSuiteStderr(stderr);
+  return { exact: hash(text(result.stdout), stderr), stable: hash(normalizeSuiteTiming(result.stdout), stableStderr) };
 }
 
 function probeReportedCases(output: string, path: string, names: readonly string[]): boolean {
@@ -188,10 +205,14 @@ function compareOutput(baseline: BaselineExperiment, evidence: TestEvidence) {
   const split = /^[a-f0-9]{64}\n[a-f0-9]{64}$/.test(original) ? 64 : original.indexOf('\n[probe: stdout]\n');
   const suite = baseline.probeCommandArgs && split >= 0 ? original.slice(0, split) : original;
   const probe = baseline.probeCommandArgs && split >= 0 ? original.slice(split + 1) : undefined;
-  const observed = evidence.checks[0] && suiteComparison(evidence.checks[0]);
+  const check = evidence.checks[0];
+  const observed = check && suiteComparison(check);
   const prior = baseline.suiteComparison;
-  const suiteOutput: StageDiagnostics['suiteOutput'] = observed && prior
-    ? observed.exact === prior.exact ? 'same' : observed.stable === prior.stable ? 'runner-noise' : 'changed'
+  // Older checkpoints hashed stderr with the PID. Keep their timing-only matches;
+  // a changed PID cannot be recovered from the saved digest alone.
+  const suiteOutput: StageDiagnostics['suiteOutput'] = check && observed && prior
+    ? observed.exact === prior.exact ? 'same'
+      : observed.stable === prior.stable || suiteComparison(check, true).stable === prior.stable ? 'runner-noise' : 'changed'
     : (baseline.probeCommandArgs && split < 0 ? original === evidence.normalizedOutput : suite === evidence.normalizedSuite) ? 'same' : 'changed';
   const probeOutput: StageDiagnostics['probeOutput'] = probe !== undefined && evidence.probeTestsPassed
     ? probe === evidence.normalizedProbe ? 'same' : 'changed' : 'not-compared';

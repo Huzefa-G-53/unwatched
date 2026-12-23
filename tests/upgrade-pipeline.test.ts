@@ -113,7 +113,10 @@ console.log('TAP version 13\\n# total: ' + (${options.suiteOutput === 'applicati
   + '\\nok 1 - fixture\\n1..1\\n# tests 1\\n# pass 1\\n# fail 0\\n# cancelled 0\\n# skipped 0\\n# todo 0\\n# duration_ms ' + (upgrade ? 2 : 1));`;
   const scriptedMocha = `import { readFileSync } from 'node:fs';
 const upgraded = JSON.parse(readFileSync('package.json')).dependencies.widget === '2.0.0';
-process.stdout.write(upgraded ? ${JSON.stringify(mochaSpecOutput(81, 53))} : ${JSON.stringify(mochaSpecOutput(40, null))});`;
+process.stdout.write(upgraded ? ${JSON.stringify(mochaSpecOutput(81, 53))} : ${JSON.stringify(mochaSpecOutput(40, null))});
+const warningPid = upgraded ? 5678 : 1234;
+process.stderr.write('(node:' + warningPid + ') [DEP0060] DeprecationWarning: fixture warning\\n'
+  + '(Use \u0060node --trace-deprecation ...\u0060 to show where the warning was created)\\n');`;
   await writeFile(join(source, 'suite.mjs'), options.suiteOutput === 'mocha' ? scriptedMocha
     : options.suiteOutput ? scriptedTap : `import { test } from 'node:test';
 import { existsSync, readFileSync } from 'node:fs';
@@ -259,6 +262,8 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
     } } });
     expect(tirionExecutor).not.toHaveBeenCalled();
     if (suiteOutput === 'mocha') {
+      expect(result).toMatchObject({ sonar: { status: 'OK', analyzedHeadSha: result.headSha, matchesExpectedHead: true },
+        review: { decision: 'APPROVE', deterministicGatePassed: true } });
       expect(gitOps.push).toHaveBeenCalledOnce();
       expect(github.counts).toEqual({ create: 1, promote: 1 });
     } else if (suiteOutput === 'application') {
