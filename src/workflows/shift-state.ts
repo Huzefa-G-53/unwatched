@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
+import { decodeAnalystDeferReason, decodeAnalystFailure } from '../contracts/analyst-diagnostics.js';
+import type { AnalystFailureEvidence } from '../contracts/analyst-diagnostics.js';
 import { isCommit } from '../agents/analyst-safety.js';
 import { MAX_RETRIES, REVIEW_OUTCOMES, WIP_CAP, parseUpgradeCandidate } from '../contracts/schemas.js';
 import { upgradeKey } from '../engine/upgrade-identity.js';
@@ -27,6 +29,8 @@ export interface ShiftQueueItem extends PlannedUpgrade {
   outcome?: string;
   failureReason?: string;
   worktreeFailure?: WorktreeFailure;
+  analystFailure?: AnalystFailureEvidence;
+  analystDeferReason?: string;
   pullNumber?: number;
   checkpointBinding?: string;
   tokenUsage?: TokenUsage;
@@ -108,7 +112,7 @@ function reportSummary(value: unknown): NonNullable<ShiftQueueItem['report']> {
 
 function item(value: unknown, id: string, index: number): ShiftQueueItem {
   const row = object(value);
-  exact(row, ['repoKey', 'candidate', 'pinnedBaseRef', 'pipelineRunId', 'status', 'outcome', 'failureReason', 'worktreeFailure', 'pullNumber', 'report', 'checkpointBinding', 'tokenUsage']);
+  exact(row, ['repoKey', 'candidate', 'pinnedBaseRef', 'pipelineRunId', 'status', 'outcome', 'failureReason', 'worktreeFailure', 'analystFailure', 'analystDeferReason', 'pullNumber', 'report', 'checkpointBinding', 'tokenUsage']);
   const tokenUsage = parseTokenUsage(row.tokenUsage);
   if (row.tokenUsage != null && !tokenUsage) throw new Error('Invalid queue token usage');
   const checkpoint = row.checkpointBinding;
@@ -130,7 +134,14 @@ function item(value: unknown, id: string, index: number): ShiftQueueItem {
   if (worktreeFailure !== undefined && (!isWorktreeFailure(worktreeFailure) || status !== 'IN_PROGRESS' || row.outcome !== 'RECOVERY_REQUIRED')) {
     throw new Error('Invalid worktree recovery reason');
   }
+  const analystFailure = row.analystFailure === undefined ? undefined : decodeAnalystFailure(row.analystFailure);
+  const analystDeferReason = decodeAnalystDeferReason(row.analystDeferReason);
+  if ((row.analystDeferReason !== undefined && (!analystDeferReason || row.outcome !== 'DEFERRED' || status !== 'COMPLETED')) ||
+    (row.outcome === 'ANALYST_FAILED' && !analystFailure) || (analystFailure && (analystFailure.safelyIsolated
+      ? status !== 'FAILED' || !['ANALYST_FAILED', 'CANDIDATE_TIMEOUT'].includes(String(row.outcome))
+      : status !== 'IN_PROGRESS' || row.outcome !== 'RECOVERY_REQUIRED'))) throw new Error('Invalid shift Analyst outcome');
   return { repoKey: candidate.repoId, candidate, pinnedBaseRef: row.pinnedBaseRef, pipelineRunId: row.pipelineRunId, status,
+    ...(analystFailure ? { analystFailure } : {}), ...(analystDeferReason ? { analystDeferReason } : {}),
     ...(failureReason ? { failureReason } : {}), ...(worktreeFailure ? { worktreeFailure } : {}),
     ...(typeof row.outcome === 'string' ? { outcome: row.outcome } : {}),
     ...(typeof row.pullNumber === 'number' ? { pullNumber: row.pullNumber } : {}),

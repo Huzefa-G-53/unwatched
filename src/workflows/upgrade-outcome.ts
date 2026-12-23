@@ -1,3 +1,5 @@
+import { analystFailureReason } from '../contracts/analyst-diagnostics.js';
+import type { AnalystFailureEvidence } from '../contracts/analyst-diagnostics.js';
 import type { TokenUsage } from '../integrations/omega-runtime.js';
 import { decodeEngineeringDiagnostics } from '../engine/verification-diagnostics.js';
 import type { EngineeringDiagnostics } from '../engine/verification-diagnostics.js';
@@ -13,6 +15,7 @@ import type { UpgradeMemoryCheck } from './upgrade-memory.js';
 import { validatedPrUrl } from './upgrade-memory.js';
 
 const quarantineReasons = new Map<string, string>([
+  ['ANALYST_FAILED', 'The Analyst failed before engineering; this candidate was safely isolated.'],
   ['CANDIDATE_TIMEOUT', 'The candidate deadline expired; no unresolved mutation was found.'],
   ['REVIEW_TIMEOUT', 'The independent reviewer did not respond before its deadline.'],
   ['REMOTE_READ_FAILED', 'Remote verification could not be read; no unconfirmed mutation was found.'],
@@ -31,7 +34,7 @@ export function quarantineReason(status: unknown): string | undefined {
 
 export const reportStatuses = ['PROMOTED_READY', 'KEPT_DRAFT_SONAR_FAILED', 'KEPT_DRAFT_SONAR_TIMEOUT',
   'KEPT_DRAFT_REVIEW_REJECTED', 'CLEAN_UPGRADE', 'REPAIRED', 'DEFERRED', 'REPAIR_FAILED', 'INSTALL_FAIL', 'CHEAT_ABORT',
-  'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'RECOVERY_REQUIRED', 'LIFECYCLE_FAILED', 'PROMOTION_STATE_UNCERTAIN',
+  'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'ANALYST_FAILED', 'RECOVERY_REQUIRED', 'LIFECYCLE_FAILED', 'PROMOTION_STATE_UNCERTAIN',
   'INVALID_HANDOFF', 'KEPT_DRAFT_HEAD_DRIFT', 'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED', 'CANDIDATE_TIMEOUT', 'REVIEW_TIMEOUT', 'REMOTE_READ_FAILED', 'KEPT_DRAFT_REMOTE_READ_FAILED'] as const satisfies readonly UpgradeReportStatus[];
 export type UpgradePipelineStatus = UpgradeReportStatus | LifecycleStatus | 'SKIPPED_BY_MEMORY' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED'
   | 'CANDIDATE_TIMEOUT' | 'OPERATOR_SHUTDOWN' | 'REMOTE_READ_FAILED' | 'KEPT_DRAFT_REMOTE_READ_FAILED';
@@ -46,6 +49,8 @@ export interface UpgradePipelineResult {
   baseRef: string;
   status: UpgradePipelineStatus;
   worktreeFailure?: WorktreeFailure;
+  analystFailure?: AnalystFailureEvidence;
+  analystDeferReason?: string;
   engineeringDiagnostics?: EngineeringDiagnostics;
   recordedAt: string;
   durationMs?: number;
@@ -107,8 +112,10 @@ export function toUpgradeReportEntry(result: UpgradePipelineResult): UpgradeRepo
     (result.review.decision !== 'APPROVE' || !result.review.deterministicGatePassed)) return undefined;
   const { candidate, repoName, headSha, pr, attemptsUsed, probeDigest, stages, antiCheat, sonar, review, diagnosis, recordedAt } = result;
   const { idempotencyKey, packageName, currentVersion, targetVersion } = candidate;
+  const analystReason = result.analystFailure ? analystFailureReason(result.analystFailure) : result.analystDeferReason;
   return { idempotencyKey, packageName, currentVersion, targetVersion, repoName, status, headSha, attemptsUsed, durationMs: result.durationMs ?? null, tokenUsage: result.tokenUsage ?? null,
     ...(pr ? { prUrl: pr.url, prNumber: pr.number } : {}), ...(probeDigest ? { probeDigest } : {}),
+    ...(analystReason ? { analystReason } : {}),
     ...(result.engineeringDiagnostics ? { engineeringDiagnostics: decodeEngineeringDiagnostics(result.engineeringDiagnostics) } : {}),
     stageSummary: { ...(stages?.original ? { original: stages.original.classification } : {}),
       ...(stages?.raw ? { rawUpgrade: stages.raw.classification } : {}), ...(stages?.repaired ? { repairedUpgrade: stages.repaired.classification } : {}) },

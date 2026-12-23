@@ -2,6 +2,8 @@ import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFi
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defineWorkflow, toolStep } from '@future-agi/omega-core';
+import * as stageRunner from '../src/engine/stage-runner.js';
 import { checkoutFingerprint, engineerGit } from '../src/agents/engineer-audit.js';
 import { sha256 } from '../src/agents/analyst-safety.js';
 import { parseTargetRepoConfig, parseUpgradeCandidate, WIP_CAP } from '../src/contracts/schemas.js';
@@ -19,7 +21,8 @@ import { checkUpgradeMemory, recordUpgradeMemory } from '../src/workflows/upgrad
 import { runUpgradePipeline, toUpgradeReportEntry } from '../src/workflows/upgrade-pipeline.js';
 import type { UpgradePipelineInput } from '../src/workflows/upgrade-pipeline.js';
 
-import { generateShiftReport } from '../src/workflows/shift-report.js';
+import { generateShiftReport, readOvernightManifest } from '../src/workflows/shift-report.js';
+import { shiftStateStore } from '../src/workflows/shift-state.js';
 import { runShiftPass } from '../src/workflows/shift-coordinator.js';
 import { runOvernightShift } from '../src/workflows/overnight-shift.js';
 import { reviewerCitation } from './fixtures/reviewer-evidence.js';
@@ -539,6 +542,177 @@ export const value = 'fixed';`);
       await mkdir(path, { recursive: true });
       await writeFile(join(path, 'morning-report.html'), html);
     }
+  });
+
+  it('Analyst resilience: isolates a probe timeout, runs the next upgrade, and keeps quarantine across passes and restart', async () => {
+    const first = await fixture(root, 'clean', { probe: true });
+    const second = await fixture(join(root, 'other'), 'clean', { repoId: 'second' });
+    first.omegaRunner.mockReset().mockResolvedValueOnce({ content: JSON.stringify({ idempotencyKey: first.input.candidate.idempotencyKey,
+      breakingChanges: ['Preserve behavior'], affectedFiles: [], sonarRiskNotes: [], shouldDefer: false, deferReason: null }) })
+      .mockRejectedValue(new DOMException(markers[1], 'TimeoutError'));
+    let elapsed = 0;
+    let sleeps = 0;
+    const shutdown = new AbortController();
+    const runs = join(root, 'runs');
+    const options = { cwd: root, repos: [first.input.repo, second.input.repo], localOnly: true, durationMs: 300_000,
+      intervalMs: 60_000, marginMs: 0, now: () => Date.parse(date) + elapsed, monotonicNow: () => elapsed,
+      discover: async (repo: typeof first.input.repo) => repo.id === first.input.repo.id
+        ? [{ ...first.input.candidate, priorityScore: 10 }] : [second.input.candidate],
+      pipelineOptions: async (_: unknown, item: { repoKey: string }) => item.repoKey === first.input.repo.id ? first.input : second.input,
+      sleep: async (ms: number) => { elapsed += ms; if (++sleeps === 2) shutdown.abort(); } };
+    const result = await runOvernightShift({ ...options, signal: shutdown.signal });
+    expect(result.reason).toBe('SHUTDOWN');
+    const resumed = await runOvernightShift(options, result.runId);
+    expect(resumed.reason).toBe('DEADLINE');
+    expect(elapsed).toBe(300_000);
+    const manifest = await readOvernightManifest(result.runId, join(runs, result.runId, 'overnight.json'));
+    expect(manifest.passes.length).toBeGreaterThan(2);
+    const queue = await Promise.all(manifest.passes.map(async id => (await (await shiftStateStore(runs, id, [])).read())?.queue));
+    expect(queue[0]).toMatchObject([
+      { status: 'FAILED', outcome: 'ANALYST_FAILED', analystFailure: { operation: 'behavioral-probe', failureClass: 'MODEL_TIMEOUT',
+        writerLaunched: false, reservationStarted: false, retryCount: 0, safelyIsolated: true } },
+      { status: 'COMPLETED', outcome: 'CLEAN_UPGRADE' },
+    ]);
+    expect(queue.slice(1).flat()).toEqual([]);
+    expect(first.omegaRunner).toHaveBeenCalledTimes(2);
+    expect(first.installer).not.toHaveBeenCalled();
+    expect(second.installer).toHaveBeenCalledOnce();
+    const markdown = await readFile(resumed.artifacts.markdown.path, 'utf8');
+    const log = await readFile(join(runs, 'night-shift.log'), 'utf8');
+    expect(markdown).toContain('MODEL\\_TIMEOUT');
+    expect(log).toContain('failureClass=MODEL_TIMEOUT');
+    await assertNoRawState(root, markdown + log);
+  });
+
+  it('Analyst resilience: isolates invalid probe output and restores the terminal result without another model call', async () => {
+    const { input, omegaRunner, installer } = await fixture(root, 'clean', { probe: true });
+    let calls = 0;
+    const runner: OmegaPromptRunner = (...args) => ++calls === 2
+      ? Promise.resolve({ content: `${markers[1]} ${secrets[2]}` }) : omegaRunner(...args);
+    const result = await runUpgradePipeline({ ...input, publishPr: false, omegaRunner: runner });
+    expect(result).toMatchObject({ status: 'ANALYST_FAILED', analystFailure: { operation: 'behavioral-probe',
+      failureClass: 'PROBE_VALIDATION_FAILED', responseReceived: true, safelyIsolated: true } });
+    const restored = await runUpgradePipeline({ ...input, publishPr: false, omegaRunner: runner, runtime: await runtimeAt(root) });
+    expect(restored).toEqual(result);
+    expect(calls).toBe(2);
+    expect(installer).not.toHaveBeenCalled();
+    expect(await worktrees(input)).toHaveLength(1);
+    await assertNoRawState(root, restored);
+  });
+
+  it('Analyst resilience: keeps recovery when the probe writer returns no termination evidence', async () => {
+    const { input, installer } = await fixture(root, 'clean', { probe: true });
+    const stage = vi.spyOn(stageRunner, 'runStageA').mockRejectedValueOnce(new Error(markers[2]));
+    try {
+      const result = await runUpgradePipeline({ ...input, publishPr: false });
+      expect(result).toMatchObject({ status: 'RECOVERY_REQUIRED', analystFailure: { failureClass: 'PROBE_SETUP_FAILED',
+        probeExecutionStarted: true, reservationStarted: true, writerLaunched: true, terminationVerified: false, safelyIsolated: false } });
+      expect(await worktrees(input)).toHaveLength(2);
+      expect(installer).not.toHaveBeenCalled();
+      await assertNoRawState(root, result);
+    } finally { stage.mockRestore(); }
+  });
+
+  it.each(['checkout', 'dependencies', 'reservation'] as const)('Analyst resilience: %s drift blocks isolation', async kind => {
+    const { input, omegaRunner, installer } = await fixture(root, 'clean', { probe: true });
+    let path = '';
+    let calls = 0;
+    const baselineInstaller: NonNullable<UpgradePipelineInput['baselineInstaller']> = async cwd => {
+      path = cwd;
+      return input.baselineInstaller!(cwd);
+    };
+    const runner: OmegaPromptRunner = async (...args) => {
+      if (++calls === 1) return omegaRunner(...args);
+      if (kind === 'checkout') await writeFile(join(path, 'app.mjs'), '// unexplained drift');
+      if (kind === 'dependencies') await writeFile(join(path, 'node_modules', 'baseline-ready'), 'drift');
+      if (kind === 'reservation') await writeFile(join(root, 'state', 'checkpoints', 'locked-probes', '.pending-fixture'), 'uncertain');
+      return { content: markers[1]! };
+    };
+    const result = await runUpgradePipeline({ ...input, publishPr: false, omegaRunner: runner, baselineInstaller });
+    expect(result).toMatchObject({ status: 'RECOVERY_REQUIRED', analystFailure: { safelyIsolated: false,
+      failureClass: kind === 'reservation' ? 'CHECKPOINT_FAILED' : 'PROBE_VALIDATION_FAILED' } });
+    expect(await worktrees(input)).toHaveLength(2);
+    expect(installer).not.toHaveBeenCalled();
+  });
+
+  it('Analyst resilience: does not retry a transient reply after the persisted candidate deadline', async () => {
+    const { input, omegaRunner } = await fixture(root, 'clean', { probe: true });
+    let tick = Date.parse(date);
+    let calls = 0;
+    const runner: OmegaPromptRunner = async (...args) => {
+      if (++calls === 1) return omegaRunner(...args);
+      tick += 5000;
+      throw Object.assign(new Error(markers[1]), { status: 503 });
+    };
+    const options = { ...input, publishPr: false, omegaRunner: runner, candidateBudgetMs: 5000, candidateClock: () => tick };
+    const result = await runUpgradePipeline(options);
+    expect(result).toMatchObject({ status: 'CANDIDATE_TIMEOUT', analystFailure: { failureClass: 'EXECUTION_CANCELLED', retryCount: 0, safelyIsolated: true } });
+    expect(await runUpgradePipeline({ ...options, candidateBudgetMs: 9000 })).toEqual(result);
+    expect(calls).toBe(2);
+  });
+
+  it('Analyst resilience: bounds transport retries and opens the breaker before admitting a second candidate', async () => {
+    const first = await fixture(root, 'clean');
+    const next = { ...first.input.candidate, packageName: 'widget-next', priorityScore: 0, idempotencyKey: upgradeKey('fixture', 'widget-next', '2.0.0') };
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(markers[2], { status: 503 }));
+    vi.stubGlobal('fetch', fetch);
+    let elapsed = 0;
+    const { omegaRunner: _, ...pipeline } = first.input;
+    try {
+      const result = await runOvernightShift({ cwd: root, repos: [first.input.repo], localOnly: true, durationMs: 300_000,
+        intervalMs: 60_000, marginMs: 0, monotonicNow: () => elapsed, sleep: async ms => { elapsed += ms; },
+        discover: async () => [{ ...first.input.candidate, priorityScore: 10 }, next], pipelineOptions: async () => pipeline });
+      expect(result.reason).toBe('CIRCUIT_BREAKER');
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(first.installer).not.toHaveBeenCalled();
+      const json = await readFile(result.artifacts.json.path, 'utf8');
+      expect(JSON.parse(json)).toMatchObject({ runStatus: 'FAILED', candidates: [
+        { status: 'FAILED', analystFailure: { failureClass: 'PROVIDER_UNAVAILABLE', attempt: 2, retryCount: 1, responseReceived: true } },
+        { status: 'PENDING' },
+      ] });
+      await assertNoRawState(root, json);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('Analyst resilience: never replays a legacy failed Omega tool or checkpoint', async () => {
+    const { input, omegaRunner, installer } = await fixture(root, 'clean');
+    const legacy = vi.fn(async () => { throw new Error('Synthetic legacy failure'); });
+    const baselineInstaller: NonNullable<UpgradePipelineInput['baselineInstaller']> = async cwd => {
+      const workflow = defineWorkflow({ id: 'nightshift-migration-analyst', name: 'NightShift MigrationAnalyst', steps: [
+        toolStep('impact-analysis', { name: 'nightshift_analyze', description: 'Legacy Analyst step', inputSchema: { type: 'object' }, execute: legacy }),
+      ] });
+      const threadId = `nightshift-analyst-${sha256(JSON.stringify([input.candidate, parseTargetRepoConfig(input.repo, 'repo'), input.baseRef, await realpath(cwd)]))}`;
+      const run = await input.runtime.app.runWorkflow(workflow, { baselineCommit: input.baseRef }, { checkpointer: input.runtime.checkpointer, threadId });
+      expect(run.status).toBe('failed');
+      return input.baselineInstaller!(cwd);
+    };
+    const options = { ...input, publishPr: false, baselineInstaller };
+    for (const runtime of [input.runtime, await runtimeAt(root)]) {
+      expect(await runUpgradePipeline({ ...options, runtime })).toMatchObject({ status: 'RECOVERY_REQUIRED',
+        analystFailure: { failureClass: 'CHECKPOINT_FAILED', safelyIsolated: false } });
+    }
+    expect(legacy).toHaveBeenCalledOnce();
+    expect(omegaRunner).not.toHaveBeenCalled();
+    expect(installer).not.toHaveBeenCalled();
+  });
+
+  it('Analyst resilience: preserves the validated defer explanation in state, terminal events, and all report formats', async () => {
+    const { input } = await fixture(root, 'defer');
+    const summary = 'Required behavior is not covered by the pinned baseline.';
+    const runner: OmegaPromptRunner = async () => ({ content: JSON.stringify({ idempotencyKey: input.candidate.idempotencyKey,
+      breakingChanges: [], affectedFiles: [], sonarRiskNotes: [], shouldDefer: true, deferReason: `${summary} ${secrets[1]}` }) });
+    const events = vi.fn(async () => {});
+    const result = await runShiftPass({ cwd: root, repos: [input.repo], localOnly: true, discover: async () => [input.candidate],
+      event: events, pipelineOptions: async () => ({ ...input, omegaRunner: runner }) });
+    expect(result.state.queue[0]).toMatchObject({ status: 'COMPLETED', outcome: 'DEFERRED', analystDeferReason: expect.stringContaining(summary) });
+    const artifacts = await generateShiftReport({ runsRoot: join(root, 'runs'), runId: result.runId, outside: [input.repo.localPath] });
+    for (const item of [artifacts.markdown, artifacts.html, artifacts.json]) {
+      const text = await readFile(item.path, 'utf8');
+      expect(text).toContain(summary);
+      expect(text).not.toContain(secrets[1]);
+    }
+    expect(events).toHaveBeenCalledWith('DEFERRED', expect.objectContaining({ reason: expect.stringContaining(summary) }));
+    await assertNoRawState(root, events.mock.calls);
   });
 
   it('carries a capacity-limited pipeline across overnight passes without reengineering', async () => {

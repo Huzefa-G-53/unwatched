@@ -8,6 +8,7 @@ import { createOmega, runAgent } from '@future-agi/omega-sdk';
 import type { AppConfig } from '../config/loader.js';
 import { requireSafeTls } from '../config/tls-policy.js';
 import { httpUrl } from '../contracts/validation.js';
+import { analystModelObservation, observeAnalystFetch, runObservedAnalystModel } from './analyst-model-observation.js';
 import { AtomicOmegaToolJournal } from './omega-tool-journal.js';
 import { CheckedOmegaRunStore } from './omega-checkpoints.js';
 import { checkStoreFiles, stateDirectory } from './state-files.js';
@@ -21,7 +22,7 @@ const LIVE_PROMPT = 'Reply with exactly: OK';
 
 const noRedirectFetch: typeof fetch = async (input, init) => {
   requireSafeTls();
-  return fetch(input, { ...init, redirect: 'error' });
+  return observeAnalystFetch(() => fetch(input, { ...init, redirect: 'error' }));
 };
 
 async function ensureWritable(directory: string): Promise<void> {
@@ -38,7 +39,7 @@ function configureProvider({ nightshiftLlmBaseUrl, nightshiftLlmModel, nightshif
   });
 }
 
-const runtimeDetails = new WeakMap<object, { checkpointFile: string; apiKey: string | undefined }>();
+const runtimeDetails = new WeakMap<object, { checkpointFile: string; apiKey: string | undefined; journal: AtomicOmegaToolJournal }>();
 
 export async function createOmegaRuntime(config: OmegaConfig) {
   try {
@@ -57,9 +58,10 @@ export async function createOmegaRuntime(config: OmegaConfig) {
     await store.check();
     const checkpointer = createWorkflowCheckpointer({ store, durability: 'sync' });
     const provider = configureProvider(config);
+    const journal = new AtomicOmegaToolJournal(journalFile, config.nightshiftLlmApiKey);
     const app = createOmega({ memory, providers: provider ? [provider] : [], askAgents: false,
-      journal: { store: new AtomicOmegaToolJournal(journalFile, config.nightshiftLlmApiKey), runId: 'nightshift-workflows' } });
-    runtimeDetails.set(checkpointer, { checkpointFile, apiKey: config.nightshiftLlmApiKey });
+      journal: { store: journal, runId: 'nightshift-workflows' } });
+    runtimeDetails.set(checkpointer, { checkpointFile, apiKey: config.nightshiftLlmApiKey, journal });
     return { app, provider, memory, checkpointer };
   } catch {
     throw new Error('Could not initialize Omega runtime or write its state directories');
@@ -70,6 +72,10 @@ export type OmegaRuntime = Awaited<ReturnType<typeof createOmegaRuntime>>;
 
 export function getOmegaCheckpointFile(runtime: OmegaRuntime): string | undefined {
   return runtimeDetails.get(runtime.checkpointer)?.checkpointFile;
+}
+
+export function getOmegaToolJournal(runtime: OmegaRuntime): AtomicOmegaToolJournal | undefined {
+  return runtimeDetails.get(runtime.checkpointer)?.journal;
 }
 
 export function redactOmegaCredential(runtime: OmegaRuntime, text: string): string {
@@ -118,16 +124,22 @@ export async function runOmegaPrompt(options: OmegaPromptOptions): Promise<strin
   budget?.checkpoint();
   const signal = combineSignals(options.signal, budget?.signal);
   const { provider } = runtime;
-  if (!provider) throw new Error('OpenAI-compatible LLM endpoint is not configured');
+  const observation = name === 'MigrationAnalyst' ? analystModelObservation.getStore() : undefined;
+  if (!provider) {
+    if (observation) observation.failure = { failureClass: 'PROVIDER_NOT_CONFIGURED', responseReceived: false };
+    throw new Error('OpenAI-compatible LLM endpoint is not configured');
+  }
   const work = () => runner({ name, instructions, model: provider.id, memory: false }, prompt, {
     providers: [provider], askAgents: false,
+    // Analyst retries are counted and gated inside the checkpointed tool, not by Omega's default retry loop.
+    ...(observation ? { modelRetry: false } : {}),
     ...(maxTurns === undefined ? {} : { maxTurns, maxModelCalls: maxTurns, onTurnLimit: 'error' }),
     ...(signal ? { run: { signal } } : {}),
   });
   let result: Awaited<ReturnType<OmegaPromptRunner>>;
   try {
     // The agent has no tools, delegation, or memory. Ignore late provider replies and usage.
-    result = signal ? await boundedRead(signal, work) : await work();
+    result = observation ? await runObservedAnalystModel(work, signal, observation) : signal ? await boundedRead(signal, work) : await work();
     budget?.checkpoint();
   } catch {
     throw new Error(signal?.aborted ? 'Omega prompt timed out or was cancelled' : 'Omega prompt failed');

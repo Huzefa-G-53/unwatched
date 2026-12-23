@@ -90,7 +90,7 @@ export function htmlReport({ report, groups, behaviorRows, queueOnly, anchors }:
       `${h(final?.suite ?? unavailable)} / ${h(final?.probe ?? unavailable)}<br>${h(proof.cleanInstall)} · ${h(entry.attemptsUsed)} repair ${entry.attemptsUsed === 1 ? 'attempt' : 'attempts'}`];
   });
   const attention = [...groups.attention, ...groups.deferred].map(entry => [link(entry),
-    `<span class="badge warn">${h(entryStatus(entry))}</span> ${pr(entry)}${entry.diagnosis ? `<br>${h(entry.diagnosis)}` : ''}`, h(nextAction(entry))]);
+    `<span class="badge warn">${h(entryStatus(entry))}</span> ${pr(entry)}${entry.analystReason ? `<br>${h(entry.analystReason)}` : ''}${entry.diagnosis ? `<br>${h(entry.diagnosis)}` : ''}`, h(nextAction(entry))]);
   attention.push(...queueOnly.map(row => [`<code>${h(`${row.repoName} / ${row.packageName}: ${row.currentVersion} → ${row.targetVersion}`)}</code>`,
     `${h(row.outcome ?? row.status)}${row.reason ? `<br>${h(row.reason)}` : ''}`, h(queueAction(row))]));
   const sonar = [...anchors.keys()].filter(entry => entry.sonarComparison || !['NONE', 'UNRECORDED'].includes(entry.sonarGate.status)).map(entry => [

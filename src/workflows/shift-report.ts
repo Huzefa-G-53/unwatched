@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, readdir, unlink } from 'node:fs/promises';
 import { object } from '../agents/analyst-safety.js';
 import { canonicalTimestamp } from './upgrade-memory.js';
+import { analystFailureReason } from '../contracts/analyst-diagnostics.js';
 import { worktreeFailureMessages } from '../engine/worktree-manager.js';
 import { assertShiftRunId, recoveryCandidate } from './shift-state.js';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -46,12 +47,12 @@ function reportInput(state: ShiftRunState, journal: readonly ShiftTimelineEvent[
   const skippedByMemory = state.queue.filter(item => item.outcome === 'SKIPPED_BY_MEMORY').length;
   const skippedWip = state.queue.filter(item => item.status === 'SKIPPED_WIP').length;
   const attempted = state.queue.filter(item => item.status !== 'PENDING' && item.outcome !== 'SKIPPED_BY_MEMORY' && item.status !== 'SKIPPED_WIP');
-  const candidates: CandidateRecord[] = state.queue.map(({ candidate, repoKey, pipelineRunId, status, outcome, failureReason, worktreeFailure, report, tokenUsage }) => {
+  const candidates: CandidateRecord[] = state.queue.map(({ candidate, repoKey, pipelineRunId, status, outcome, failureReason, worktreeFailure, analystFailure, analystDeferReason, report, tokenUsage }) => {
     const reason = worktreeFailure ? `${worktreeFailure}: ${worktreeFailureMessages[worktreeFailure]}`
-      : failureReason ?? (status === 'FAILED' ? quarantineReason(outcome) : undefined);
+      : analystFailure ? analystFailureReason(analystFailure) : analystDeferReason ?? failureReason ?? (status === 'FAILED' ? quarantineReason(outcome) : undefined);
     return { idempotencyKey: candidate.idempotencyKey, packageName: candidate.packageName, currentVersion: candidate.currentVersion,
       targetVersion: candidate.targetVersion, repoName: report?.repoName ?? repoKey, runId: pipelineRunId, status,
-      ...(outcome ? { outcome } : {}), ...(reason ? { reason } : {}), tokenUsage: tokenUsage ?? report?.tokenUsage ?? null };
+      ...(outcome ? { outcome } : {}), ...(reason ? { reason } : {}), ...(analystFailure ? { analystFailure } : {}), tokenUsage: tokenUsage ?? report?.tokenUsage ?? null };
   });
   const tokenUsage = uniqueTokenUsage(candidates);
   return { shiftId: state.runId, startedAt: state.startedAt, endedAt, durationMs: Date.parse(endedAt) - Date.parse(state.startedAt),
@@ -63,7 +64,8 @@ function reportInput(state: ShiftRunState, journal: readonly ShiftTimelineEvent[
       if (!item.report) return [];
       const { prUrl, evidence, reviewDecision, reviewConfidence, blockerCount, ...summary } = item.report;
       const entry = toUpgradeReportEntry({ ...summary, candidate: item.candidate, baseRef: item.pinnedBaseRef,
-        runId: item.pipelineRunId, ...(prUrl && item.pullNumber ? { pr: { url: prUrl, number: item.pullNumber } } : {}),
+        runId: item.pipelineRunId, ...(item.analystFailure ? { analystFailure: item.analystFailure } : {}),
+        ...(item.analystDeferReason ? { analystDeferReason: item.analystDeferReason } : {}), ...(prUrl && item.pullNumber ? { pr: { url: prUrl, number: item.pullNumber } } : {}),
         ...(evidence?.sonar ? { sonar: evidence.sonar } : {}), ...(evidence?.probeDigest ? { probeDigest: evidence.probeDigest } : {}) });
       if (!entry) return [];
       if (reviewDecision) {

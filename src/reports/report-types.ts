@@ -1,11 +1,12 @@
 import type { MigrationPlan, ReviewVerdict, SONAR_GATE_STATUSES, StageExperimentResult, UpgradeCandidate } from '../contracts/schemas.js';
+import type { AnalystFailureEvidence } from '../contracts/analyst-diagnostics.js';
 import type { AntiCheatReport } from '../engine/anti-cheat.js';
 
 import type { TokenUsage } from '../integrations/omega-runtime.js';
 
 export type UpgradeReportStatus = 'PROMOTED_READY' | 'KEPT_DRAFT_SONAR_FAILED' | 'KEPT_DRAFT_SONAR_TIMEOUT'
   | 'KEPT_DRAFT_REVIEW_REJECTED' | 'CLEAN_UPGRADE' | 'REPAIRED' | 'DEFERRED' | 'REPAIR_FAILED'
-  | 'INSTALL_FAIL' | 'CHEAT_ABORT' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED' | 'RECOVERY_REQUIRED'
+  | 'INSTALL_FAIL' | 'CHEAT_ABORT' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED' | 'ANALYST_FAILED' | 'RECOVERY_REQUIRED'
   | 'LIFECYCLE_FAILED' | 'PROMOTION_STATE_UNCERTAIN' | 'INVALID_HANDOFF' | 'KEPT_DRAFT_HEAD_DRIFT'
   | 'DEFERRED_UNEXPLAINED_OUTPUT' | 'REPAIR_SETUP_ISOLATED' | 'CANDIDATE_TIMEOUT' | 'REVIEW_TIMEOUT' | 'REMOTE_READ_FAILED' | 'KEPT_DRAFT_REMOTE_READ_FAILED';
 
@@ -39,6 +40,7 @@ export interface CandidateRecord extends Pick<UpgradeCandidate, 'idempotencyKey'
   status: 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED' | 'SKIPPED_WIP';
   outcome?: string;
   reason?: string;
+  analystFailure?: AnalystFailureEvidence;
   tokenUsage?: TokenUsage | null;
 }
 
@@ -62,6 +64,7 @@ export interface UpgradeReportEntry extends Pick<UpgradeCandidate, 'idempotencyK
   stageSummary: StageSummary;
   pipelineRunId?: string;
   behavioralEvidence?: BehavioralEvidence;
+  analystReason?: string;
   engineeringDiagnostics?: import('../engine/verification-diagnostics.js').EngineeringDiagnostics;
   reviewerInvoked?: boolean;
   recoveredAttempts?: readonly number[];
