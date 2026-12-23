@@ -101,7 +101,7 @@ export interface EngineerHandoff {
   fingerprint: string;
   tree?: string;
 }
-const statuses = ['CLEAN_UPGRADE', 'REPAIRED', 'INSTALL_FAIL', 'REPAIR_FAILED', 'CHEAT_ABORT', 'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED'] as const;
+const statuses = ['CLEAN_UPGRADE', 'REPAIRED', 'INSTALL_FAIL', 'REPAIR_FAILED', 'CHEAT_ABORT', 'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED', 'REPAIR_QUARANTINED'] as const;
 export function terminalEngineering(status: EngineeringResult['status']) { return statuses.some(value => value === status); }
 export function engineeredSuccess(result: EngineeringResult) { return result.status === 'CLEAN_UPGRADE' || result.status === 'REPAIRED'; }
 
@@ -122,6 +122,12 @@ export function restoreEngineer(data: Record<string, unknown>, maxRetries: numbe
       repair.transportAttempts < 1 || repair.boundary !== 'repair-transport' || !repair.exitCode || engineering.antiCheatReport?.passed !== true ||
       engineering.failureReason !== 'EXECUTION_SETUP' || data.tree !== undefined ||
       !(engineering.unchangedSetupDependencies === 'absent' || digest(engineering.unchangedSetupDependencies))) throw new UpgradeRecoveryRequired();
+  }
+  if (status === 'REPAIR_QUARANTINED') {
+    const repair = diagnostics?.repairs?.[0];
+    if (attempts < 1 || !repair || repair.transport !== 'permission-denied' || repair.kind !== 'exit' ||
+      repair.transportAttempts < 1 || repair.boundary !== 'repair-transport' || !repair.exitCode ||
+      engineering.failureReason !== 'EXECUTION_SETUP' || data.tree !== undefined) throw new UpgradeRecoveryRequired();
   }
   if (engineeredSuccess(engineering) && (!isCommit(data.tree) || engineering.antiCheatReport?.passed !== true)) throw new UpgradeRecoveryRequired();
   return { engineering, fingerprint: data.fingerprint, ...(isCommit(data.tree) ? { tree: data.tree } : {}) };

@@ -23,7 +23,7 @@ import { shiftEvents } from '../runs/shift-logger.js';
 
 const statuses = ['CLEAN_UPGRADE', 'INSTALL_FAIL', 'REPAIRED', 'REPAIR_FAILED', 'SONAR_REPAIRED', 'SONAR_REPAIR_FAILED',
   'CHEAT_ABORT', 'INVALID_INPUT', 'SETUP_FAILED', 'CHECKPOINT_FAILED', 'RECOVERY_REQUIRED', 'CONTINUE',
-  'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED'] as const;
+  'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED', 'REPAIR_QUARANTINED'] as const;
 const codes = ['PROBE_HASH_MISMATCH', 'PROBE_PATH_MODIFIED', 'TEST_SUPPRESSION_ADDED', 'LINT_OR_TYPE_SUPPRESSION_ADDED',
   'SONAR_SUPPRESSION_ADDED', 'TEST_COUNT_REDUCED', 'TARGET_DEPENDENCY_REVERTED', 'FORBIDDEN_PATH_MODIFIED'] as const;
 const reasons = ['BUDGET_EXHAUSTED', 'RAW_AUDIT_FAILED', 'EXECUTION_SETUP', 'WORKTREE_SETUP', 'CHECKPOINT_UNAVAILABLE',
@@ -59,6 +59,10 @@ function decode(raw: unknown): EngineerObservation {
   const dependencies = data.unchangedSetupDependencies;
   if (status === 'REPAIR_SETUP_ISOLATED' && (!(typeof dependencies === 'string' && /^(?:[a-f0-9]{64}|absent)$/.test(dependencies)) ||
     repairDiagnostics?.transport !== 'permission-denied' || repairDiagnostics.kind !== 'exit' || !data.invoked || data.antiCheatPassed !== true)) {
+    throw new EngineerCheckpointError(true);
+  }
+  if (status === 'REPAIR_QUARANTINED' && (repairDiagnostics?.transport !== 'permission-denied' ||
+    repairDiagnostics.kind !== 'exit' || !data.invoked)) {
     throw new EngineerCheckpointError(true);
   }
   return { status, durationMs: data.durationMs, invoked: data.invoked, stage, lockfile,
@@ -128,7 +132,7 @@ async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
     input.baseline.testCommand, input.baseline.probeCommandArgs, input.baseline.normalizedOutput, input.maxRetries,
     input.sonarServerName ?? 'sonarqube', ...(input.bindTerminalCheckout ? ['bind-terminal-checkout'] : [])]));
   const fullBinding = (status: EngineerObservation['status']) => input.bindTerminalCheckout === true &&
-    ['CLEAN_UPGRADE', 'REPAIRED', 'INSTALL_FAIL', 'REPAIR_FAILED', 'CHEAT_ABORT', 'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED'].includes(status);
+    ['CLEAN_UPGRADE', 'REPAIRED', 'INSTALL_FAIL', 'REPAIR_FAILED', 'CHEAT_ABORT', 'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED', 'REPAIR_QUARANTINED'].includes(status);
   const thread = (phase: EngineerPhase, attempt: number) => `nightshift-engineer-${id}-${phase}-${attempt}`;
   const completed = async (phase: EngineerPhase, attempt: number, binding = '', physical = thread(phase, attempt), incomplete = false) => {
     const head = await app.getWorkflowState(physical, { checkpointer });

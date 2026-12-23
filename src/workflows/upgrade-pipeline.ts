@@ -419,7 +419,7 @@ async function diagnose(ctx: Context, input: MigrationEngineeringInput, handoff:
   return result;
 }
 
-const completedStatuses = [...memoryStatuses, 'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'CANDIDATE_TIMEOUT', 'REVIEW_TIMEOUT', 'REMOTE_READ_FAILED', 'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED', 'ANALYST_FAILED'] as const;
+const completedStatuses = [...memoryStatuses, 'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'CANDIDATE_TIMEOUT', 'REVIEW_TIMEOUT', 'REMOTE_READ_FAILED', 'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED', 'REPAIR_QUARANTINED', 'ANALYST_FAILED'] as const;
 
 async function finish(ctx: Context, saved: Record<string, unknown>): Promise<UpgradePipelineResult> {
   const result = object(saved.result);
@@ -449,7 +449,7 @@ async function finish(ctx: Context, saved: Record<string, unknown>): Promise<Upg
     ...(restored.diagnosis ? { rootCauseCategory: restored.diagnosis.rootCauseCategory, conciseReason: restored.diagnosis.rootCauseCategory } : {}) });
   const localReviewRejected = ctx.input.publishPr === false && (status === 'CLEAN_UPGRADE' || status === 'REPAIRED') && restored.review &&
     (restored.review.decision !== 'APPROVE' || !restored.review.deterministicGatePassed);
-  if (!ctx.input.keepWorktreeOnExit && status !== 'KEPT_DRAFT_HEAD_DRIFT' && !localReviewRejected) {
+  if (!ctx.input.keepWorktreeOnExit && status !== 'KEPT_DRAFT_HEAD_DRIFT' && status !== 'REPAIR_QUARANTINED' && !localReviewRejected) {
     await removePinnedWorktree(ctx.pinned, head, async path => {
       await authorizeWorktree(path, ctx.pinned.repo, ctx.pinned.baseRef, head);
       if (isAnalystFailure) return verifiedAnalystCheckout(ctx, path, String(saved.branch), expected);

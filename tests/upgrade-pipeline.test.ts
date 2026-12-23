@@ -311,6 +311,35 @@ describe('offline single-upgrade pipeline', { timeout: 120_000 }, () => {
     await assertNoRawState(root, report);
   });
 
+  it('quarantines a confirmed-stopped permission denial with an allowed-file edit and continues the shift', async () => {
+    const first = await fixture(root, 'repair');
+    const second = await fixture(join(root, 'next'), 'clean', { repoId: 'healthy' });
+    let mutatedWorktree = '';
+    first.tirionExecutor.mockImplementation(async (_command, _args, { cwd }) => {
+      mutatedWorktree = cwd;
+      await writeFile(join(cwd, 'app.mjs'), '// partial edit before permission denied\n');
+      return permissionDenied(true);
+    });
+    const runId = 'd9dec036-373e-401b-ae0f-a93d21080f6b';
+    const runsRoot = join(root, 'runs');
+    const candidate = { ...first.input.candidate, priorityScore: 100 };
+    const shift = await runShiftPass({ cwd: root, runsRoot, localOnly: true, maxRetries: 1, repos: [first.input.repo, second.input.repo],
+      discover: async repo => [repo.id === 'fixture' ? candidate : second.input.candidate],
+      pipelineOptions: async (_state, item) => item.repoKey === 'fixture' ? first.input : second.input,
+    }, runId);
+    expect(shift.state).toMatchObject({ status: 'COMPLETED', queue: [
+      { status: 'FAILED', outcome: 'REPAIR_QUARANTINED' }, { status: 'COMPLETED', outcome: 'CLEAN_UPGRADE' },
+    ] });
+    expect(first.tirionExecutor).toHaveBeenCalledOnce();
+    expect(first.gitOps.push).not.toHaveBeenCalled();
+    expect(second.installer).toHaveBeenCalledOnce();
+    expect(await readFile(join(mutatedWorktree, 'app.mjs'), 'utf8')).toContain('partial edit before permission denied');
+    expect(await worktrees(first.input)).toHaveLength(2);
+    const artifacts = await generateShiftReport({ runsRoot, runId, outside: [], offlineTestEvidence: true });
+    const report = JSON.parse(await readFile(artifacts.json.path, 'utf8'));
+    expect(report.upgrades).toContainEqual(expect.objectContaining({ status: 'REPAIR_QUARANTINED' }));
+  });
+
   it.each(['unconfirmed-writer', 'metadata-content', 'dependency-drift'] as const)('requires recovery after permission denial with %s', async kind => {
     const { input, tirionExecutor, gitOps } = await fixture(root, 'repair');
     tirionExecutor.mockImplementation(async (_command, _args, { cwd }) => {

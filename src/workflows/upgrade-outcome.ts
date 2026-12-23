@@ -21,6 +21,7 @@ const quarantineReasons = new Map<string, string>([
   ['REMOTE_READ_FAILED', 'Remote verification could not be read; no unconfirmed mutation was found.'],
   ['KEPT_DRAFT_REMOTE_READ_FAILED', 'The existing draft was retained because remote verification could not be read.'],
   ['REPAIR_SETUP_ISOLATED', 'Tirion denied permission before a verified repair. Review the headless permission policy before trying another run.'],
+  ['REPAIR_QUARANTINED', 'Tirion stopped with permission denied after modifying this candidate worktree. The worktree was preserved and this candidate was quarantined so the shift could continue.'],
   ['BASELINE_PREPARATION_FAILED', 'Baseline dependency preparation failed before analysis.'],
   ['LIFECYCLE_FAILED', 'The pull request lifecycle did not complete.'],
   ['PROMOTION_STATE_UNCERTAIN', 'The remote promotion could not be confirmed.'],
@@ -35,7 +36,7 @@ export function quarantineReason(status: unknown): string | undefined {
 export const reportStatuses = ['PROMOTED_READY', 'KEPT_DRAFT_SONAR_FAILED', 'KEPT_DRAFT_SONAR_TIMEOUT',
   'KEPT_DRAFT_REVIEW_REJECTED', 'CLEAN_UPGRADE', 'REPAIRED', 'DEFERRED', 'REPAIR_FAILED', 'INSTALL_FAIL', 'CHEAT_ABORT',
   'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'ANALYST_FAILED', 'RECOVERY_REQUIRED', 'LIFECYCLE_FAILED', 'PROMOTION_STATE_UNCERTAIN',
-  'INVALID_HANDOFF', 'KEPT_DRAFT_HEAD_DRIFT', 'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED', 'CANDIDATE_TIMEOUT', 'REVIEW_TIMEOUT', 'REMOTE_READ_FAILED', 'KEPT_DRAFT_REMOTE_READ_FAILED'] as const satisfies readonly UpgradeReportStatus[];
+  'INVALID_HANDOFF', 'KEPT_DRAFT_HEAD_DRIFT', 'DEFERRED_UNEXPLAINED_OUTPUT', 'REPAIR_SETUP_ISOLATED', 'REPAIR_QUARANTINED', 'CANDIDATE_TIMEOUT', 'REVIEW_TIMEOUT', 'REMOTE_READ_FAILED', 'KEPT_DRAFT_REMOTE_READ_FAILED'] as const satisfies readonly UpgradeReportStatus[];
 export type UpgradePipelineStatus = UpgradeReportStatus | LifecycleStatus | 'SKIPPED_BY_MEMORY' | 'BASELINE_FAIL' | 'BASELINE_PREPARATION_FAILED'
   | 'CANDIDATE_TIMEOUT' | 'OPERATOR_SHUTDOWN' | 'REMOTE_READ_FAILED' | 'KEPT_DRAFT_REMOTE_READ_FAILED';
 export interface UpgradePipelineResult {

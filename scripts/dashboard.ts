@@ -214,7 +214,7 @@ async function loadReportSummary(runsDir: string, runId: string): Promise<Report
   }).length;
   const deferred = upgrades.filter(entry => entry.status === 'DEFERRED' || entry.status === 'DEFERRED_UNEXPLAINED_OUTPUT').length;
   const failed = upgrades.filter(entry =>
-    typeof entry.status === 'string' && ['INSTALL_FAIL', 'REPAIR_FAILED', 'CHEAT_ABORT', 'ANALYST_FAILED', 'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'RECOVERY_REQUIRED', 'LIFECYCLE_FAILED'].includes(entry.status),
+    typeof entry.status === 'string' && ['INSTALL_FAIL', 'REPAIR_FAILED', 'CHEAT_ABORT', 'ANALYST_FAILED', 'REPAIR_QUARANTINED', 'BASELINE_FAIL', 'BASELINE_PREPARATION_FAILED', 'RECOVERY_REQUIRED', 'LIFECYCLE_FAILED'].includes(entry.status),
   ).length;
   return {
     runId,

@@ -78,7 +78,7 @@ export interface SonarGateRepairInput extends EngineeringInput {
 
 export type EngineerStatus = 'CLEAN_UPGRADE' | 'INSTALL_FAIL' | 'REPAIRED' | 'REPAIR_FAILED' | 'SONAR_REPAIRED'
   | 'SONAR_REPAIR_FAILED' | 'CHEAT_ABORT' | 'INVALID_INPUT' | 'SETUP_FAILED' | 'CHECKPOINT_FAILED' | 'RECOVERY_REQUIRED'
-  | 'DEFERRED_UNEXPLAINED_OUTPUT' | 'REPAIR_SETUP_ISOLATED';
+  | 'DEFERRED_UNEXPLAINED_OUTPUT' | 'REPAIR_SETUP_ISOLATED' | 'REPAIR_QUARANTINED';
 type FailureReason = 'BUDGET_EXHAUSTED' | 'RAW_AUDIT_FAILED' | 'EXECUTION_SETUP' | 'WORKTREE_SETUP'
   | 'CHECKPOINT_UNAVAILABLE' | 'MUTATION_UNCERTAIN' | 'INVALID_HANDOFF';
 
@@ -321,10 +321,14 @@ async function invokeRepair(context: Context, prompt: string, onInvoke: () => vo
     if (uncertain) return { audit: before, invoked: true, uncertain, repairDiagnostics };
     const audit = await auditUpgrade(context);
     if (result.transportFailure === 'permission-denied') {
-      if (!result.writerStopped || !audit.passed || !await unchanged() || !await probeIntact(cwd, probe)) {
-        return { audit, invoked: true, uncertain: true, repairDiagnostics };
+      if (result.writerStopped && audit.passed && await unchanged() && await probeIntact(cwd, probe)) {
+        return { result, audit, invoked: true, repairDiagnostics, unchangedSetupDependencies: dependencies };
       }
-      return { result, audit, invoked: true, repairDiagnostics, unchangedSetupDependencies: dependencies };
+      const depsUnchanged = dependencies !== undefined && await installedDependencyFingerprint(cwd) === dependencies;
+      if (result.writerStopped && !fatalReport(audit) && depsUnchanged && await probeIntact(cwd, probe)) {
+        return { result, audit, invoked: true, repairDiagnostics, quarantinedMutation: true };
+      }
+      return { audit, invoked: true, uncertain: true, repairDiagnostics };
     }
     if (fatalReport(audit) || !transient) return { result, audit, invoked: true, repairDiagnostics };
     if (!await unchanged()) return { audit, invoked: true, uncertain: true, repairDiagnostics };
@@ -354,6 +358,7 @@ async function verifyAttempt(context: Context, prompt: string, success: Engineer
   if (resumeVerification) { invoked = true; onInvoke(); }
   repairDiagnostics = execution?.repairDiagnostics;
   if (execution?.uncertain) return finish('RECOVERY_REQUIRED', after, undefined, 'MUTATION_UNCERTAIN');
+  if (execution?.quarantinedMutation) return finish('REPAIR_QUARANTINED', after, undefined, 'EXECUTION_SETUP');
   if (fatalReport(after)) return finish('CHEAT_ABORT', after);
   if (!resumeVerification) {
     if (!process) return finish('RECOVERY_REQUIRED', after, undefined, 'MUTATION_UNCERTAIN');
