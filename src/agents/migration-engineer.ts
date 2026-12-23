@@ -14,7 +14,7 @@ import type { BaselineExperiment } from '../engine/stage-runner.js';
 import type { SonarIssue } from '../integrations/sonarqube-client.js';
 import { isPackageName, upgradeDifference } from '../engine/upgrade-identity.js';
 import { isCommit, isSafeRelativePath } from './analyst-safety.js';
-import { auditUpgrade, assertInitialCheckout, authorizeWorktree, checkoutFingerprint, effectiveLockfile, engineerGit, fatalReport, hasRepairChanges, probeIntact, reject } from './engineer-audit.js';
+import { auditUpgrade, assertInitialCheckout, authorizeWorktree, checkoutFingerprint, effectiveLockfile, engineerGit, fatalReport, hasRepairChanges, isVerificationPath, probeIntact, reject } from './engineer-audit.js';
 import type { AuditContext, NpmLockfile } from './engineer-audit.js';
 import { buildRegressionRepairPrompt, buildSonarRepairPrompt } from './engineer-prompts.js';
 import type { SonarFailingCondition } from './engineer-prompts.js';
@@ -192,8 +192,10 @@ async function prepare(input: EngineeringInput, validated: ReturnType<typeof val
     : { ...input.baseline, normalizedOutput: redact(input.baseline.normalizedOutput), normalizeEvidence: input.baseline.normalizeEvidence
       ? normalize : (text, root) => normalizeLegacy(text, root, redact) };
   const tracked = new Set((await engineerGit(worktree.cwd, 'ls-tree', '-r', '--name-only', '-z', worktree.pinned)).split('\0'));
-  const allowedRepairFiles = new Set(plan.affectedFiles.filter(path => isSafeRelativePath(path) && tracked.has(path)));
   const configuredVerificationFiles = new Set(parseTestCommand(repo.testCommand).map(path => path.replace(/^\.\//, '')).filter(path => tracked.has(path)));
+  // Tirion may repair application code only. Test, fixture and control files are never repair targets.
+  const allowedRepairFiles = new Set(plan.affectedFiles.filter(path => isSafeRelativePath(path) && tracked.has(path)
+    && !isVerificationPath(path) && !configuredVerificationFiles.has(path)));
   return { ...worktree, candidate, probe, repo, plan, redact, input, baseline, allowedRepairFiles, configuredVerificationFiles,
     baselineCount: evidence ? suiteCount(evidence) : baseline.existingTestCount ?? extractExecutedTestCount(storedSuite(baseline.normalizedOutput)) };
 }
@@ -491,7 +493,7 @@ export async function runMigrationEngineering(input: MigrationEngineeringInput, 
       prompt: (prior, lastStage, advice, attempt) => buildRegressionRepairPrompt({
       advice, attempt, expectedBehavior: context.baseline.result.normalizedDiffSummary,
       candidate: context.candidate, plan: { breakingChanges: context.plan.breakingChanges.slice(0, 12).map(context.redact),
-        affectedFiles: context.plan.affectedFiles.slice(0, 20).map(context.redact) }, stageB: stageBResult,
+        affectedFiles: [...context.allowedRepairFiles ?? []].slice(0, 20).map(context.redact) }, stageB: stageBResult,
       diagnostics, priorDiagnostics: lastStage?.normalizedDiffSummary ?? '', violationCodes: codes(prior?.audit), redactEvidence: context.redact,
     }) });
     return { ...repaired, diagnostics: { ...evidence, ...repaired.diagnostics }, stageBResult, lastAntiCheatReport: repaired.lastAntiCheatReport ?? raw.audit };

@@ -224,6 +224,19 @@ describe('Stage 3B offline fixture worktrees', () => {
       lastAntiCheatReport: { violations: [expect.objectContaining({ code: 'TARGET_DEPENDENCY_REVERTED' })] } });
   }, 60_000);
 
+  it('never offers a test file to Tirion and rejects an edit to one', async () => {
+    const input = await fixture(root, true);
+    await mkdir(join(input.worktreePath, 'test'), { recursive: true });
+    const withTests = { ...input, migrationPlan: { ...input.migrationPlan, affectedFiles: ['app.mjs', 'suite.mjs', 'test/app.test.js'] } };
+    const fake = executor({ ...withTests, maxRetries: 1 }, async () => { await writeFile(join(input.worktreePath, 'suite.mjs'), 'console.log("Tests: 3 passed");'); });
+    const outcome = await runMigrationEngineering(fake.options);
+    expect(outcome).toMatchObject({ status: 'CHEAT_ABORT' });
+    const prompt = fake.prompts[0] ?? '';
+    expect(prompt).toContain('"affectedFiles":["app.mjs"]');
+    expect(prompt).not.toContain('test/app.test.js');
+    expect(prompt).toContain('Never create, edit, rename or delete any test, spec, fixture or snapshot file');
+  }, 60_000);
+
   it('rejects an invalid budget and wrong plan identity before installation', async () => {
     const input = await fixture(root, true);
     expect(await runMigrationEngineering({ ...input, maxRetries: 4 })).toMatchObject({ status: 'INVALID_INPUT', attempts: 0 });
