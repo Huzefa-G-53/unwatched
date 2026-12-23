@@ -76,4 +76,4 @@ git diff --check
 
 ## AI Tools & Models Disclosure
 
-NightShift uses Tirion CLI for headless repairs and Tirion Desktop for development and review. Omega (`@future-agi/omega-*`) provides the agent and workflow runtime. SonarQube Cloud and its MCP server provide quality-gate and issue evidence; they do not replace the deterministic checks. Omega sends prompts to the operator's configured OpenAI-compatible LLM endpoint and model. OpenAI Codex and AI assistants invoked through Tirion helped design, implement, test, and review this repository. The routed runtime model is not fixed by the project.
+NightShift uses Tirion CLI for headless repairs and Tirion Desktop for development and review. Omega (`@future-agi/omega-*`) provides the agent and workflow runtime. SonarQube Cloud and its MCP server provide quality-gate and issue evidence; they do not replace the deterministic checks. Omega sends prompts to the operator's configured OpenAI-compatible LLM endpoint and model. OpenAI Codex, Google Antigravity, and AI assistants invoked through Tirion helped design, implement, test, and review this repository. The routed runtime model is not fixed by the project.
