@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,7 @@ import type { TirionExecutor } from '../src/agents/tirion-runner.js';
 import { sha256 } from '../src/agents/analyst-safety.js';
 import { checkoutFingerprint } from '../src/agents/engineer-audit.js';
 import { createOmegaRuntime } from '../src/integrations/omega-runtime.js';
+import { checkoutMutationLeasePath } from '../src/workflows/pr-lifecycle-journal.js';
 import { runMigrationEngineerWorkflow, runSonarEngineerWorkflow } from '../src/workflows/migration-engineer.js';
 
 const ok = { exitCode: 0, stdout: '', stderr: '', durationMs: 1, timedOut: false };
@@ -366,13 +367,20 @@ describe('Stage 3B offline fixture worktrees', () => {
       throw new ProcessTerminationUnconfirmed();
     };
     expect(await runMigrationEngineerWorkflow({ ...interruptedInput, executor: crash }, runtime)).toMatchObject({ status: 'RECOVERY_REQUIRED' });
+    const lease = await checkoutMutationLeasePath(input.worktreePath);
+    expect((await stat(join(lease, 'writer-unconfirmed'))).isFile()).toBe(true);
+    // Simulate that the owning process exited while leaving the writer-unconfirmed fence in place.
+    for (const name of (await readdir(lease)).filter(entry => entry.startsWith('owner-'))) await unlink(join(lease, name));
+    await writeFile(join(lease, `owner-${ownerPid}-00000000-0000-0000-0000-000000000001`), JSON.stringify({ ownerPid }));
     const old = JSON.parse(await readFile(marker, 'utf8')) as Record<string, unknown>;
     await writeFile(marker, JSON.stringify({ ...old, ownerPid, worktreeTree: old.indexTree }));
     expect(await runMigrationEngineerWorkflow(interruptedInput, await runtimeAt(root))).toMatchObject({ status: 'RECOVERY_REQUIRED' });
+    expect((await stat(join(lease, 'writer-unconfirmed'))).isFile()).toBe(true);
     expect(await readFile(join(input.worktreePath, 'app.mjs'), 'utf8')).toContain('half-written');
     await writeFile(marker, JSON.stringify({ ...old, ownerPid }));
     if (process.platform === 'win32') {
       expect(await runMigrationEngineerWorkflow(interruptedInput, await runtimeAt(root))).toMatchObject({ status: 'RECOVERY_REQUIRED' });
+      expect((await stat(join(lease, 'writer-unconfirmed'))).isFile()).toBe(true);
       expect(await readFile(join(input.worktreePath, 'app.mjs'), 'utf8')).toContain('half-written');
     }
     const resume = { ...interruptedInput, executor: recovered.options.executor,
@@ -384,6 +392,32 @@ describe('Stage 3B offline fixture worktrees', () => {
     expect(await runMigrationEngineerWorkflow(resume, await runtimeAt(root)))
       .toMatchObject({ status: 'REPAIRED', attempts: 1, recoveredRegressionAttempts: [1] });
     expect(recovered.prompts).toHaveLength(1);
+  }, 90_000);
+
+  it('does not recover a persisted RECOVERY_REQUIRED checkpoint when exit or audit evidence forbids replay', async () => {
+    const input = await fixture(root, true);
+    const runtime = await runtimeAt(root);
+    const dead = async () => Number((await runCommand(process.execPath, ['-p', 'process.pid'], { cwd: root })).stdout.trim());
+    const ownerPid = await dead();
+    const childPid = await dead();
+    const interrupted: TirionExecutor = async (_command, _args, options) => {
+      await options.onSpawn?.(childPid);
+      await fix(input, '// mutated after exit');
+      return { ...ok, exitCode: 75, safeToReplay: true as const };
+    };
+    const thread = sha256(JSON.stringify([input.candidate.idempotencyKey, input.baseRef, await realpath(input.worktreePath)]));
+    const marker = join(root, 'omega', 'checkpoints', `nightshift-engineer-${thread}-regression-1.started`);
+    const base = { ...input, verifyRecoveryArchive: async () => undefined };
+    expect(await runMigrationEngineerWorkflow({ ...base, executor: interrupted }, runtime))
+      .toMatchObject({ status: 'RECOVERY_REQUIRED', attempts: 1 });
+    const old = JSON.parse(await readFile(marker, 'utf8')) as Record<string, unknown>;
+    await writeFile(marker, JSON.stringify({ ...old, ownerPid }));
+    const confirm = vi.fn(async () => true);
+    const replay = vi.fn<TirionExecutor>(async () => ok);
+    expect(await runMigrationEngineerWorkflow({ ...base, executor: replay, confirmWriterTreeStopped: confirm }, await runtimeAt(root)))
+      .toMatchObject({ status: 'RECOVERY_REQUIRED', attempts: 1 });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(replay).not.toHaveBeenCalled();
   }, 90_000);
 
   it.each([false, true])('retries two temporary transport failures within one semantic attempt (structured=%s)', async structured => {

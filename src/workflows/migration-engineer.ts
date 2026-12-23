@@ -113,6 +113,12 @@ async function recordChild(path: string, marker: Record<string, unknown>, childP
     childProcessStartTime: processStartTime, windowsJob }));
 }
 
+function recoverableUncertain(observed: EngineerObservation): boolean {
+  return observed.status === 'RECOVERY_REQUIRED' && observed.failureReason === 'MUTATION_UNCERTAIN' &&
+    observed.audit?.passed !== false && observed.repairDiagnostics?.transport !== 'permission-denied' &&
+    observed.repairDiagnostics?.kind !== 'exit';
+}
+
 async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
   const directory = await stateDirectory(input, runtime);
   const { app, checkpointer } = runtime;
@@ -136,6 +142,9 @@ async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
       throw new EngineerCheckpointError(true);
     }
     const observed = decode(output);
+    // An unconfirmed writer exit is persisted as a completed RECOVERY_REQUIRED step so
+    // repairDiagnostics survive. Allow one guarded recovery check while generation === 0.
+    if (incomplete && recoverableUncertain(observed)) return undefined;
     const fingerprint = content.fingerprint;
     if ((needsFingerprint(observed) || fullBinding(observed.status)) && (typeof fingerprint !== 'string' || fingerprint.length !== 64)) throw new EngineerCheckpointError(true);
     return { observed, fingerprint: typeof fingerprint === 'string' ? fingerprint : undefined };
@@ -247,7 +256,30 @@ async function journal(input: EngineeringInput, runtime: OmegaRuntime) {
     const marker = await readRegressionMarker(join(directory, `${logical}.started`));
     return completed('regression', attempt, '', marker?.generation === 1 ? `${logical}-recovery-1` : logical);
   };
-  return { stepFor, completed, completedRegression, recoveredRegressionAttempts, leasePath: await checkoutMutationLeasePath(cwd) };
+  const canReclaimFencedWriter = async (leaseOwnerPid: number, input: MigrationEngineeringInput) => {
+    try {
+      for (let attempt = 1; attempt <= input.maxRetries; attempt++) {
+        const logical = thread('regression', attempt);
+        const path = join(directory, `${logical}.started`);
+        const marker = await readRegressionMarker(path);
+        if (!marker || marker.generation !== 0 || marker.verificationStarted === true || marker.ownerPid !== leaseOwnerPid) continue;
+        const metadata = { handoff, baselineCommit: input.baseRef, phase: 'regression', attempt, binding: '' };
+        if (Object.entries(metadata).some(([key, value]) => marker[key] !== value)) continue;
+        const priorStep = attempt === 1 ? await completed('stage-b', 0) : await completedRegression(attempt - 1);
+        if (!priorStep?.fingerprint || marker.fingerprint !== priorStep.fingerprint) return false;
+        if (await completed('regression', attempt, '', logical, true)) return false;
+        const seal = `${path}.snapshot`;
+        if (!await stateFile(seal) || await readFile(seal, 'utf8') !== snapshotDigest(marker)) return false;
+        if (input.probeManifest && !input.verifyRecoveryArchive) return false;
+        await authorizeWorktree(cwd, input.repo, input.baseRef);
+        await assertInterruptedWriterGone(marker, input.confirmWriterTreeStopped);
+        await input.verifyRecoveryArchive?.();
+        return typeof marker.dependencies === 'string' && await installedDependencyFingerprint(cwd) === marker.dependencies;
+      }
+      return false;
+    } catch { return false; }
+  };
+  return { stepFor, completed, completedRegression, recoveredRegressionAttempts, canReclaimFencedWriter, leasePath: await checkoutMutationLeasePath(cwd) };
 }
 
 async function readRegressionMarker(path: string) {
@@ -382,7 +414,8 @@ export async function runMigrationEngineerWorkflow(input: MigrationEngineeringIn
   try { progress = await journal(options, runtime); }
   catch { return { status: 'CHECKPOINT_FAILED', attempts: 0, failureReason: 'CHECKPOINT_UNAVAILABLE' }; }
   try {
-    const result = await withWorkflowLease(progress.leasePath, () => runMigrationEngineering(options, progress.stepFor()), true);
+    const result = await withWorkflowLease(progress.leasePath, () => runMigrationEngineering(options, progress.stepFor()),
+      true, ownerPid => progress.canReclaimFencedWriter(ownerPid, options));
     return progress.recoveredRegressionAttempts.size ? { ...result, recoveredRegressionAttempts: [...progress.recoveredRegressionAttempts] } : result;
   } catch { return { status: 'RECOVERY_REQUIRED', attempts: 0, failureReason: 'MUTATION_UNCERTAIN' }; }
 }

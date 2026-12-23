@@ -17,14 +17,18 @@ async function removeEmptyDirectory(path: string): Promise<void> {
   }
 }
 
-async function clearDeadOwner(path: string): Promise<void> {
+async function clearDeadOwner(path: string, reclaimUnconfirmed?: (ownerPid: number) => Promise<boolean>): Promise<void> {
   const entry = await lstat(path).catch((error: unknown) => { if (!isMissing(error)) throw error; });
   if (!entry) return;
   if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error('Unsafe PR lifecycle lease');
   const owners: string[] = await readdir(path).catch((error: unknown) => { if (!isMissing(error)) throw error; return []; });
-  if (owners.includes('writer-unconfirmed')) throw new Error('Checkout lease retained: writer termination is unconfirmed');
-  if (owners.length > 1) throw new Error('Unsafe PR lifecycle lease');
-  const owner = owners[0];
+  const fenced = owners.includes('writer-unconfirmed');
+  const ownerFiles = owners.filter(name => name !== 'writer-unconfirmed');
+  if (ownerFiles.length > 1) throw new Error('Unsafe PR lifecycle lease');
+  if (fenced && (!reclaimUnconfirmed || ownerFiles.length !== 1)) {
+    throw new Error('Checkout lease retained: writer termination is unconfirmed');
+  }
+  const owner = ownerFiles[0];
   if (owner) {
     const match = /^owner-([1-9][0-9]{0,9})-[a-f0-9-]{36}$/.exec(owner);
     if (!match) throw new Error('Unsafe PR lifecycle lease');
@@ -32,19 +36,28 @@ async function clearDeadOwner(path: string): Promise<void> {
     if (!await stateFile(file)) throw new Error('PR lifecycle lease changed');
     const text = await readFile(file, 'utf8');
     const data = text ? object(JSON.parse(text)) : undefined;
-    if (text && (!data || data.ownerPid !== Number(match[1]))) throw new Error('Invalid PR lifecycle lease owner');
-    if (await processLiveness(Number(match[1]), parseProcessIdentity(data ?? {})) === 'alive') {
+    const ownerPid = Number(match[1]);
+    if (text && (!data || data.ownerPid !== ownerPid)) throw new Error('Invalid PR lifecycle lease owner');
+    if (await processLiveness(ownerPid, parseProcessIdentity(data ?? {})) === 'alive') {
       throw new Error('PR lifecycle lease is already held');
+    }
+    if (fenced) {
+      const fenceFile = join(path, 'writer-unconfirmed');
+      if (!await stateFile(fenceFile) || !await reclaimUnconfirmed!(ownerPid)) {
+        throw new Error('Checkout lease retained: writer termination is unconfirmed');
+      }
+      await unlink(fenceFile).catch((error: unknown) => { if (!isMissing(error)) throw error; });
     }
     // The owner filename is unique. Only this exact dead owner may be unlinked;
     // removing the directory without recursion cannot evict a successor's owner.
-    await unlink(join(path, owner)).catch((error: unknown) => { if (!isMissing(error)) throw error; });
+    await unlink(file).catch((error: unknown) => { if (!isMissing(error)) throw error; });
   }
   await removeEmptyDirectory(path);
 }
 
 /** A long-running workflow lease must never be stolen merely because its owner is slow. */
-export async function withWorkflowLease<T>(path: string, work: () => Promise<T>, retainUnconfirmedWriter = false): Promise<T> {
+export async function withWorkflowLease<T>(path: string, work: () => Promise<T>, retainUnconfirmedWriter = false,
+  reclaimUnconfirmed?: (ownerPid: number) => Promise<boolean>): Promise<T> {
   const token = randomUUID();
   const owner = `owner-${process.pid}-${token}`;
   const staging = `${path}.${token}.staging`;
@@ -57,7 +70,7 @@ export async function withWorkflowLease<T>(path: string, work: () => Promise<T>,
       await handle.writeFile(JSON.stringify({ ownerPid: process.pid, ...await captureProcessIdentity() }));
       await handle.sync();
     } finally { await handle.close(); }
-    await clearDeadOwner(path);
+    await clearDeadOwner(path, reclaimUnconfirmed);
     await rename(staging, path);
     acquired = true;
     return await (retainUnconfirmedWriter ? uncertainWriterLease.run(() => { retain = true; }, work) : work());
