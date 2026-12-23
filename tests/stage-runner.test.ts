@@ -185,6 +185,34 @@ describe('offline stage experiments', () => {
     expect(await runStageC(cwd, repo, withChangingPrefix)).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT' });
   }, 30_000);
 
+  it('normalizes nyc text-summary numbers after a passing Mocha footer without normalizing other text', async () => {
+    const mochaWithSummary = (elapsed: number, statements: string, extra = '') => [
+      '  mail suite',
+      '    ✓ handles smtp',
+      '    ✓ relays message (52ms)',
+      '',
+      `  2 passing (${elapsed}ms)`,
+      '',
+      '=============================== Coverage summary ===============================',
+      `Statements   : ${statements}`,
+      'Branches     : 44.21% ( 478/1081 )',
+      'Functions    : 54.97% ( 127/231 )',
+      'Lines        : 58.33% ( 948/1625 )',
+      '================================================================================',
+      extra,
+    ].join('\n');
+    const writeSuite = (stdout: string) => writeFile(join(cwd, 'suite.mjs'), `process.stdout.write(${JSON.stringify(stdout)});`);
+
+    await writeSuite(mochaWithSummary(85, '57.86% ( 964/1666 )'));
+    const baseline = await runStageA(cwd, repo);
+    await writeSuite(mochaWithSummary(98, '58.04% ( 967/1666 )'));
+    expect(readUpgradeEvidence(await runStageC(cwd, repo, baseline))?.diagnostics)
+      .toMatchObject({ category: 'RUNNER_NOISE', suiteOutput: 'runner-noise' });
+
+    await writeSuite(mochaWithSummary(98, '58.04% ( 967/1666 )', 'unexpected trailing output\n'));
+    expect(await runStageC(cwd, repo, baseline)).toMatchObject({ classification: 'UNEXPLAINED_SUITE_OUTPUT' });
+  }, 30_000);
+
   it('separates validated TAP timing from unexplained passing-suite output', async () => {
     const tap = (timing: number, total: number) => `TAP version 13\n# total: ${total}\nok 1 - fixture\n1..1\n# tests 1\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms ${timing}`;
     const output = (timing: number, total: number) => writeFile(join(cwd, 'suite.mjs'), `console.log(${JSON.stringify(tap(timing, total))})`);

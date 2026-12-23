@@ -35,6 +35,31 @@ function nodeSpecTiming(text: string): string {
   return body.replace(resultTiming, '$1<DURATION>$2') + footer[0].replace(/(ℹ duration_ms )\d+(?:\.\d+)?/, '$1<DURATION>');
 }
 
+const nycSummaryHeader = '=============================== Coverage summary ===============================';
+const nycSummaryFooter = '================================================================================';
+const nycSummaryRows = [
+  /^(Statements   : )(?:\d+(?:\.\d+)?|Unknown)% \( \d+\/\d+ \)$/,
+  /^(Branches     : )(?:\d+(?:\.\d+)?|Unknown)% \( \d+\/\d+ \)$/,
+  /^(Functions    : )(?:\d+(?:\.\d+)?|Unknown)% \( \d+\/\d+ \)$/,
+  /^(Lines        : )(?:\d+(?:\.\d+)?|Unknown)% \( \d+\/\d+ \)$/,
+] as const;
+
+function normalizeNycCoverageSummary(lines: string[], afterFooter: number): void {
+  let start = afterFooter;
+  while (start < lines.length && lines[start] === '') start += 1;
+  if (start + 5 >= lines.length || lines[start] !== nycSummaryHeader || lines[start + 5] !== nycSummaryFooter) return;
+  for (let i = start + 6; i < lines.length; i += 1) {
+    if (lines[i] !== '') return;
+  }
+  const normalized: string[] = [];
+  for (const [offset, pattern] of nycSummaryRows.entries()) {
+    const match = pattern.exec(lines[start + 1 + offset] ?? '');
+    if (!match?.[1]) return;
+    normalized.push(`${match[1]}<COVERAGE>`);
+  }
+  lines.splice(start + 1, normalized.length, ...normalized);
+}
+
 function mochaSpecTiming(text: string): string {
   const lines = text.split('\n');
   const summary = /^  ([1-9]\d*) passing \((\d+(?:\.\d+)?)(?:ms|s|m)\)$/;
@@ -61,6 +86,7 @@ function mochaSpecTiming(text: string): string {
     const line = lines[i]!;
     if (passingCase.test(line)) lines[i] = line.replace(caseTiming, '');
   }
+  normalizeNycCoverageSummary(lines, footer + 1);
   return lines.join('\n');
 }
 

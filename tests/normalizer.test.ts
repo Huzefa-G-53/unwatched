@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { computeNormalizedDiff, normalizeOutput } from '../src/engine/normalizer.js';
+import { computeNormalizedDiff, normalizeOutput, normalizeSuiteTiming } from '../src/engine/normalizer.js';
 
 describe('normalizeOutput', () => {
   it('strips terminal escapes and normalizes Windows line endings', () => {
@@ -55,5 +55,30 @@ describe('computeNormalizedDiff', () => {
     expect(diff).toEqual({ identical: false, summary: 'Changed region: -3 +3 lines\n- one\n+ four\n… 4 more line(s)' });
     expect(computeNormalizedDiff('', 'text', 0).summary).not.toContain('+ text');
     expect(() => computeNormalizedDiff('a', 'b', -1)).toThrow(RangeError);
+  });
+});
+
+describe('normalizeSuiteTiming nyc coverage summary', () => {
+  const summaryBlock = (statements: string, branches = '44.21% ( 478/1081 )') => [
+    '=============================== Coverage summary ===============================',
+    `Statements   : ${statements}`,
+    `Branches     : ${branches}`,
+    'Functions    : 54.97% ( 127/231 )',
+    'Lines        : 58.33% ( 948/1625 )',
+    '================================================================================',
+  ].join('\n');
+
+  it('normalizes nyc coverage summary numbers only after a passing Mocha footer', () => {
+    const mocha = (elapsed: string, statements: string) =>
+      `  suite\n    ✓ first case\n    ✓ second case (45ms)\n\n  2 passing (${elapsed})\n\n${summaryBlock(statements)}\n`;
+    expect(normalizeSuiteTiming(mocha('6s', '57.86% ( 964/1666 )'))).toBe(
+      normalizeSuiteTiming(mocha('7s', '58.12% ( 968/1666 )')),
+    );
+    const standalone = `${summaryBlock('57.86% ( 964/1666 )')}\n`;
+    expect(normalizeSuiteTiming(standalone)).toBe(standalone);
+    const withPending = `  suite\n    ✓ first case\n\n  1 passing (30ms)\n  1 pending\n\n${summaryBlock('57.86% ( 964/1666 )')}\n`;
+    expect(normalizeSuiteTiming(withPending)).toBe(withPending);
+    const withTrailing = `${mocha('6s', '57.86% ( 964/1666 )')}trailing note\n`;
+    expect(normalizeSuiteTiming(withTrailing)).toContain('57.86% ( 964/1666 )');
   });
 });
